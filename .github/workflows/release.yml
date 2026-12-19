@@ -1,0 +1,94 @@
+# 发布工作流：tag 维护的自推导版本体系。
+# 机制：main 分支每次推送后，扫描上一 tag 以来的提交，
+# 按 Conventional Commits 推导版本级别（breaking/!→major、feat→minor、
+# fix/perf→patch，无功能提交不发声），自动打 tag 并创建 GitHub Release。
+# Go modules 原生以 git tag 为版本——tag 落地即发布完成，
+# 消费方 go get github.com/wcpe/mcbot@vX.Y.Z 直接可用。
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 推导版本并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # 上一 tag（无则全量扫描，从 v0.1.0 起步）
+          last_tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          if [ -z "$last_tag" ]; then
+            range="HEAD"
+            base="v0.0.0"
+          else
+            range="${last_tag}..HEAD"
+            base="$last_tag"
+          fi
+
+          # 无新提交不发声
+          if [ -n "$last_tag" ] && [ -z "$(git log --format='%s' "$range" 2>/dev/null)" ]; then
+            echo "无新提交，跳过"
+            exit 0
+          fi
+
+          # 版本级别推导
+          level="none"
+          while IFS= read -r subject; do
+            case "$subject" in
+              *"!:"*|BREAKING*|"breaking"*) level="major" ;;
+            esac
+            if [ "$level" != "major" ]; then
+              case "$subject" in
+                feat*|Feat*) [ "$level" = "none" ] || [ "$level" = "patch" ] && level="minor" ;;
+              esac
+            fi
+            if [ "$level" = "none" ]; then
+              case "$subject" in
+                fix*|perf*|Fix*) level="patch" ;;
+              esac
+            fi
+          done < <(git log --format='%s' "$range" 2>/dev/null)
+
+          if [ "$level" = "none" ]; then
+            echo "无功能性提交（feat/fix/perf/breaking），不发版"
+            exit 0
+          fi
+
+          # 计算下一版本
+          ver="${base#v}"
+          major="${ver%%.*}"; rest="${ver#*.}"
+          minor="${rest%%.*}"; patch="${rest#*.}"
+          case "$level" in
+            major) major=$((major+1)); minor=0; patch=0 ;;
+            minor) minor=$((minor+1)); patch=0 ;;
+            patch) patch=$((patch+1)) ;;
+          esac
+          if [ "$base" = "v0.0.0" ] && [ "$major" = "0" ]; then
+            minor=1; patch=0
+          fi
+          next="v${major}.${minor}.${patch}"
+
+          if git rev-parse "$next" >/dev/null 2>&1; then
+            echo "$next 已存在，跳过"
+            exit 0
+          fi
+
+          echo "发布 $next（级别 $level，基线 $base）"
+          git tag "$next"
+          git push origin "$next"
+          gh release create "$next" --generate-notes --title "$next"
