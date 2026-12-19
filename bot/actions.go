@@ -61,17 +61,15 @@ func (b *Bot) handleConfigPayload(channel string, data []byte, send func(ch stri
 			b.neoforgeNego = modproto.NewNeoForgeNegotiator(*b.modProfile)
 		}
 		responses := b.neoforgeNego.HandlePayload(channel, data)
-		for i, r := range responses {
-			if i == 0 {
-				continue // 首应答走返回值通道
-			}
-			_ = send(r.Channel, r.Data) // 其余主动连发
+		// 全部经 send() 按各自通道名发出——返回值通道会错用入向通道名
+		//（feature_flags→feature_flags_ack 这类异名应答会被路由错）
+		for _, r := range responses {
+			_ = send(r.Channel, r.Data)
 		}
-		if len(responses) > 0 {
-			return responses[0].Data, true
-		}
-		// 已消费观察（防 vanilla 兜底误传）
-		return nil, true
+		// 已消费观察——无应答语义是 false：返回 true 会发出空负载包，
+		// 服务器按 typed payload 解码空 brand 必然 IndexOutOfBounds
+		//（真机实证：NeoForge 服务器 decoder exception 根因）。
+		return nil, false
 	}
 	return nil, false
 }

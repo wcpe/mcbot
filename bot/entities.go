@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"github.com/wcpe/mcproto/data"
 	"sync"
 )
 
@@ -21,13 +22,22 @@ type Entity struct {
 
 // EntityTracker 实体表。并发安全。
 type EntityTracker struct {
-	mu       sync.RWMutex
-	entities map[int32]*Entity
+	mu           sync.RWMutex
+	entities     map[int32]*Entity
+	playerTypeID int32 // 本版本玩家实体类型注册表 id（1.20.2+ spawn_entity 判别）
 }
 
 // NewEntityTracker 建空表。
 func NewEntityTracker() *EntityTracker {
-	return &EntityTracker{entities: map[int32]*Entity{}}
+	return NewEntityTrackerForVersion(0)
+}
+
+// NewEntityTrackerForVersion 版本感知构造：协议号决定玩家实体类型 id。
+// 1.20.2+ 玩家经 spawn_entity 生成，类型 id 逐版本漂移，
+// 数据源 mcproto data.PlayerTypeID（minecraft-data 逐版本实查）。
+func NewEntityTrackerForVersion(protocol int32) *EntityTracker {
+	t := &EntityTracker{entities: map[int32]*Entity{}, playerTypeID: data.PlayerTypeID(protocol)}
+	return t
 }
 
 // Get 查实体。
@@ -119,11 +129,14 @@ func (t *EntityTracker) handlePacket(name string, vals map[string]any) bool {
 	defer t.mu.Unlock()
 	switch name {
 	case "spawn_entity":
+		typ := int32(num("type"))
 		e := &Entity{
 			ID:    id(),
-			Type:  int32(num("type")),
+			Type:  typ,
 			X:     num("x"), Y: num("y"), Z: num("z"),
 			Yaw:   float32(num("yaw")), Pitch: float32(num("pitch")),
+			// 1.20.2+ 玩家经本包生成：类型 id 命中版本玩家注册表 id 即玩家
+			IsPlayer: t.playerTypeID > 0 && typ == t.playerTypeID,
 		}
 		t.entities[e.ID] = e
 		return true
