@@ -31,7 +31,9 @@ type Bot struct {
 	seq      int32
 	modProfile   *modproto.SimProfile
 	neoforgeNego *modproto.NeoForgeNegotiator
-	closed   chan struct{}
+	closed       chan struct{}
+	announceOnce chan struct{}
+	announceSync sync.Once
 	// OnDisconnect 断开回调（服务端 kick/网络错误）。
 	OnDisconnect func(reason string)
 	// OnPayload 自定义负载观察钩子（调试用）。
@@ -106,11 +108,24 @@ func (b *Bot) Connect(addr string) error {
 		b.mu.Lock()
 		b.x, b.y, b.z = x, y, z
 		b.mu.Unlock()
+		b.announceSync.Do(func() { close(b.announceOnce) })
 	}
 	b.closed = make(chan struct{})
-	if err := b.announcePlay(); err != nil {
-		return err
-	}
+	// play 宣告时序：真机实证 forge 服务端在 play 入口毫秒级窗口内
+	// 收到 custom_payload 即 DecoderException 踢出（协议切换竞态，
+	// 与字节内容无关——同样字节延迟后完全正常）。真实客户端在收到
+	// 首批世界数据后才发 brand——对齐该行为：首次传送回调触发，
+	// 2 秒兜底防永不传送的边缘服务端。
+	b.announceOnce = make(chan struct{})
+	go func() {
+		select {
+		case <-b.announceOnce:
+		case <-time.After(2 * time.Second):
+		case <-b.closed:
+			return
+		}
+		_ = b.announcePlay()
+	}()
 	return nil
 }
 
