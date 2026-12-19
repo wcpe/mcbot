@@ -36,6 +36,8 @@ type Bot struct {
 	announceSync sync.Once
 	// OnDisconnect 断开回调（服务端 kick/网络错误）。
 	OnDisconnect func(reason string)
+	// OnSpawn 进图回调：首次传送确认（首批世界数据到达）触发一次。
+	OnSpawn func()
 	// OnPayload 自定义负载观察钩子（调试用）。
 	OnPayload func(channel string, data []byte)
 	// Entities 实体追踪表（nil 则不追踪——零开销 opt-in）。
@@ -108,7 +110,12 @@ func (b *Bot) Connect(addr string) error {
 		b.mu.Lock()
 		b.x, b.y, b.z = x, y, z
 		b.mu.Unlock()
-		b.announceSync.Do(func() { close(b.announceOnce) })
+		b.announceSync.Do(func() {
+			close(b.announceOnce)
+			if b.OnSpawn != nil {
+				go b.OnSpawn()
+			}
+		})
 	}
 	b.closed = make(chan struct{})
 	// play 宣告时序：真机实证 forge 服务端在 play 入口毫秒级窗口内

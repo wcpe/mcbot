@@ -36,6 +36,17 @@ func main() {
 	shardCount := flag.Int("shard-count", 1, "分片总数")
 	bench := flag.Bool("bench", false, "资源基准模式：测量并输出 per-bot 内存/CPU 占用后退出")
 	jitter := flag.Bool("jitter", true, "登录错峰加随机抖动(防雷群同步)")
+	// JianManager bot-worker 兼容模式：父进程 spawn 时携带
+	// --worker-epoch-generation 即进入契约化 stdin/stdout JSON 行协议。
+	// 必须先于 flag.Parse 检测——该参数不在 CLI flag 集内会被拒绝。
+	for _, arg := range os.Args[1:] {
+		if strings.HasPrefix(arg, "--worker-epoch-generation=") {
+			gen := 0
+			fmt.Sscanf(strings.TrimPrefix(arg, "--worker-epoch-generation="), "%d", &gen)
+			runJMIPC(gen)
+			return
+		}
+	}
 	flag.Parse()
 
 	// 指标记录器（可选）
