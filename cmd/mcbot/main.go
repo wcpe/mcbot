@@ -7,11 +7,13 @@ import (
 	"math/rand"
 	"os"
 	"runtime/pprof"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/wcpe/mcbot/bot"
+	"github.com/wcpe/mcproto/modproto"
 	"github.com/wcpe/mcproto/version"
 )
 
@@ -23,6 +25,10 @@ func main() {
 	prefix := flag.String("prefix", "bot", "用户名前缀")
 	ramp := flag.Int("ramp", 6, "每秒登录速率")
 	move := flag.Bool("move", true, "是否拟真移动")
+	modsim := flag.String("modsim", "", "mod 加载器模拟: forge/fabric/neoforge")
+	mods := flag.String("mods", "", "模拟安装的 mod 列表(逗号分隔,如 mymod,fakemod)")
+	modchannels := flag.String("modchannels", "", "额外宣告的自定义通道(逗号分隔)")
+	chatter := flag.Int("chat", 0, "聊天间隔秒数(0=不聊天)")
 	flag.Parse()
 	if *cpuprofile != "" {
 		f, err := os.Create(*cpuprofile)
@@ -53,6 +59,20 @@ func main() {
 				Protocol:  int32(*protocol),
 				SharedReg: shared,
 			}
+			if *modsim != "" {
+				profile := modproto.SimProfile{Loader: modproto.LoaderKind(*modsim)}
+				for _, m := range strings.Split(*mods, ",") {
+					if m != "" {
+						profile.Mods = append(profile.Mods, modproto.ModDefinition{ID: m, Version: "1.0.0"})
+					}
+				}
+				for _, ch := range strings.Split(*modchannels, ",") {
+					if ch != "" {
+						profile.Channels = append(profile.Channels, ch)
+					}
+				}
+				b.ModProfile(profile)
+			}
 			b.OnDisconnect = func(reason string) {
 				disconnected.Add(1)
 			}
@@ -64,6 +84,9 @@ func main() {
 			connected.Add(1)
 			if *move {
 				go wander(b, idx)
+			}
+			if *chatter > 0 {
+				go chatLoop(b, idx, *chatter)
 			}
 			b.Run()
 		}(i)
@@ -139,4 +162,22 @@ func sqrt64(v float64) float64 {
 		guess = (guess + v/guess) / 2
 	}
 	return guess
+}
+
+// chatLoop 周期性聊天发包（压测聊天链路）。
+func chatLoop(b *bot.Bot, seed, intervalSec int) {
+	tick := time.NewTicker(time.Duration(intervalSec) * time.Second)
+	defer tick.Stop()
+	n := 0
+	for range tick.C {
+		select {
+		case <-b.Done():
+			return
+		default:
+		}
+		n++
+		if err := b.Chat(fmt.Sprintf("stress-%d-%d", seed, n)); err != nil {
+			return
+		}
+	}
 }

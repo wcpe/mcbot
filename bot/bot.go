@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wcpe/mcproto/modproto"
 	"github.com/wcpe/mcproto/schema"
 	"github.com/wcpe/mcproto/session"
 	"github.com/wcpe/mcproto/version"
@@ -26,6 +27,8 @@ type Bot struct {
 	x, y, z  float64
 	yaw, pit float32
 	onGround bool
+	seq      int32
+	modProfile *modproto.SimProfile
 	closed   chan struct{}
 	// OnDisconnect 断开回调（服务端 kick/网络错误）。
 	OnDisconnect func(reason string)
@@ -49,10 +52,11 @@ func (b *Bot) Connect(addr string) error {
 		return fmt.Errorf("拨号失败: %w", err)
 	}
 	if _, err := session.PerformHandshakeAndLogin(c, session.LoginRequest{
-		ProtocolVersion: b.Protocol,
-		Address:         host,
-		Port:            portNum,
-		Username:        b.Username,
+		ProtocolVersion:    b.Protocol,
+		Address:            host,
+		Port:               portNum,
+		Username:           b.Username,
+		LoginPluginHandler: b.loginPluginHandler(),
 	}); err != nil {
 		c.Close()
 		return fmt.Errorf("登录失败: %w", err)
@@ -64,6 +68,9 @@ func (b *Bot) Connect(addr string) error {
 		b.mu.Unlock()
 	}
 	b.closed = make(chan struct{})
+	if err := b.announcePlay(); err != nil {
+		return err
+	}
 	return nil
 }
 
