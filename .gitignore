@@ -30,3 +30,6 @@ Thumbs.db
 
 # 过程性材料（计划/报告/验收证据一律不入库）
 .tmp/
+
+# Node 依赖（shim 本地验证用，永不入库）
+node_modules
