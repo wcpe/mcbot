@@ -1,0 +1,21 @@
+name: 需求登记
+description: 新行为、新编排能力、对接需求
+title: "feat: "
+labels: ["feat"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标与动机
+      description: 解决什么测试/压测场景的问题
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 逐条列出可机判的验收点（真机压测数字/行为断言）
+      value: |
+        - [ ] 
+    validations:
+      required: true
