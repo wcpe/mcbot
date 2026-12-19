@@ -56,6 +56,7 @@ type jmBotConfig struct {
 	Behavior               string `json:"behavior"`
 	SessionID              string `json:"sessionId"`
 	Generation             int    `json:"generation"`
+	ConfigHash             string `json:"configHash"`
 	ConnectNotBeforeUnixMs int64  `json:"connectNotBeforeUnixMs"`
 	ConnectNotBefore       int64  `json:"connectNotBefore"`
 }
@@ -71,6 +72,7 @@ type jmRuntime struct {
 	shared               *version.Registry
 	activeBots           atomic.Int64
 	connectingBots       atomic.Int64
+	eventSeq             atomic.Int64
 	outMu                sync.Mutex
 	rampPerSec           int
 	createdAt            time.Time
@@ -106,6 +108,15 @@ func (rt *jmRuntime) jmEmit(v any) {
 	rt.outMu.Lock()
 	_, _ = os.Stdout.Write(append(data, '\n'))
 	rt.outMu.Unlock()
+}
+
+// emitStateTransition 状态迁移立即上报单 bot bot-state——
+// 周期快照（10s）只是补充，CP 收敛靠迁移事件驱动（对齐参考实现）。
+// 不得在持锁路径调用（内部不自锁，快照读实例字段无锁竞态可接受——
+// 状态字段的写读竞态代价最多是快照晚一拍，下一周期自愈）。
+func (rt *jmRuntime) emitStateTransition(inst *jmBotInstance) {
+	snap := rt.snapshotOf(inst)
+	rt.jmEmit(map[string]any{"evt": "bot-state", "bots": []map[string]any{snap}})
 }
 
 func (rt *jmRuntime) emitError(msg string) {
@@ -159,9 +170,15 @@ func (rt *jmRuntime) snapshotOf(inst *jmBotInstance) map[string]any {
 		"generation":            inst.generation,
 		"workerEpoch":           rt.workerEpoch,
 		"workerEpochGeneration": rt.workerEpochGen,
-		"eventSeq":              inst.eventSeq,
+		"eventSeq":              rt.eventSeq.Add(1),
 		"reconnectCount":        0,
 		"observedAt":            time.Now().UnixMilli(),
+	}
+	if inst.cfg.ConfigHash != "" {
+		snap["configHash"] = inst.cfg.ConfigHash
+	}
+	if inst.cfg.Behavior != "" {
+		snap["behavior"] = inst.cfg.Behavior
 	}
 	if inst.lastError != "" {
 		snap["lastError"] = inst.lastError
@@ -302,6 +319,12 @@ func (rt *jmRuntime) runBot(cfg jmBotConfig) {
 		rt.connectingBots.Add(-1)
 		rt.activeBots.Add(1)
 		rt.jmEmit(map[string]any{"evt": "bot-event", "botId": cfg.ID, "type": "spawn", "data": map[string]any{}})
+		rt.mu.Lock()
+		inst, ok := rt.bots[cfg.ID]
+		rt.mu.Unlock()
+		if ok {
+			rt.emitStateTransition(inst)
+		}
 	}
 	b.OnDisconnect = func(reason string) {
 		rt.mu.Lock()
@@ -323,6 +346,12 @@ func (rt *jmRuntime) runBot(cfg jmBotConfig) {
 			rt.connectingBots.Add(-1)
 		}
 		rt.jmEmit(map[string]any{"evt": "bot-event", "botId": cfg.ID, "type": "kicked", "data": map[string]any{"reason": reason}})
+		rt.mu.Lock()
+		inst2, ok2 := rt.bots[cfg.ID]
+		rt.mu.Unlock()
+		if ok2 {
+			rt.emitStateTransition(inst2)
+		}
 	}
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	if err := b.Connect(addr); err != nil {
