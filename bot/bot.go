@@ -3,6 +3,7 @@
 package bot
 
 import (
+	"os"
 	"fmt"
 	"sync"
 	"time"
@@ -32,6 +33,19 @@ type Bot struct {
 	closed   chan struct{}
 	// OnDisconnect 断开回调（服务端 kick/网络错误）。
 	OnDisconnect func(reason string)
+	// OnPayload 自定义负载观察钩子（调试用）。
+	OnPayload func(channel string, data []byte)
+	// Entities 实体追踪表（nil 则不追踪——零开销 opt-in）。
+	// 用方创建 NewEntityTracker 赋值后，消费循环自动维护。
+	Entities *EntityTracker
+}
+
+// addressSuffix forge 画像加 FML3 身份标记。
+func (b *Bot) addressSuffix() string {
+	if b.modProfile != nil && b.modProfile.Loader == modproto.LoaderForge {
+		return "\x00FML3\x00"
+	}
+	return ""
 }
 
 // Connect 拨号+离线登录+进入 play 态。
@@ -57,11 +71,30 @@ func (b *Bot) Connect(addr string) error {
 		Port:               portNum,
 		Username:           b.Username,
 		LoginPluginHandler: b.loginPluginHandler(),
+		AddressSuffix:      b.addressSuffix(),
 	}); err != nil {
 		c.Close()
 		return fmt.Errorf("登录失败: %w", err)
 	}
+	// 765+（1.20.2+）configuration 阶段穿越：注册表同步/mod 协商/finish 应答。
+	if err := session.TraverseConfiguration(c, reg, b.Protocol, &session.ConfigHooks{
+		OnPayload: func(channel string, data []byte) ([]byte, bool) {
+			if b.modProfile != nil {
+				return b.handleConfigPayload(channel, data)
+			}
+			return nil, false
+		},
+	}); err != nil {
+		c.Close()
+		return fmt.Errorf("configuration 阶段失败: %w", err)
+	}
 	b.conn = session.NewVersionedConn(c, reg, b.Protocol)
+	b.conn.OnCustomPayload = func(channel string, data []byte) bool {
+		if b.OnPayload != nil {
+			b.OnPayload(channel, data)
+		}
+		return b.handleModPayload(channel, data)
+	}
 	b.conn.OnTeleport = func(x, y, z float64) {
 		b.mu.Lock()
 		b.x, b.y, b.z = x, y, z
@@ -87,12 +120,23 @@ func (b *Bot) Run() error {
 			return err
 		}
 		for _, p := range payloads {
-			if _, _, err := b.conn.HandleFrame(p); err != nil {
+			name, consumed, err := b.conn.HandleFrame(p)
+			if err != nil {
 				if b.OnDisconnect != nil {
 					b.OnDisconnect(err.Error())
 				}
 				close(b.closed)
 				return err
+			}
+			// 实体追踪：未消费的实体系包解码入表。
+			// 解析失败静默跳过——追踪是旁路感知，不得反噬主消费循环。
+			if !consumed && b.Entities != nil && isEntityPacket(name) {
+				body := stripPacketID(p)
+				if vals, ok, _ := b.conn.DecodeClientbound(name, body); ok && len(vals) > 0 {
+					b.Entities.handlePacket(name, vals)
+				} else if os.Getenv("MCBOT_DEBUG") != "" {
+					fmt.Fprintf(os.Stderr, "[trk-dbg] %s ok=%v err=%v\n", name, ok, err)
+				}
 			}
 		}
 	}

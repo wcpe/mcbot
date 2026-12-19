@@ -52,6 +52,36 @@ func (b *Bot) UseItem() error {
 	return b.conn.UseItem(0, b.nextSeq())
 }
 
+// handleConfigPayload configuration 阶段 mod 通道协商挂点。
+// 当前语义：vanilla 沉默（不理解不回）——NeoForge/Fabric 协商体未实现前
+// 不应答是最诚实的兼容姿态（服务器按 vanilla 客户端对待）。
+func (b *Bot) handleConfigPayload(channel string, data []byte) ([]byte, bool) {
+	return nil, false
+}
+
+// handleModPayload mod 通道入向包分派：forge 握手应答。
+// 返回 true 表示已消费。
+func (b *Bot) handleModPayload(channel string, data []byte) bool {
+	if b.modProfile == nil {
+		return false
+	}
+	if b.modProfile.Loader == modproto.LoaderForge && channel == modproto.ForgeHandshakeChannel {
+		reply, ok := modproto.HandleForgePlayPayload(*b.modProfile, data)
+		if !ok {
+			return false
+		}
+		if reply == nil {
+			return true // 消费但无应答
+		}
+		b.conn.SendPlay("custom_payload", map[string]any{
+			"channel": modproto.ForgeHandshakeChannel,
+			"data":    reply,
+		})
+		return true
+	}
+	return false
+}
+
 // nextSeq 放置/挖掘序列号（简化：单调递增）。
 func (b *Bot) nextSeq() int32 {
 	b.mu.Lock()
