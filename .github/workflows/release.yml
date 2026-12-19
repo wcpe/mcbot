@@ -22,6 +22,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
       - name: 推导版本并发布
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,4 +95,14 @@ jobs:
           echo "发布 $next（级别 $level，基线 $base）"
           git tag "$next"
           git push origin "$next"
-          gh release create "$next" --generate-notes --title "$next"
+
+          # 预编译二进制：linux/windows/darwin 三平台——
+          # 用户免 Go 环境直接下载即用
+          mkdir -p dist
+          for target in linux/amd64 windows/amd64 darwin/amd64 darwin/arm64; do
+            os="${target%/*}"; arch="${target#*/}"
+            out="dist/mcbot-${os}-${arch}"
+            [ "$os" = "windows" ] && out="${out}.exe"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$out" ./cmd/mcbot
+          done
+          gh release create "$next" --generate-notes --title "$next" dist/*
