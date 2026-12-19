@@ -38,6 +38,9 @@ type Bot struct {
 	// Entities 实体追踪表（nil 则不追踪——零开销 opt-in）。
 	// 用方创建 NewEntityTracker 赋值后，消费循环自动维护。
 	Entities *EntityTracker
+
+	payloads   *payloadHub
+	payloadsMu sync.RWMutex
 }
 
 // addressSuffix forge 画像加 FML3 身份标记。
@@ -92,6 +95,9 @@ func (b *Bot) Connect(addr string) error {
 	b.conn.OnCustomPayload = func(channel string, data []byte) bool {
 		if b.OnPayload != nil {
 			b.OnPayload(channel, data)
+		}
+		if b.dispatchPayload(channel, data) {
+			return true
 		}
 		return b.handleModPayload(channel, data)
 	}
