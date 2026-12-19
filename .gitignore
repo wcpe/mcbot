@@ -1,0 +1,32 @@
+# Go 构建产物
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/bin/
+/dist/
+
+# Go 工具链
+go.work
+go.work.sum
+/vendor/
+
+# 覆盖率与性能分析
+coverage.txt
+cover.out
+*.prof
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 过程性材料（计划/报告/验收证据一律不入库）
+.tmp/
