@@ -1,0 +1,30 @@
+name: 缺陷报告
+description: bot 行为错误、连接掉线、压测失真
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 协议版本与服务器类型
+      description: 如 763 / 1.20.1 vanilla / folia
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: bot 数量/ramp/行为配置；最小复现路径
+    validations:
+      required: true
+  - type: textarea
+    id: expect
+    attributes:
+      label: 期望行为与实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 证据
+      description: 指标 jsonl/日志；禁止密钥、内网地址、真实机器路径
