@@ -29,7 +29,22 @@ func main() {
 	mods := flag.String("mods", "", "模拟安装的 mod 列表(逗号分隔,如 mymod,fakemod)")
 	modchannels := flag.String("modchannels", "", "额外宣告的自定义通道(逗号分隔)")
 	chatter := flag.Int("chat", 0, "聊天间隔秒数(0=不聊天)")
+	metricsPath := flag.String("metrics", "", "指标 jsonl 输出文件(空=不记录)")
+	ipcMode := flag.Bool("ipc", false, "stdin/stdout JSON IPC 模式(外部编排器驱动)")
+	jitter := flag.Bool("jitter", true, "登录错峰加随机抖动(防雷群同步)")
 	flag.Parse()
+
+	// 指标记录器（可选）
+	var metrics *bot.MetricsRecorder
+	if *metricsPath != "" {
+		m, err := bot.NewMetricsRecorder(*metricsPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "指标文件打开失败: %v\n", err)
+		} else {
+			metrics = m
+			defer metrics.Close()
+		}
+	}
 	if *cpuprofile != "" {
 		f, err := os.Create(*cpuprofile)
 		if err == nil {
@@ -43,6 +58,11 @@ func main() {
 		}
 	}
 
+	if *ipcMode {
+		runIPC()
+		return
+	}
+
 	shared := version.NewRegistry()
 	var connected, disconnected atomic.Int64
 	var wg sync.WaitGroup
@@ -51,9 +71,24 @@ func main() {
 	for i := 0; i < *count; i++ {
 		wg.Add(1)
 		go func(idx int) {
+			// 崩溃隔离：单 bot panic 不得拖垮整群——压测中一个 bot 的
+			// 协议边角 crash 是常态事件，隔离后其余 bot 数据仍有效。
+			defer func() {
+				if r := recover(); r != nil {
+					disconnected.Add(1)
+					fmt.Fprintf(os.Stderr, "[%d] bot panic 已隔离: %v\n", idx, r)
+					if metrics != nil {
+						metrics.Record(fmt.Sprintf("%s%d", *prefix, idx), "panic", fmt.Sprintf("%v", r))
+					}
+				}
+			}()
 			defer wg.Done()
-			// 登录风暴规避：按 ramp 限速错峰
-			time.Sleep(time.Duration(idx/(*ramp)) * time.Second)
+			// 登录风暴规避：按 ramp 限速错峰 + 窗口内随机抖动
+			stagger := time.Duration(idx/(*ramp)) * time.Second
+			if *jitter {
+				stagger += time.Duration(rand.Intn(900)) * time.Millisecond
+			}
+			time.Sleep(stagger)
 			b := &bot.Bot{
 				Username:  fmt.Sprintf("%s%d", *prefix, idx),
 				Protocol:  int32(*protocol),
@@ -75,13 +110,22 @@ func main() {
 			}
 			b.OnDisconnect = func(reason string) {
 				disconnected.Add(1)
+				if metrics != nil {
+					metrics.Record(b.Username, "disconnect", reason)
+				}
 			}
 			if err := b.Connect(*addr); err != nil {
 				disconnected.Add(1)
 				fmt.Fprintf(os.Stderr, "[%d] 连接失败: %v\n", idx, err)
+				if metrics != nil {
+					metrics.Record(b.Username, "login_fail", err.Error())
+				}
 				return
 			}
 			connected.Add(1)
+			if metrics != nil {
+				metrics.Record(b.Username, "login_ok", "")
+			}
 			if *move {
 				go wander(b, idx)
 			}
