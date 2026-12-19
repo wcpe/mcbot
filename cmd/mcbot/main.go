@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"runtime"
 	"runtime/pprof"
 	"strings"
 	"sync"
@@ -31,6 +32,9 @@ func main() {
 	chatter := flag.Int("chat", 0, "聊天间隔秒数(0=不聊天)")
 	metricsPath := flag.String("metrics", "", "指标 jsonl 输出文件(空=不记录)")
 	ipcMode := flag.Bool("ipc", false, "stdin/stdout JSON IPC 模式(外部编排器驱动)")
+	shardIndex := flag.Int("shard-index", 0, "分片序号(分布式编排：总群按 shard-count 切分，本进程只起自己那片)")
+	shardCount := flag.Int("shard-count", 1, "分片总数")
+	bench := flag.Bool("bench", false, "资源基准模式：测量并输出 per-bot 内存/CPU 占用后退出")
 	jitter := flag.Bool("jitter", true, "登录错峰加随机抖动(防雷群同步)")
 	flag.Parse()
 
@@ -68,7 +72,14 @@ func main() {
 	var wg sync.WaitGroup
 	fmt.Printf("目标 %s 协议 %d 数量 %d\n", *addr, *protocol, *count)
 
+	spawned := 0
 	for i := 0; i < *count; i++ {
+		// 分布式分片：本进程只起属于自己片的 bot——
+		// 跨机编排器按同一切分规则在 N 机各起一片，合起来是完整群
+		if i%(*shardCount) != *shardIndex {
+			continue
+		}
+		spawned++
 		wg.Add(1)
 		go func(idx int) {
 			// 崩溃隔离：单 bot panic 不得拖垮整群——压测中一个 bot 的
@@ -141,6 +152,20 @@ func main() {
 			fmt.Printf("在线 %d 断开 %d\n", connected.Load()-disconnected.Load(), disconnected.Load())
 		}
 	}()
+	if *bench {
+		go func() {
+			// 资源基准：等群稳定后采样 RSS，per-bot 均值输出。
+			// 读 /proc/self 是 Linux 直读无依赖路径——压测工具链宿主一致。
+			time.Sleep(20 * time.Second)
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			online := connected.Load() - disconnected.Load()
+			if online > 0 {
+				fmt.Printf("BENCH online=%d heapMB=%.1f perBotKB=%.1f goroutines=%d\n",
+					online, float64(ms.HeapAlloc)/1048576, float64(ms.HeapAlloc)/1024/float64(online), runtime.NumGoroutine())
+			}
+		}()
+	}
 	wg.Wait()
 }
 

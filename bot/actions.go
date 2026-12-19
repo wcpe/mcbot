@@ -52,10 +52,27 @@ func (b *Bot) UseItem() error {
 	return b.conn.UseItem(0, b.nextSeq())
 }
 
-// handleConfigPayload configuration 阶段 mod 通道协商挂点。
-// 当前语义：vanilla 沉默（不理解不回）——NeoForge/Fabric 协商体未实现前
-// 不应答是最诚实的兼容姿态（服务器按 vanilla 客户端对待）。
-func (b *Bot) handleConfigPayload(channel string, data []byte) ([]byte, bool) {
+func (b *Bot) handleConfigPayload(channel string, data []byte, send func(ch string, payload []byte) error) ([]byte, bool) {
+	if b.modProfile == nil {
+		return nil, false
+	}
+	if b.modProfile.Loader == modproto.LoaderNeoForge {
+		if b.neoforgeNego == nil {
+			b.neoforgeNego = modproto.NewNeoForgeNegotiator(*b.modProfile)
+		}
+		responses := b.neoforgeNego.HandlePayload(channel, data)
+		for i, r := range responses {
+			if i == 0 {
+				continue // 首应答走返回值通道
+			}
+			_ = send(r.Channel, r.Data) // 其余主动连发
+		}
+		if len(responses) > 0 {
+			return responses[0].Data, true
+		}
+		// 已消费观察（防 vanilla 兜底误传）
+		return nil, true
+	}
 	return nil, false
 }
 
