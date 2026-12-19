@@ -29,7 +29,8 @@ type Bot struct {
 	yaw, pit float32
 	onGround bool
 	seq      int32
-	modProfile *modproto.SimProfile
+	modProfile   *modproto.SimProfile
+	neoforgeNego *modproto.NeoForgeNegotiator
 	closed   chan struct{}
 	// OnDisconnect 断开回调（服务端 kick/网络错误）。
 	OnDisconnect func(reason string)
@@ -81,9 +82,9 @@ func (b *Bot) Connect(addr string) error {
 	}
 	// 765+（1.20.2+）configuration 阶段穿越：注册表同步/mod 协商/finish 应答。
 	if err := session.TraverseConfiguration(c, reg, b.Protocol, &session.ConfigHooks{
-		OnPayload: func(channel string, data []byte) ([]byte, bool) {
+		OnPayload: func(channel string, data []byte, send func(ch string, payload []byte) error) ([]byte, bool) {
 			if b.modProfile != nil {
-				return b.handleConfigPayload(channel, data)
+				return b.handleConfigPayload(channel, data, send)
 			}
 			return nil, false
 		},
