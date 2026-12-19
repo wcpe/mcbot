@@ -120,7 +120,7 @@ func (rt *jmRuntime) emitWorkerReady() {
 		"workerEpochGeneration": rt.workerEpochGen,
 		"botWorkerVersion":      botWorkerVersion,
 		"maxBots":               rt.maxBots,
-		"features":              []string{"offline-auth", "move", "chat", "modsim", "fleet-lifecycle"},
+		"features":              []string{"fleet-v1"},
 		"capacityGeneration":    rt.capacityGen,
 	})
 }
