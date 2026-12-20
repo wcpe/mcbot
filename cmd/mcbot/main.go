@@ -42,6 +42,7 @@ func main() {
 	digAt := flag.String("dig", "", "挖掘目标方块 x,y,z(进服后挖一次至破坏)")
 	mixSpec := flag.String("mix", "", "行为编排配比(如 wander:40,combat:30,digger:20,chatter:10)——按 bot 序号取模百分位确定性分配，空串回退传统统一 flag 形态")
 	spread := flag.Bool("spread", false, "径向散布：各 bot 持固定罗盘朝向偏置游走，随时间扩散入不同 region")
+	moveHz := flag.Int("move-hz", 20, "移动包频率 Hz（20=vanilla 全速；降频直接削减服务端入队压力，压测墙形验证用）")
 	// JianManager bot-worker 兼容模式：父进程 spawn 时携带
 	// --worker-epoch-generation 即进入契约化 stdin/stdout JSON 行协议。
 	// 必须先于 flag.Parse 检测——该参数不在 CLI flag 集内会被拒绝。
@@ -242,7 +243,7 @@ func main() {
 				}
 			}
 			if doMove {
-				go wander(b, idx, *spread)
+				go wander(b, idx, *spread, *moveHz)
 			}
 			if doCombat {
 				stop := make(chan struct{})
@@ -299,7 +300,7 @@ func main() {
 // wander 拟真游走：三态状态机（步行/驻留/冲刺），20hz 发包。
 // spread 开启时携带确定性罗盘朝向（黄金角错位），目标点选取沿朝向
 // 偏置——群体随时间径向扩散，把负载摊进不同 region/区块域。
-func wander(b *bot.Bot, seed int, spread bool) {
+func wander(b *bot.Bot, seed int, spread bool, moveHz int) {
 	rng := rand.New(rand.NewSource(int64(seed)*7919 + 13))
 	// 黄金角（约 137.5°）错位：相邻序号 bot 朝向均匀铺满圆周无共振
 	headingRad := float64(seed) * 2.399963
@@ -310,7 +311,11 @@ func wander(b *bot.Bot, seed int, spread bool) {
 	case <-b.Done():
 		return
 	}
-	tick := time.NewTicker(50 * time.Millisecond)
+	tickMs := 50
+	if moveHz > 0 && moveHz < 20 {
+		tickMs = 1000 / moveHz
+	}
+	tick := time.NewTicker(time.Duration(tickMs) * time.Millisecond)
 	defer tick.Stop()
 	x, y, z := b.Position()
 	var tx, tz float64
@@ -358,9 +363,9 @@ func wander(b *bot.Bot, seed int, spread bool) {
 		}
 		if state != 1 {
 			// vanilla 速度：步行 4.3m/s≈0.215/tick，冲刺 5.6m/s≈0.28/tick
-			speed := 0.215
+			speed := 0.215 * float64(tickMs) / 50.0
 			if state == 2 {
-				speed = 0.28
+				speed = 0.28 * float64(tickMs) / 50.0
 				if !sprinting {
 					_ = b.SetSprinting(true)
 					sprinting = true
