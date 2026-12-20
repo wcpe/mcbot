@@ -59,6 +59,7 @@ type Bot struct {
 	// vy 垂直速度（格/tick）。vanilla 积分：vy=(vy-0.08)*0.98，
 	// 终端速度 -3.92。传送时清零。
 	vy float64
+	physTickCount int
 
 	payloads   *payloadHub
 	payloadsMu sync.RWMutex
@@ -399,7 +400,14 @@ func (b *Bot) physicsStep() {
 	b.mu.Lock()
 	moved := b.physicsTickLocked()
 	x, y, z := b.x, b.y, b.z
+	b.physTickCount++
+	evict := b.physTickCount%100 == 0
 	b.mu.Unlock()
+	// 游走迁移的窗口驱逐：传送回调只覆盖瞬移场景，步行跨 chunk 的
+	// 积累靠这里——5 秒一拍，超窗 chunk 释放防无界增长。
+	if evict && b.World != nil {
+		b.World.EvictBeyond(int32(floorF(x))>>4, int32(floorF(z))>>4)
+	}
 	if moved {
 		if os.Getenv("MCBOT_DEBUG") != "" {
 			fmt.Fprintf(os.Stderr, "[phys] y=%.2f vy=%.2f og=%v\n", y, b.vy, b.onGround)
