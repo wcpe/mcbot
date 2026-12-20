@@ -6,6 +6,7 @@ import (
 	"os"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wcpe/mcproto/modproto"
@@ -27,6 +28,9 @@ type Bot struct {
 	mu       sync.Mutex
 	x, y, z  float64
 	yaw, pit float32
+	// onGround 站立标记。默认须为 true（Connect 初始化）：压测 bot 常态
+	// 是站立地面；vanilla 语义中悬空（false）使挖掘速度降至 1/5 并影响
+	// 移动校验——从不置真曾致生存挖掘被服务端反作弊时间窗持续拒绝。
 	onGround bool
 	seq      int32
 	modProfile   *modproto.SimProfile
@@ -47,6 +51,9 @@ type Bot struct {
 
 	payloads   *payloadHub
 	payloadsMu sync.RWMutex
+	ownEntityID atomic.Int32
+	health      float32
+	windowID    int
 }
 
 // addressSuffix forge 画像加 FML3 身份标记。
@@ -59,6 +66,7 @@ func (b *Bot) addressSuffix() string {
 
 // Connect 拨号+离线登录+进入 play 态。
 func (b *Bot) Connect(addr string) error {
+	b.onGround = true
 	vreg := b.SharedReg
 	if vreg == nil {
 		vreg = version.NewRegistry()
@@ -141,6 +149,33 @@ func (b *Bot) Connect(addr string) error {
 
 // Run 读循环：分派 keepalive/传送确认直到断开。
 func (b *Bot) Run() error {
+	// 位置心跳：vanilla 客户端静止时亦每 20 tick 重发位置——缺了它
+	// 服务端侧实体会按重力下坠漂移，挖掘/交互的距离校验随之失败。
+	heartbeatStop := make(chan struct{})
+	defer close(heartbeatStop)
+	go func() {
+		// 等首个服务端传送包落地再发，避免 play 前垃圾包流。
+		select {
+		case <-b.spawnCh:
+		case <-heartbeatStop:
+			return
+		}
+		tick := time.NewTicker(1 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-heartbeatStop:
+				return
+			case <-b.closed:
+				return
+			case <-tick.C:
+				b.mu.Lock()
+				x, y, z := b.x, b.y, b.z
+				b.mu.Unlock()
+				_ = b.SendPosition(x, y, z)
+			}
+		}
+	}()
 	buf := make([]byte, 256*1024)
 	for {
 		payloads, err := b.conn.ReadPayload(buf)
@@ -153,6 +188,9 @@ func (b *Bot) Run() error {
 		}
 		for _, p := range payloads {
 			name, consumed, err := b.conn.HandleFrame(p)
+			if os.Getenv("MCBOT_DEBUG") != "" && err == nil && !consumed {
+				fmt.Fprintf(os.Stderr, "[pkt] %s\n", name)
+			}
 			if err != nil {
 				if b.OnDisconnect != nil {
 					b.OnDisconnect(err.Error())
@@ -170,6 +208,35 @@ func (b *Bot) Run() error {
 					fmt.Fprintf(os.Stderr, "[trk-dbg] %s ok=%v err=%v\n", name, ok, err)
 				}
 			}
+			// 生命征象旁路：join game 捕获自身实体 id、update_health 同步生命值。
+			if !consumed && (name == "open_window" || name == "window_close" || name == "close_window") {
+				body := stripPacketID(p)
+				b.mu.Lock()
+				if name == "open_window" {
+					if m, ok, _ := b.conn.DecodeClientbound(name, body); ok {
+						if id, ok2 := intOf(m["windowId"]); ok2 {
+							b.windowID = int(id)
+						}
+					}
+				} else {
+					b.windowID = 0
+				}
+				b.mu.Unlock()
+			}
+			if !consumed && (name == "login" || name == "update_health") {
+				body := stripPacketID(p)
+				if m, ok, _ := b.conn.DecodeClientbound(name, body); ok {
+					if name == "login" {
+						if id, ok2 := intOf(m["entityId"]); ok2 {
+							b.ownEntityID.Store(int32(id))
+						}
+					} else if hp, ok2 := floatOf(m["health"]); ok2 {
+						b.mu.Lock()
+						b.health = hp
+						b.mu.Unlock()
+					}
+				}
+			}
 		}
 	}
 }
@@ -180,7 +247,9 @@ func (b *Bot) SendPosition(x, y, z float64) error {
 	b.x, b.y, b.z = x, y, z
 	b.mu.Unlock()
 	return b.conn.SendPlay("position", map[string]any{
-		"x": x, "y": y, "z": z, "onGround": b.onGround,
+		// onGround 为 767 前布尔形态；flags 为 768+ MovementFlags 位掩码
+		// （bit0=onGround）。编码器按版本 schema 取其一，多余键忽略。
+		"x": x, "y": y, "z": z, "onGround": b.onGround, "flags": b.moveFlags(),
 	})
 }
 
@@ -191,8 +260,16 @@ func (b *Bot) SendPositionLook(x, y, z float64, yaw, pitch float32) error {
 	b.yaw, b.pit = yaw, pitch
 	b.mu.Unlock()
 	return b.conn.SendPlay("position_look", map[string]any{
-		"x": x, "y": y, "z": z, "yaw": yaw, "pitch": pitch, "onGround": b.onGround,
+		"x": x, "y": y, "z": z, "yaw": yaw, "pitch": pitch, "onGround": b.onGround, "flags": b.moveFlags(),
 	})
+}
+
+// moveFlags MovementFlags 位掩码：bit0 onGround，bit1 horizontalCollision（不上报）。
+func (b *Bot) moveFlags() int64 {
+	if b.onGround {
+		return 1
+	}
+	return 0
 }
 
 // Position 当前坐标（传送同步后由服务端权威更新）。
@@ -239,4 +316,28 @@ func splitHostPort(addr string) (string, uint16) {
 		}
 	}
 	return host, port
+}
+
+func intOf(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int32:
+		return int64(n), true
+	case float64:
+		return int64(n), true
+	}
+	return 0, false
+}
+
+func floatOf(v any) (float32, bool) {
+	switch n := v.(type) {
+	case float32:
+		return n, true
+	case float64:
+		return float32(n), true
+	case int64:
+		return float32(n), true
+	}
+	return 0, false
 }
