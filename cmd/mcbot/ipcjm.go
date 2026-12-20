@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,21 +36,21 @@ import (
 
 // jmSnapshot 单 bot 快照（对齐 BotStateSnapshot 冻结字段）。
 type jmSnapshot struct {
-	ID                    string          `json:"id"`
-	Status                string          `json:"status"`
-	Name                  string          `json:"name"`
-	SessionID             string          `json:"sessionId"`
-	Generation            int             `json:"generation"`
-	WorkerEpoch           string          `json:"workerEpoch"`
-	WorkerEpochGeneration int             `json:"workerEpochGeneration"`
-	EventSeq              int64           `json:"eventSeq"`
-	ReconnectCount        int             `json:"reconnectCount"`
-	ObservedAt            int64           `json:"observedAt"`
-	ConfigHash            string          `json:"configHash,omitempty"`
-	Behavior              string          `json:"behavior,omitempty"`
-	LastError             string          `json:"lastError,omitempty"`
-	ErrorCode             string          `json:"errorCode,omitempty"`
-	Position              *jmSnapshotPos  `json:"position,omitempty"`
+	ID                    string         `json:"id"`
+	Status                string         `json:"status"`
+	Name                  string         `json:"name"`
+	SessionID             string         `json:"sessionId"`
+	Generation            int            `json:"generation"`
+	WorkerEpoch           string         `json:"workerEpoch"`
+	WorkerEpochGeneration int            `json:"workerEpochGeneration"`
+	EventSeq              int64          `json:"eventSeq"`
+	ReconnectCount        int            `json:"reconnectCount"`
+	ObservedAt            int64          `json:"observedAt"`
+	ConfigHash            string         `json:"configHash,omitempty"`
+	Behavior              string         `json:"behavior,omitempty"`
+	LastError             string         `json:"lastError,omitempty"`
+	ErrorCode             string         `json:"errorCode,omitempty"`
+	Position              *jmSnapshotPos `json:"position,omitempty"`
 }
 
 // jmSnapshotPos 坐标。
@@ -299,7 +300,27 @@ func (rt *jmRuntime) stopBots(ids []string) []jmItemResult {
 		}
 		results = append(results, jmItemResult{BotID: id, Accepted: true, Skipped: false, Status: "stopped"})
 	}
+	releaseMemoryIfIdle(rt)
 	return results
+}
+
+// releaseMemoryIfIdle fleet 清空后异步归还堆内存——Go runtime 惰性
+// 归还 OS 导致大规模压测停止后 RSS 长时间挂高（实测 314MB 滞留），
+// 运营者无法分辨是泄漏还是惰性。bot 生命周期本身无泄漏（实证：
+// 停止后 goroutine 归零、堆净增回落 97%）——此处只是让 RSS 行为
+// 与真实占用对齐。异步执行：GC+FreeOSMemory 有 STW 成本，不得阻塞
+// 停止应答链。
+func releaseMemoryIfIdle(rt *jmRuntime) {
+	rt.mu.Lock()
+	empty := len(rt.bots) == 0
+	rt.mu.Unlock()
+	if !empty {
+		return
+	}
+	go func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+	}()
 }
 
 // sendCommand 聊天/命令直发（传输无关）。
