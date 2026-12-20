@@ -128,6 +128,9 @@ func (b *Bot) Connect(addr string) error {
 	}
 	b.spawnCh = make(chan struct{})
 	b.conn.OnTeleport = func(x, y, z float64) {
+		if os.Getenv("MCBOT_DEBUG") != "" {
+			fmt.Printf("[tp] %s teleport x=%.1f y=%.1f z=%.1f\n", b.Username, x, y, z)
+		}
 		b.mu.Lock()
 		b.x, b.y, b.z = x, y, z
 		b.vy = 0
@@ -228,6 +231,9 @@ func (b *Bot) Run() error {
 			return err
 		}
 		for _, p := range payloads {
+			if os.Getenv("MCBOT_FRAMES") != "" {
+				fmt.Fprintf(os.Stderr, "[frame] t=%d id=%#x len=%d\n", time.Now().UnixMilli(), p[0], len(p))
+			}
 			name, consumed, err := b.conn.HandleFrame(p)
 			if os.Getenv("MCBOT_DEBUG") != "" && err == nil && !consumed {
 				fmt.Fprintf(os.Stderr, "[pkt] %s\n", name)
@@ -395,6 +401,9 @@ func (b *Bot) physicsStep() {
 	x, y, z := b.x, b.y, b.z
 	b.mu.Unlock()
 	if moved {
+		if os.Getenv("MCBOT_DEBUG") != "" {
+			fmt.Fprintf(os.Stderr, "[phys] y=%.2f vy=%.2f og=%v\n", y, b.vy, b.onGround)
+		}
 		_ = b.SendPosition(x, y, z)
 	}
 }
