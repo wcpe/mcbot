@@ -20,3 +20,8 @@ func (b *Bot) ClickWindowSlot(windowID uint8, slot int16, button int8) error {
 func (b *Bot) CloseContainer(windowID uint8) error {
 	return b.conn.CloseWindow(windowID)
 }
+
+// ClickSlotShift shift 点击槽位（容器→背包快速转移的 vanilla 路径）。
+func (b *Bot) ClickSlotShift(windowID uint8, slot int16) error {
+	return b.conn.WindowClick(windowID, 0, slot, 0, session.ClickShift, nil, session.EmptySlot())
+}

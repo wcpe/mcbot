@@ -36,6 +36,9 @@ func main() {
 	shardCount := flag.Int("shard-count", 1, "分片总数")
 	bench := flag.Bool("bench", false, "资源基准模式：测量并输出 per-bot 内存/CPU 占用后退出")
 	jitter := flag.Bool("jitter", true, "登录错峰加随机抖动(防雷群同步)")
+	combat := flag.Bool("combat", false, "战斗行为：持续攻击最近实体")
+	autoRespawn := flag.Bool("auto-respawn", false, "生命值归零自动重生")
+	digAt := flag.String("dig", "", "挖掘目标方块 x,y,z(进服后挖一次至破坏)")
 	// JianManager bot-worker 兼容模式：父进程 spawn 时携带
 	// --worker-epoch-generation 即进入契约化 stdin/stdout JSON 行协议。
 	// 必须先于 flag.Parse 检测——该参数不在 CLI flag 集内会被拒绝。
@@ -164,6 +167,22 @@ func main() {
 			if *move {
 				go wander(b, idx)
 			}
+			if *combat {
+				stop := make(chan struct{})
+				go func() {
+					select {
+					case <-b.Spawned():
+						b.CombatLoop(stop)
+					case <-b.Done():
+					}
+				}()
+			}
+			if *autoRespawn {
+				go respawnLoop(b)
+			}
+			if *digAt != "" {
+				go digOnce(b, *digAt)
+			}
 			if *chatter > 0 {
 				go chatLoop(b, idx, *chatter)
 			}
@@ -207,6 +226,7 @@ func wander(b *bot.Bot, seed int) {
 	defer tick.Stop()
 	x, y, z := b.Position()
 	var tx, tz float64
+	sprinting := false
 	state := 0 // 0 步行 1 驻留 2 冲刺
 	stateTTL := 0
 	for range tick.C {
@@ -236,6 +256,13 @@ func wander(b *bot.Bot, seed int) {
 			speed := 0.2
 			if state == 2 {
 				speed = 0.43
+				if !sprinting {
+					_ = b.SetSprinting(true)
+					sprinting = true
+				}
+			} else if sprinting {
+				_ = b.SetSprinting(false)
+				sprinting = false
 			}
 			dx, dz := tx-x, tz-z
 			dist := dx*dx + dz*dz
@@ -280,4 +307,40 @@ func chatLoop(b *bot.Bot, seed, intervalSec int) {
 			return
 		}
 	}
+}
+
+// respawnLoop 生命归零自动重生——vanilla 死亡界面点击的自动化形态。
+func respawnLoop(b *bot.Bot) {
+	tk := time.NewTicker(500 * time.Millisecond)
+	defer tk.Stop()
+	dead := false
+	for {
+		select {
+		case <-b.Done():
+			return
+		case <-tk.C:
+			hp := b.Health()
+			if hp <= 0 && !dead {
+				dead = true
+				// 死亡界面停顿拟真后再请求重生
+				time.AfterFunc(1200*time.Millisecond, func() { _ = b.Respawn() })
+			} else if hp > 0 {
+				dead = false
+			}
+		}
+	}
+}
+
+// digOnce 进服后挖掘指定方块一次（x,y,z 逗号分隔）。
+func digOnce(b *bot.Bot, spec string) {
+	var x, y, z int32
+	if _, err := fmt.Sscanf(spec, "%d,%d,%d", &x, &y, &z); err != nil {
+		return
+	}
+	select {
+	case <-b.Spawned():
+	case <-b.Done():
+		return
+	}
+	_ = b.DigUntilBreak(x, y, z, 1, 900)
 }
