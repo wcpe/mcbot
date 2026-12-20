@@ -4,7 +4,7 @@ go 1.26.2
 
 require (
 	github.com/wcpe/JianManager v0.26.1-0.20261219234657-8dee59d6c2f9
-	github.com/wcpe/mcproto v0.6.0
+	github.com/wcpe/mcproto v0.6.1
 	google.golang.org/grpc v1.81.1
 )
 
