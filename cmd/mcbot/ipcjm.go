@@ -1,16 +1,16 @@
 package main
 
-// JianManager bot-worker IPC 兼容模式：实现 stdin/stdout JSON 行协议契约，
-// 使 mcbot 可作为 bot-worker 后端直接替换 Node/mineflayer 运行时——
-// Worker Node spawn 本二进制即获得全部 Fleet 生命周期驱动能力。
+// JianManager bot-worker 传输无关核心 + stdin/stdout JSON 行协议传输层。
 //
-// 契约对齐 JianManager apps/bot-worker/src/ipc/types.ts：
-//   命令入：create-bots/stop-bots/get-fleet-snapshot/send-command/set-behavior
-//   事件出：worker-ready/heartbeat/batch-result/fleet-snapshot-result/
-//           bot-state/bot-event(spawn|kicked|end)/bot-error/chat/command-sent
+// 架构分层（ADR-077 双轨迁移期）：
+//   核心层 jmRuntime：bot 生命周期账本/创建/停止/快照/事件语义——传输无关
+//   事件汇 jmEventSink：语义事件类型化出口，两传输层各自实现
+//   JSON 传输 jsonSink+runJMIPC：stdin/stdout 行协议（node-ipc 轨，对齐
+//     apps/bot-worker/src/ipc/types.ts 契约，字节形态不变）
+//   gRPC 传输 grpcSink+runJMGRPC：proto/botworker.proto 一等契约（见 grpcjm.go）
 //
 // 尚未实现的编排面（command-schedule/signal-actions/run-script 场景编排）
-// 收到时明确回 bot-error 不支持，而不是静默吞掉——对齐失败可诊断原则。
+// 两轨一致：JSON 轨回 bot-error，gRPC 轨回 UNIMPLEMENTED——显式不静默。
 
 import (
 	"bufio"
@@ -31,17 +31,74 @@ import (
 	"github.com/wcpe/mcproto/version"
 )
 
+// ---------- 类型化契约结构（json tag 对齐 legacy 字节形态） ----------
+
+// jmSnapshot 单 bot 快照（对齐 BotStateSnapshot 冻结字段）。
+type jmSnapshot struct {
+	ID                    string          `json:"id"`
+	Status                string          `json:"status"`
+	Name                  string          `json:"name"`
+	SessionID             string          `json:"sessionId"`
+	Generation            int             `json:"generation"`
+	WorkerEpoch           string          `json:"workerEpoch"`
+	WorkerEpochGeneration int             `json:"workerEpochGeneration"`
+	EventSeq              int64           `json:"eventSeq"`
+	ReconnectCount        int             `json:"reconnectCount"`
+	ObservedAt            int64           `json:"observedAt"`
+	ConfigHash            string          `json:"configHash,omitempty"`
+	Behavior              string          `json:"behavior,omitempty"`
+	LastError             string          `json:"lastError,omitempty"`
+	ErrorCode             string          `json:"errorCode,omitempty"`
+	Position              *jmSnapshotPos  `json:"position,omitempty"`
+}
+
+// jmSnapshotPos 坐标。
+type jmSnapshotPos struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	Z float64 `json:"z"`
+}
+
+// jmItemResult 逐 bot 准入/停止回执。
+type jmItemResult struct {
+	BotID     string `json:"botId"`
+	Accepted  bool   `json:"accepted"`
+	Skipped   bool   `json:"skipped"`
+	Status    string `json:"status"`
+	ErrorCode string `json:"errorCode,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// ---------- 事件汇 ----------
+
+// jmEventSink 语义事件类型化出口——传输层实现。
+// 方法不得在持锁路径同步重入 runtime（实现侧应异步化或拷贝后发送）。
+type jmEventSink interface {
+	// WorkerReady 启动握手（maxBots/features/epoch 全在 rt 上）。
+	WorkerReady(rt *jmRuntime)
+	// Heartbeat 周期容量资源心跳。
+	Heartbeat(active, connecting int64, rssBytes uint64, capacityGen int64)
+	// BotState bot-state 快照/迁移（单 bot 或批量全量）。
+	BotState(snaps []*jmSnapshot)
+	// BotEvent 单 bot 事件（spawn/kicked 等）。
+	BotEvent(botID, typ string, data map[string]any)
+	// BotError 错误诊断事件。
+	BotError(errMsg string)
+}
+
+// ---------- 核心 ----------
+
 // jmBotInstance 单 bot 运行时账本。
 type jmBotInstance struct {
-	cfg       jmBotConfig
-	b         *bot.Bot
-	status    string // connecting/connected/disconnected/stopping
+	cfg        jmBotConfig
+	b          *bot.Bot
+	status     string // connecting/connected/disconnected/stopping
 	generation int
-	sessionID string
-	eventSeq  int64
-	lastError string
-	errorCode string
-	spawnedAt time.Time
+	sessionID  string
+	eventSeq   int64
+	lastError  string
+	errorCode  string
+	spawnedAt  time.Time
 }
 
 // jmBotConfig create-bots 的逐 bot 配置（字段名对齐契约）。
@@ -61,24 +118,24 @@ type jmBotConfig struct {
 	ConnectNotBefore       int64  `json:"connectNotBefore"`
 }
 
-// jmRuntime JM IPC 模式进程级状态。
+// jmRuntime JM 模式进程级状态（传输无关核心）。
 type jmRuntime struct {
-	mu                   sync.Mutex
-	bots                 map[string]*jmBotInstance
-	workerEpoch          string
-	workerEpochGen       int
-	maxBots              int
-	capacityGen          int64
-	shared               *version.Registry
-	activeBots           atomic.Int64
-	connectingBots       atomic.Int64
-	eventSeq             atomic.Int64
-	outMu                sync.Mutex
-	rampPerSec           int
-	createdAt            time.Time
+	mu             sync.Mutex
+	bots           map[string]*jmBotInstance
+	workerEpoch    string
+	workerEpochGen int
+	maxBots        int
+	capacityGen    int64
+	shared         *version.Registry
+	activeBots     atomic.Int64
+	connectingBots atomic.Int64
+	eventSeq       atomic.Int64
+	rampPerSec     int
+	createdAt      time.Time
+	sink           jmEventSink
 }
 
-func newJMRuntime(workerEpochGen int) *jmRuntime {
+func newJMRuntime(workerEpochGen int, sink jmEventSink) *jmRuntime {
 	maxBots := 500
 	if v := os.Getenv("JM_BOT_WORKER_MAX_BOTS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -96,47 +153,11 @@ func newJMRuntime(workerEpochGen int) *jmRuntime {
 		shared:         version.NewRegistry(),
 		rampPerSec:     20,
 		createdAt:      time.Now(),
+		sink:           sink,
 	}
 }
 
-// jmEmit 事件行写出（stdout 单写者串行化）。
-func (rt *jmRuntime) jmEmit(v any) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return
-	}
-	rt.outMu.Lock()
-	_, _ = os.Stdout.Write(append(data, '\n'))
-	rt.outMu.Unlock()
-}
-
-// emitStateTransition 状态迁移立即上报单 bot bot-state——
-// 周期快照（10s）只是补充，CP 收敛靠迁移事件驱动（对齐参考实现）。
-// 不得在持锁路径调用（内部不自锁，快照读实例字段无锁竞态可接受——
-// 状态字段的写读竞态代价最多是快照晚一拍，下一周期自愈）。
-func (rt *jmRuntime) emitStateTransition(inst *jmBotInstance) {
-	snap := rt.snapshotOf(inst)
-	rt.jmEmit(map[string]any{"evt": "bot-state", "bots": []map[string]any{snap}})
-}
-
-func (rt *jmRuntime) emitError(msg string) {
-	rt.jmEmit(map[string]any{"evt": "bot-error", "error": msg})
-}
-
-// emitWorkerReady 启动即宣告——Worker Node 等此事件判活性。
-func (rt *jmRuntime) emitWorkerReady() {
-	rt.jmEmit(map[string]any{
-		"evt":                   "worker-ready",
-		"workerEpoch":           rt.workerEpoch,
-		"workerEpochGeneration": rt.workerEpochGen,
-		"botWorkerVersion":      botWorkerVersion,
-		"maxBots":               rt.maxBots,
-		"features":              []string{"fleet-v1"},
-		"capacityGeneration":    rt.capacityGen,
-	})
-}
-
-// heartbeat 周期容量+资源上报（10s 对齐参考实现）。
+// heartbeatLoop 周期容量+资源上报（10s 对齐参考实现）。
 func (rt *jmRuntime) heartbeatLoop(stop <-chan struct{}) {
 	tk := time.NewTicker(10 * time.Second)
 	defer tk.Stop()
@@ -147,50 +168,9 @@ func (rt *jmRuntime) heartbeatLoop(stop <-chan struct{}) {
 		case <-tk.C:
 			var ms runtime.MemStats
 			runtime.ReadMemStats(&ms)
-			rt.jmEmit(map[string]any{
-				"evt":                "heartbeat",
-				"activeBots":         rt.activeBots.Load(),
-				"connectingBots":     rt.connectingBots.Load(),
-				"rssBytes":           ms.Sys,
-				"eventLoopP95Ms":     0,
-				"droppedEvents":      0,
-				"capacityGeneration": rt.capacityGen,
-			})
+			rt.sink.Heartbeat(rt.activeBots.Load(), rt.connectingBots.Load(), ms.Sys, rt.capacityGen)
 		}
 	}
-}
-
-// snapshotOf 单 bot 快照（字段名对齐 BotStateSnapshot）。
-func (rt *jmRuntime) snapshotOf(inst *jmBotInstance) map[string]any {
-	snap := map[string]any{
-		"id":                    inst.cfg.ID,
-		"status":                inst.status,
-		"name":                  inst.cfg.Name,
-		"sessionId":             inst.sessionID,
-		"generation":            inst.generation,
-		"workerEpoch":           rt.workerEpoch,
-		"workerEpochGeneration": rt.workerEpochGen,
-		"eventSeq":              rt.eventSeq.Add(1),
-		"reconnectCount":        0,
-		"observedAt":            time.Now().UnixMilli(),
-	}
-	if inst.cfg.ConfigHash != "" {
-		snap["configHash"] = inst.cfg.ConfigHash
-	}
-	if inst.cfg.Behavior != "" {
-		snap["behavior"] = inst.cfg.Behavior
-	}
-	if inst.lastError != "" {
-		snap["lastError"] = inst.lastError
-	}
-	if inst.errorCode != "" {
-		snap["errorCode"] = inst.errorCode
-	}
-	if inst.b != nil && inst.status == "connected" {
-		x, y, z := inst.b.Position()
-		snap["position"] = map[string]any{"x": x, "y": y, "z": z}
-	}
-	return snap
 }
 
 // stateLoop 周期 bot-state 全量快照上报（10s 对齐参考实现）。
@@ -202,48 +182,61 @@ func (rt *jmRuntime) stateLoop(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-tk.C:
-			rt.mu.Lock()
-			bots := make([]map[string]any, 0, len(rt.bots))
-			for _, inst := range rt.bots {
-				bots = append(bots, rt.snapshotOf(inst))
-			}
-			rt.mu.Unlock()
-			rt.jmEmit(map[string]any{"evt": "bot-state", "bots": bots})
+			rt.sink.BotState(rt.fleetSnapshot())
 		}
 	}
 }
 
-// versionToProtocol 版本名→协议号：精确命中 GameVersion 反查，
-// 未命中回退 763（1.20.1 最大兼容面）。
-func versionToProtocol(name string) int32 {
-	for proto, vn := range gameVersionReverse {
-		if vn == name {
-			return proto
-		}
+// snapshotOf 单 bot 快照。
+func (rt *jmRuntime) snapshotOf(inst *jmBotInstance) *jmSnapshot {
+	snap := &jmSnapshot{
+		ID:                    inst.cfg.ID,
+		Status:                inst.status,
+		Name:                  inst.cfg.Name,
+		SessionID:             inst.sessionID,
+		Generation:            inst.generation,
+		WorkerEpoch:           rt.workerEpoch,
+		WorkerEpochGeneration: rt.workerEpochGen,
+		EventSeq:              rt.eventSeq.Add(1),
+		ReconnectCount:        0,
+		ObservedAt:            time.Now().UnixMilli(),
+		ConfigHash:            inst.cfg.ConfigHash,
+		Behavior:              inst.cfg.Behavior,
 	}
-	if n, err := strconv.Atoi(name); err == nil && version.Supported(int32(n)) {
-		return int32(n)
+	if inst.lastError != "" {
+		snap.LastError = inst.lastError
 	}
-	return 763
+	if inst.errorCode != "" {
+		snap.ErrorCode = inst.errorCode
+	}
+	if inst.b != nil && inst.status == "connected" {
+		x, y, z := inst.b.Position()
+		snap.Position = &jmSnapshotPos{X: x, Y: y, Z: z}
+	}
+	return snap
 }
 
-// gameVersionReverse 唯一事实源：mcproto 数据面 GameVersion 表。
-var gameVersionReverse = data.GameVersion
+// fleetSnapshot 全量快照（收敛基线）。
+func (rt *jmRuntime) fleetSnapshot() []*jmSnapshot {
+	rt.mu.Lock()
+	bots := make([]*jmSnapshot, 0, len(rt.bots))
+	for _, inst := range rt.bots {
+		bots = append(bots, rt.snapshotOf(inst))
+	}
+	rt.mu.Unlock()
+	return bots
+}
 
-// handleCreateBots 批量创建：ramp 限速错峰 + connectNotBefore 门控。
-func (rt *jmRuntime) handleCreateBots(raw json.RawMessage) {
-	var cmd struct {
-		RequestID      string        `json:"requestId"`
-		BatchID        string        `json:"batchId"`
-		IdempotencyKey string        `json:"idempotencyKey"`
-		Bots           []jmBotConfig `json:"bots"`
-	}
-	if err := json.Unmarshal(raw, &cmd); err != nil {
-		rt.emitError("create-bots 解析失败: " + err.Error())
-		return
-	}
-	results := make([]map[string]any, 0, len(cmd.Bots))
-	for _, cfg := range cmd.Bots {
+// emitStateTransition 状态迁移立即上报单 bot bot-state——
+// 周期快照（10s）只是补充，CP 收敛靠迁移事件驱动（对齐参考实现）。
+func (rt *jmRuntime) emitStateTransition(inst *jmBotInstance) {
+	rt.sink.BotState([]*jmSnapshot{rt.snapshotOf(inst)})
+}
+
+// createBots 批量创建核心逻辑（传输无关）：ramp 限速错峰 + connectNotBefore 门控。
+func (rt *jmRuntime) createBots(cfgs []jmBotConfig) []jmItemResult {
+	results := make([]jmItemResult, 0, len(cfgs))
+	for _, cfg := range cfgs {
 		rt.mu.Lock()
 		_, dup := rt.bots[cfg.ID]
 		full := len(rt.bots) >= rt.maxBots
@@ -258,22 +251,54 @@ func (rt *jmRuntime) handleCreateBots(raw json.RawMessage) {
 		rt.mu.Unlock()
 		switch {
 		case dup:
-			results = append(results, map[string]any{"botId": cfg.ID, "accepted": false, "skipped": true, "status": "duplicate", "errorCode": "DUPLICATE_ID"})
+			results = append(results, jmItemResult{BotID: cfg.ID, Accepted: false, Skipped: true, Status: "duplicate", ErrorCode: "DUPLICATE_ID"})
 		case full:
-			results = append(results, map[string]any{"botId": cfg.ID, "accepted": false, "skipped": true, "status": "rejected", "errorCode": "CAPACITY_FULL", "error": "达到 maxBots 上限"})
+			results = append(results, jmItemResult{BotID: cfg.ID, Accepted: false, Skipped: true, Status: "rejected", ErrorCode: "CAPACITY_FULL", Error: "达到 maxBots 上限"})
 		default:
-			results = append(results, map[string]any{"botId": cfg.ID, "accepted": true, "skipped": false, "status": "connecting"})
+			results = append(results, jmItemResult{BotID: cfg.ID, Accepted: true, Skipped: false, Status: "connecting"})
 			rt.connectingBots.Add(1)
 			go rt.runBot(cfg)
 		}
 	}
-	rt.jmEmit(map[string]any{
-		"evt":            "batch-result",
-		"requestId":      cmd.RequestID,
-		"batchId":        cmd.BatchID,
-		"idempotencyKey": cmd.IdempotencyKey,
-		"results":        results,
-	})
+	return results
+}
+
+// stopBots 批量停止核心逻辑（传输无关）。
+func (rt *jmRuntime) stopBots(ids []string) []jmItemResult {
+	results := make([]jmItemResult, 0, len(ids))
+	for _, id := range ids {
+		rt.mu.Lock()
+		inst, ok := rt.bots[id]
+		if ok {
+			delete(rt.bots, id)
+		}
+		rt.mu.Unlock()
+		if !ok {
+			results = append(results, jmItemResult{BotID: id, Accepted: false, Skipped: true, Status: "already-stopped"})
+			continue
+		}
+		if inst.b != nil {
+			if inst.status == "connected" {
+				rt.activeBots.Add(-1)
+			} else {
+				rt.connectingBots.Add(-1)
+			}
+			inst.b.Close()
+		}
+		results = append(results, jmItemResult{BotID: id, Accepted: true, Skipped: false, Status: "stopped"})
+	}
+	return results
+}
+
+// sendCommand 聊天/命令直发（传输无关）。
+func (rt *jmRuntime) sendCommand(botID, command string) error {
+	rt.mu.Lock()
+	inst, ok := rt.bots[botID]
+	rt.mu.Unlock()
+	if !ok || inst.b == nil {
+		return fmt.Errorf("bot 不存在: %s", botID)
+	}
+	return inst.b.Chat(command)
 }
 
 // runBot 单 bot 生命周期 goroutine：崩溃隔离对齐 CLI 压测面纪律。
@@ -318,7 +343,7 @@ func (rt *jmRuntime) runBot(cfg jmBotConfig) {
 		rt.mu.Unlock()
 		rt.connectingBots.Add(-1)
 		rt.activeBots.Add(1)
-		rt.jmEmit(map[string]any{"evt": "bot-event", "botId": cfg.ID, "type": "spawn", "data": map[string]any{}})
+		rt.sink.BotEvent(cfg.ID, "spawn", map[string]any{})
 		rt.mu.Lock()
 		inst, ok := rt.bots[cfg.ID]
 		rt.mu.Unlock()
@@ -345,7 +370,7 @@ func (rt *jmRuntime) runBot(cfg jmBotConfig) {
 		} else {
 			rt.connectingBots.Add(-1)
 		}
-		rt.jmEmit(map[string]any{"evt": "bot-event", "botId": cfg.ID, "type": "kicked", "data": map[string]any{"reason": reason}})
+		rt.sink.BotEvent(cfg.ID, "kicked", map[string]any{"reason": reason})
 		rt.mu.Lock()
 		inst2, ok2 := rt.bots[cfg.ID]
 		rt.mu.Unlock()
@@ -380,94 +405,87 @@ func (rt *jmRuntime) botFailed(id, code, msg string) {
 	}
 	rt.mu.Unlock()
 	rt.connectingBots.Add(-1)
-	rt.jmEmit(map[string]any{"evt": "bot-event", "botId": id, "type": "kicked", "data": map[string]any{"reason": msg}})
+	rt.sink.BotEvent(id, "kicked", map[string]any{"reason": msg})
 }
 
-// handleStopBots 批量停止：逐项 accepted 后批量回执。
-func (rt *jmRuntime) handleStopBots(raw json.RawMessage) {
-	var cmd struct {
-		RequestID string   `json:"requestId"`
-		BotIDs    []string `json:"botIds"`
+// versionToProtocol 版本名→协议号：精确命中 GameVersion 反查，
+// 未命中回退 763（1.20.1 最大兼容面）。
+func versionToProtocol(name string) int32 {
+	for proto, vn := range gameVersionReverse {
+		if vn == name {
+			return proto
+		}
 	}
-	if err := json.Unmarshal(raw, &cmd); err != nil {
-		rt.emitError("stop-bots 解析失败: " + err.Error())
+	if n, err := strconv.Atoi(name); err == nil && version.Supported(int32(n)) {
+		return int32(n)
+	}
+	return 763
+}
+
+// gameVersionReverse 唯一事实源：mcproto 数据面 GameVersion 表。
+var gameVersionReverse = data.GameVersion
+
+// ---------- JSON 传输层（node-ipc 轨，字节形态与历史一致） ----------
+
+// jsonSink stdin/stdout JSON 行协议事件汇。
+type jsonSink struct {
+	outMu sync.Mutex
+}
+
+func (s *jsonSink) emit(v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
 		return
 	}
-	results := make([]map[string]any, 0, len(cmd.BotIDs))
-	for _, id := range cmd.BotIDs {
-		rt.mu.Lock()
-		inst, ok := rt.bots[id]
-		if ok {
-			delete(rt.bots, id)
-		}
-		rt.mu.Unlock()
-		if !ok {
-			results = append(results, map[string]any{"botId": id, "accepted": false, "skipped": true, "status": "already-stopped"})
-			continue
-		}
-		if inst.b != nil {
-			if inst.status == "connected" {
-				rt.activeBots.Add(-1)
-			} else {
-				rt.connectingBots.Add(-1)
-			}
-			inst.b.Close()
-		}
-		results = append(results, map[string]any{"botId": id, "accepted": true, "skipped": false, "status": "stopped"})
-	}
-	rt.jmEmit(map[string]any{
-		"evt":       "batch-result",
-		"requestId": cmd.RequestID,
-		"results":   results,
+	s.outMu.Lock()
+	_, _ = os.Stdout.Write(append(data, '\n'))
+	s.outMu.Unlock()
+}
+
+func (s *jsonSink) WorkerReady(rt *jmRuntime) {
+	s.emit(map[string]any{
+		"evt":                   "worker-ready",
+		"workerEpoch":           rt.workerEpoch,
+		"workerEpochGeneration": rt.workerEpochGen,
+		"botWorkerVersion":      botWorkerVersion,
+		"maxBots":               rt.maxBots,
+		"features":              []string{"fleet-v1"},
+		"capacityGeneration":    rt.capacityGen,
 	})
 }
 
-// handleFleetSnapshot 快照请求同步回执。
-func (rt *jmRuntime) handleFleetSnapshot(raw json.RawMessage) {
-	var cmd struct {
-		RequestID string `json:"requestId"`
-	}
-	_ = json.Unmarshal(raw, &cmd)
-	rt.mu.Lock()
-	bots := make([]map[string]any, 0, len(rt.bots))
-	for _, inst := range rt.bots {
-		bots = append(bots, rt.snapshotOf(inst))
-	}
-	rt.mu.Unlock()
-	rt.jmEmit(map[string]any{"evt": "fleet-snapshot-result", "requestId": cmd.RequestID, "bots": bots})
+func (s *jsonSink) Heartbeat(active, connecting int64, rssBytes uint64, capacityGen int64) {
+	s.emit(map[string]any{
+		"evt":                "heartbeat",
+		"activeBots":         active,
+		"connectingBots":     connecting,
+		"rssBytes":           rssBytes,
+		"eventLoopP95Ms":     0,
+		"droppedEvents":      0,
+		"capacityGeneration": capacityGen,
+	})
 }
 
-// handleSendCommand 聊天/命令直发。
-func (rt *jmRuntime) handleSendCommand(raw json.RawMessage) {
-	var cmd struct {
-		BotID   string `json:"botId"`
-		Command string `json:"command"`
-	}
-	if err := json.Unmarshal(raw, &cmd); err != nil {
-		rt.emitError("send-command 解析失败: " + err.Error())
-		return
-	}
-	rt.mu.Lock()
-	inst, ok := rt.bots[cmd.BotID]
-	rt.mu.Unlock()
-	if !ok || inst.b == nil {
-		rt.emitError("send-command: bot 不存在: " + cmd.BotID)
-		return
-	}
-	if err := inst.b.Chat(cmd.Command); err != nil {
-		rt.emitError("send-command 失败: " + err.Error())
-		return
-	}
-	rt.jmEmit(map[string]any{"evt": "command-sent", "botId": cmd.BotID, "command": cmd.Command})
+func (s *jsonSink) BotState(snaps []*jmSnapshot) {
+	s.emit(map[string]any{"evt": "bot-state", "bots": snaps})
 }
 
-// runJMIPC JM 兼容模式主循环。
+func (s *jsonSink) BotEvent(botID, typ string, data map[string]any) {
+	s.emit(map[string]any{"evt": "bot-event", "botId": botID, "type": typ, "data": data})
+}
+
+func (s *jsonSink) BotError(errMsg string) {
+	s.emit(map[string]any{"evt": "bot-error", "error": errMsg})
+}
+
+// runJMIPC JM JSON 兼容模式主循环。
 func runJMIPC(workerEpochGen int) {
-	rt := newJMRuntime(workerEpochGen)
+	sink := &jsonSink{}
+	rt := newJMRuntime(workerEpochGen, sink)
 	stop := make(chan struct{})
 	go rt.heartbeatLoop(stop)
 	go rt.stateLoop(stop)
-	rt.emitWorkerReady()
+	sink.WorkerReady(rt)
 
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 262144), 262144)
@@ -480,30 +498,75 @@ func runJMIPC(workerEpochGen int) {
 			Cmd string `json:"cmd"`
 		}
 		if err := json.Unmarshal([]byte(line), &head); err != nil {
-			rt.emitError("无效的 JSON 消息: " + line)
+			sink.BotError("无效的 JSON 消息: " + line)
 			continue
 		}
 		raw := json.RawMessage(line)
 		switch head.Cmd {
 		case "create-bots":
-			rt.handleCreateBots(raw)
+			var cmd struct {
+				RequestID      string        `json:"requestId"`
+				BatchID        string        `json:"batchId"`
+				IdempotencyKey string        `json:"idempotencyKey"`
+				Bots           []jmBotConfig `json:"bots"`
+			}
+			if err := json.Unmarshal(raw, &cmd); err != nil {
+				sink.BotError("create-bots 解析失败: " + err.Error())
+				continue
+			}
+			results := rt.createBots(cmd.Bots)
+			sink.emit(map[string]any{
+				"evt":            "batch-result",
+				"requestId":      cmd.RequestID,
+				"batchId":        cmd.BatchID,
+				"idempotencyKey": cmd.IdempotencyKey,
+				"results":        results,
+			})
 		case "stop-bots":
-			rt.handleStopBots(raw)
+			var cmd struct {
+				RequestID string   `json:"requestId"`
+				BotIDs    []string `json:"botIds"`
+			}
+			if err := json.Unmarshal(raw, &cmd); err != nil {
+				sink.BotError("stop-bots 解析失败: " + err.Error())
+				continue
+			}
+			results := rt.stopBots(cmd.BotIDs)
+			sink.emit(map[string]any{
+				"evt":       "batch-result",
+				"requestId": cmd.RequestID,
+				"results":   results,
+			})
 		case "get-fleet-snapshot":
-			rt.handleFleetSnapshot(raw)
+			var cmd struct {
+				RequestID string `json:"requestId"`
+			}
+			_ = json.Unmarshal(raw, &cmd)
+			sink.emit(map[string]any{"evt": "fleet-snapshot-result", "requestId": cmd.RequestID, "bots": rt.fleetSnapshot()})
 		case "send-command":
-			rt.handleSendCommand(raw)
+			var cmd struct {
+				BotID   string `json:"botId"`
+				Command string `json:"command"`
+			}
+			if err := json.Unmarshal(raw, &cmd); err != nil {
+				sink.BotError("send-command 解析失败: " + err.Error())
+				continue
+			}
+			if err := rt.sendCommand(cmd.BotID, cmd.Command); err != nil {
+				sink.BotError("send-command 失败: " + err.Error())
+				continue
+			}
+			sink.emit(map[string]any{"evt": "command-sent", "botId": cmd.BotID, "command": cmd.Command})
 		case "set-behavior":
 			// 行为切换当前仅建/停时生效——明确不支持运行中切换
-			rt.emitError("set-behavior 运行中切换暂未支持（创建时 behavior 字段生效）")
+			sink.BotError("set-behavior 运行中切换暂未支持（创建时 behavior 字段生效）")
 		case "command-schedule", "command-schedule-release", "command-schedule-cancel",
 			"signal-actions", "run-script", "stop-script":
-			rt.emitError("场景编排面暂未实现: " + head.Cmd)
+			sink.BotError("场景编排面暂未实现: " + head.Cmd)
 		default:
-			rt.emitError("未知命令: " + head.Cmd)
+			sink.BotError("未知命令: " + head.Cmd)
 		}
 	}
-	close(stop)
 }
 
 const botWorkerVersion = "0.1.2"

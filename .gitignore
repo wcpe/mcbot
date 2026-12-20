@@ -33,3 +33,4 @@ Thumbs.db
 
 # Node 依赖（shim 本地验证用，永不入库）
 node_modules
+/mcbot

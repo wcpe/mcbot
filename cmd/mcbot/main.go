@@ -39,13 +39,26 @@ func main() {
 	// JianManager bot-worker 兼容模式：父进程 spawn 时携带
 	// --worker-epoch-generation 即进入契约化 stdin/stdout JSON 行协议。
 	// 必须先于 flag.Parse 检测——该参数不在 CLI flag 集内会被拒绝。
+	grpcSocket := ""
+	gen := 0
+	hasGen := false
 	for _, arg := range os.Args[1:] {
 		if strings.HasPrefix(arg, "--worker-epoch-generation=") {
-			gen := 0
 			fmt.Sscanf(strings.TrimPrefix(arg, "--worker-epoch-generation="), "%d", &gen)
-			runJMIPC(gen)
-			return
+			hasGen = true
 		}
+		if strings.HasPrefix(arg, "--grpc-socket=") {
+			grpcSocket = strings.TrimPrefix(arg, "--grpc-socket=")
+		}
+	}
+	// gRPC 轨优先：携带 --grpc-socket 即为一等契约模式（ADR-077）
+	if grpcSocket != "" {
+		runJMGRPC(gen, grpcSocket)
+		return
+	}
+	if hasGen {
+		runJMIPC(gen)
+		return
 	}
 	flag.Parse()
 
