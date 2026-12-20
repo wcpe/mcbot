@@ -2,6 +2,7 @@
 package main
 
 import (
+	"math"
 	"flag"
 	"fmt"
 	"math/rand"
@@ -252,10 +253,12 @@ func wander(b *bot.Bot, seed int) {
 			tz = z + (rng.Float64()-0.5)*48
 		}
 		stateTTL--
+		yaw := float32(0)
 		if state != 1 {
-			speed := 0.2
+			// vanilla 速度：步行 4.3m/s≈0.215/tick，冲刺 5.6m/s≈0.28/tick
+			speed := 0.215
 			if state == 2 {
-				speed = 0.43
+				speed = 0.28
 				if !sprinting {
 					_ = b.SetSprinting(true)
 					sprinting = true
@@ -270,9 +273,10 @@ func wander(b *bot.Bot, seed int) {
 				inv := speed / sqrt64(dist)
 				x += dx * inv
 				z += dz * inv
+				// 朝向面向移动方向（vanilla yaw 0 度朝 +Z/南，取反 atan2 角度）
+				yaw = float32(math.Atan2(dx, dz) * -180.0 / math.Pi)
 			}
 		}
-		yaw := float32(0)
 		if err := b.SendPositionLook(x, y, z, yaw, 0); err != nil {
 			return
 		}
