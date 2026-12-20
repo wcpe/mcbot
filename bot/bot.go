@@ -277,10 +277,18 @@ func (b *Bot) Run() error {
 			// 解析失败静默跳过——追踪是旁路感知，不得反噬主消费循环。
 			if !consumed && b.Entities != nil && isEntityPacket(name) {
 				body := stripPacketID(p)
-				if vals, ok, _ := b.conn.DecodeClientbound(name, body); ok && len(vals) > 0 {
-					b.Entities.handlePacket(name, vals)
-				} else if os.Getenv("MCBOT_DEBUG") != "" {
-					fmt.Fprintf(os.Stderr, "[trk-dbg] %s ok=%v err=%v\n", name, ok, err)
+				// 类型化快道优先：命中即零分配静态解码消费；
+				// 未命中（非直译包/形态漂移）回退解释器。
+				handled := false
+				if typed, ok := b.conn.DecodeTypedClientbound(name, body); ok {
+					handled = b.Entities.handleTyped(name, typed)
+				}
+				if !handled {
+					if vals, ok, _ := b.conn.DecodeClientbound(name, body); ok && len(vals) > 0 {
+						b.Entities.handlePacket(name, vals)
+					} else if os.Getenv("MCBOT_DEBUG") != "" {
+						fmt.Fprintf(os.Stderr, "[trk-dbg] %s ok=%v err=%v\n", name, ok, err)
+					}
 				}
 			}
 			// 生命征象旁路：join game 捕获自身实体 id、update_health 同步生命值。
