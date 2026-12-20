@@ -428,7 +428,7 @@ func (rt *jmRuntime) wanderIfEnabled(cfg jmBotConfig, b *bot.Bot) {
 	if cfg.Behavior == "idle" || cfg.Behavior == "stay" {
 		return
 	}
-	wander(b, 0, false)
+	wander(b, 0, false, 20)
 }
 
 func (rt *jmRuntime) botFailed(id, code, msg string) {
