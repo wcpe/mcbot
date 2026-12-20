@@ -11,6 +11,7 @@ package main
 //   - 事件发送有界队列+溢出丢弃计数（droppedEvents heartbeat 上报）
 
 import (
+	"strings"
 	"context"
 	"encoding/json"
 	"net"
@@ -145,7 +146,7 @@ func (s *grpcSink) BotEvent(botID, typ string, data map[string]any) {
 	s.broadcast(&botworkerpb.BotWorkerEvent{
 		WorkerEpochGeneration: int64(s.rt.workerEpochGen),
 		Payload: &botworkerpb.BotWorkerEvent_BotEvent{
-			BotEvent: &botworkerpb.BotEventPayload{BotId: botID, Type: typ, DataJson: string(dataJSON)},
+			BotEvent: &botworkerpb.BotEventPayload{BotId: validUTF8(botID), Type: validUTF8(typ), DataJson: string(dataJSON)},
 		},
 	})
 }
@@ -154,7 +155,7 @@ func (s *grpcSink) BotError(errMsg string) {
 	s.broadcast(&botworkerpb.BotWorkerEvent{
 		WorkerEpochGeneration: int64(s.rt.workerEpochGen),
 		Payload: &botworkerpb.BotWorkerEvent_BotError{
-			BotError: &botworkerpb.BotErrorPayload{Error: errMsg},
+			BotError: &botworkerpb.BotErrorPayload{Error: validUTF8(errMsg)},
 		},
 	})
 }
@@ -180,22 +181,30 @@ func botStatusToProto(status string) botworkerpb.BotStatus {
 	return botworkerpb.BotStatus_BOT_STATUS_UNSPECIFIED
 }
 
+
+// validUTF8 净化进 proto 的字符串——proto3 string 字段非法 UTF-8 会在 marshaling
+// 阶段直接报错并杀死整条事件流（spec 语义：流断即 child 不健康=全场屠杀）。
+// 污染源实证：服务端断开原因串在压缩边界截断后携半枚多字节序列。
+func validUTF8(s string) string {
+	return strings.ToValidUTF8(s, "�")
+}
+
 func snapshotToProto(snap *jmSnapshot) *botworkerpb.BotStateSnapshot {
 	out := &botworkerpb.BotStateSnapshot{
-		Id:                    snap.ID,
+		Id:                    validUTF8(snap.ID),
 		Status:                botStatusToProto(snap.Status),
-		Name:                  snap.Name,
-		SessionId:             snap.SessionID,
+		Name:                  validUTF8(snap.Name),
+		SessionId:             validUTF8(snap.SessionID),
 		Generation:            int64(snap.Generation),
-		ConfigHash:            snap.ConfigHash,
-		WorkerEpoch:           snap.WorkerEpoch,
+		ConfigHash:            validUTF8(snap.ConfigHash),
+		WorkerEpoch:           validUTF8(snap.WorkerEpoch),
 		WorkerEpochGeneration: int64(snap.WorkerEpochGeneration),
 		EventSeq:              uint64(snap.EventSeq),
 		ReconnectCount:        int64(snap.ReconnectCount),
-		ErrorCode:             snap.ErrorCode,
-		LastError:             snap.LastError,
+		ErrorCode:             validUTF8(snap.ErrorCode),
+		LastError:             validUTF8(snap.LastError),
 		ObservedAtUnixMs:      snap.ObservedAt,
-		Behavior:              snap.Behavior,
+		Behavior:              validUTF8(snap.Behavior),
 	}
 	if snap.Position != nil {
 		out.Position = &botworkerpb.Vec3{X: snap.Position.X, Y: snap.Position.Y, Z: snap.Position.Z}
@@ -205,12 +214,12 @@ func snapshotToProto(snap *jmSnapshot) *botworkerpb.BotStateSnapshot {
 
 func itemResultToProto(r jmItemResult) *botworkerpb.BotItemResult {
 	return &botworkerpb.BotItemResult{
-		BotId:     r.BotID,
+		BotId:     validUTF8(r.BotID),
 		Accepted:  r.Accepted,
 		Skipped:   r.Skipped,
-		Status:    r.Status,
-		ErrorCode: r.ErrorCode,
-		Error:     r.Error,
+		Status:    validUTF8(r.Status),
+		ErrorCode: validUTF8(r.ErrorCode),
+		Error:     validUTF8(r.Error),
 	}
 }
 
