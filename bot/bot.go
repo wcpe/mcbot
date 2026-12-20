@@ -382,6 +382,13 @@ func (b *Bot) physicsTickLocked() bool {
 		}
 	}
 	if !ok {
+		// 高度表未覆盖（新入区块数据未达/超视距）：fail-open 报站立。
+		// 否则位置冻结+onGround=false 会被服务端悬空判据累计踢出
+		// ——与 CollideHorizontal 的缺数据放行纪律同源。
+		if !b.onGround {
+			b.onGround = true
+			return true
+		}
 		return false
 	}
 	// 悬空重力积分
