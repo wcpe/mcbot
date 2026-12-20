@@ -25,3 +25,40 @@ func (b *Bot) CloseContainer(windowID uint8) error {
 func (b *Bot) ClickSlotShift(windowID uint8, slot int16) error {
 	return b.conn.WindowClick(windowID, 0, slot, 0, session.ClickShift, nil, session.EmptySlot())
 }
+
+// DragSplit 拖拽分堆组合序列（vanilla 拖拽路径）：
+// start(-999) → 逐格 add → end(-999)。right=true 为右键拖拽
+// （每格分发 1 件，分堆标准操作）；false 为左键拖拽（均分总量）。
+// 调用前须先点击拿起物品（ClickWindowSlot 或右键拿半堆）。
+// 按钮编码 mode5：左 0/1/2、右 4/5/6（start/add/end）。
+func (b *Bot) DragSplit(windowID uint8, slots []int16, right bool) error {
+	base := int8(0)
+	if right {
+		base = 4
+	}
+	if err := b.conn.WindowClick(windowID, 0, -999, base+0, session.ClickDrag, nil, session.EmptySlot()); err != nil {
+		return err
+	}
+	for _, slot := range slots {
+		if err := b.conn.WindowClick(windowID, 0, slot, base+1, session.ClickDrag, nil, session.EmptySlot()); err != nil {
+			return err
+		}
+	}
+	return b.conn.WindowClick(windowID, 0, -999, base+2, session.ClickDrag, nil, session.EmptySlot())
+}
+
+// CraftRecipe 合成请求薄封装（recipe book 路径）。
+// recipe 类型随版本：763 string 标识符、768+ int64 索引。
+func (b *Bot) CraftRecipe(windowID uint8, recipe any, makeAll bool) error {
+	return b.conn.CraftRecipe(windowID, recipe, makeAll)
+}
+
+// SelectTrade 交易选择薄封装。
+func (b *Bot) SelectTrade(index int32) error {
+	return b.conn.SelectTrade(index)
+}
+
+// EnchantItem 附魔选择薄封装（button 0-2）。
+func (b *Bot) EnchantItem(windowID uint8, button int8) error {
+	return b.conn.EnchantItem(windowID, button)
+}
