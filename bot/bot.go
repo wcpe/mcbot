@@ -3,6 +3,7 @@
 package bot
 
 import (
+	"encoding/binary"
 	"os"
 	"fmt"
 	"sync"
@@ -45,9 +46,19 @@ type Bot struct {
 	OnSpawn func()
 	// OnPayload 自定义负载观察钩子（调试用）。
 	OnPayload func(channel string, data []byte)
+	// OnBlockChange 方块变更旁观钩子：block_change 广播解码后回调。
+	// 服务端权威世界状态广播——挖掘/放置验收的正统裁决通道。
+	OnBlockChange func(x, y, z int32, state int64)
 	// Entities 实体追踪表（nil 则不追踪——零开销 opt-in）。
 	// 用方创建 NewEntityTracker 赋值后，消费循环自动维护。
 	Entities *EntityTracker
+	// World 地面高度表（nil 则关闭重力模拟——零开销 opt-in）。
+	// 赋值后启用 vanilla 对齐的重力落地物理：20hz 积分垂直速度，
+	// 悬空下落、触面落地、走落边缘自然下坠——服务端 flying 反作弊免疫。
+	World *WorldStore
+	// vy 垂直速度（格/tick）。vanilla 积分：vy=(vy-0.08)*0.98，
+	// 终端速度 -3.92。传送时清零。
+	vy float64
 
 	payloads   *payloadHub
 	payloadsMu sync.RWMutex
@@ -119,7 +130,11 @@ func (b *Bot) Connect(addr string) error {
 	b.conn.OnTeleport = func(x, y, z float64) {
 		b.mu.Lock()
 		b.x, b.y, b.z = x, y, z
+		b.vy = 0
 		b.mu.Unlock()
+		if b.World != nil {
+			b.World.EvictBeyond(int32(floorF(x))>>4, int32(floorF(z))>>4)
+		}
 		b.announceSync.Do(func() {
 			close(b.spawnCh)
 			close(b.announceOnce)
@@ -176,6 +191,32 @@ func (b *Bot) Run() error {
 			}
 		}
 	}()
+	// 重力物理：20hz 垂直积分。悬空（脚下无支撑）下落，触 heightmap
+	// 站立面落地。vanilla 对齐——服务端 flying 反作弊按「悬空且 y 不下降」
+	// 累计踢出，重力下落即免疫。无地面数据时保持不动（fail-open 不坠虚空）。
+	if b.World != nil {
+		physStop := make(chan struct{})
+		defer close(physStop)
+		go func() {
+			select {
+			case <-b.spawnCh:
+			case <-physStop:
+				return
+			}
+			tick := time.NewTicker(50 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-physStop:
+					return
+				case <-b.closed:
+					return
+				case <-tick.C:
+					b.physicsStep()
+				}
+			}
+		}()
+	}
 	buf := make([]byte, 256*1024)
 	for {
 		payloads, err := b.conn.ReadPayload(buf)
@@ -197,6 +238,33 @@ func (b *Bot) Run() error {
 				}
 				close(b.closed)
 				return err
+			}
+			// 高度表采集：map_chunk/unload_chunk 旁路解码。只读前缀
+			// （x,z,heightmaps），chunk 体数据不触碰——成本可忽略。
+			if !consumed && b.World != nil && (name == "map_chunk" || name == "unload_chunk") {
+				body := stripPacketID(p)
+				if name == "map_chunk" {
+					if cx, cz, hm, err := ParseChunkHeightmap(body, b.Protocol); err == nil {
+						b.World.SetChunk(cx, cz, hm)
+					}
+				} else if len(body) >= 8 {
+					b.World.ForgetChunk(int32(binary.BigEndian.Uint32(body[0:4])), int32(binary.BigEndian.Uint32(body[4:8])))
+				}
+			}
+			// 方块变更旁观：position 打包 long（x 26/z 26/y 12 符号扩展）
+			// + blockstate varint。手工解析——schema 全解码对热路径过重。
+			if !consumed && name == "block_change" && b.OnBlockChange != nil {
+				body := stripPacketID(p)
+				if len(body) >= 9 {
+					packed := int64(binary.BigEndian.Uint64(body[0:8]))
+					px := int32(packed >> 38)
+					py := int32(packed << 52 >> 52)
+					pz := int32(packed << 26 >> 38)
+					state, sn := readVarintBytes(body[8:])
+					if sn > 0 {
+						b.OnBlockChange(px, py, pz, int64(state))
+					}
+				}
 			}
 			// 实体追踪：未消费的实体系包解码入表。
 			// 解析失败静默跳过——追踪是旁路感知，不得反噬主消费循环。
@@ -270,6 +338,65 @@ func (b *Bot) moveFlags() int64 {
 		return 1
 	}
 	return 0
+}
+
+// physicsTick vanilla 垂直物理一拍：支撑判定 → 落地/贴地步进或重力积分。
+// 规则：
+//   - 脚下有 heightmap 数据且 y 在站立面 ±步进窗内：贴地（踏上矮台阶自动步进，
+//     1.2 格窗对齐 vanilla 自动步进 0.6 加余量），vy 清零，onGround=true
+//   - 否则悬空：vy=(vy-0.08)*0.98（终端 -3.92）积分下落，触及站立面即落地
+//   - 无 heightmap 数据：保持不动（fail-open——宁悬浮不坠虚空，chunk 随后即达）
+func (b *Bot) physicsTick() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.physicsTickLocked()
+}
+
+// physicsTickLocked 锁内物理一拍，返回位置是否变化。
+func (b *Bot) physicsTickLocked() bool {
+	ground, ok := b.World.GroundY(b.x, b.z)
+	if ok && b.y >= ground-0.02 && b.y <= ground+0.65 {
+		// 贴地支撑带：站住或步进上升（0.65 对齐 vanilla 自动步进 0.6——
+		// 更宽的窗口会把整格高差瞬吸上去，单拍位移超速触发反作弊）
+		if b.vy <= 0 {
+			landed := !b.onGround || b.y != ground
+			b.y = ground
+			b.vy = 0
+			b.onGround = true
+			return landed
+		}
+	}
+	if !ok {
+		return false
+	}
+	// 悬空重力积分
+	b.vy = (b.vy - 0.08) * 0.98
+	if b.vy < -3.92 {
+		b.vy = -3.92
+	}
+	b.y += b.vy
+	b.onGround = false
+	if b.y <= ground {
+		b.y = ground
+		b.vy = 0
+		b.onGround = true
+	}
+	return true
+}
+
+// physicsStep 物理一拍+按需发包。vanilla 纪律：位置变化即发包——
+// 自由落体时每拍移动必达 20hz 发送，服务端看到的单步位移与真实
+// 客户端同构（终端速度 3.92/拍），不会触发 moved too quickly。
+// 若发包频率依赖行为层（游走/心跳），驻留或低频心跳期下落会攒出
+// 几十格单步位移被反作弊回弹循环——实测事故形态。
+func (b *Bot) physicsStep() {
+	b.mu.Lock()
+	moved := b.physicsTickLocked()
+	x, y, z := b.x, b.y, b.z
+	b.mu.Unlock()
+	if moved {
+		_ = b.SendPosition(x, y, z)
+	}
 }
 
 // Position 当前坐标（传送同步后由服务端权威更新）。

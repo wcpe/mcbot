@@ -132,6 +132,9 @@ func main() {
 				Username:  fmt.Sprintf("%s%d", *prefix, idx),
 				Protocol:  int32(*protocol),
 				SharedReg: shared,
+				// 高度表常开：重力落地物理是原版真实性的地基，
+				// 内存代价约 28KB/bot 可接受。
+				World: bot.NewWorldStore(),
 			}
 			if *modsim != "" {
 				profile := modproto.SimProfile{Loader: modproto.LoaderKind(*modsim)}
@@ -146,6 +149,11 @@ func main() {
 					}
 				}
 				b.ModProfile(profile)
+			}
+			// 实体追踪：combat/dig 等交互行为的目标源。内存有界
+			// （per-bot 视距内实体数百级）按需开启。
+			if *combat {
+				b.Entities = bot.NewEntityTrackerForVersion(int32(*protocol))
 			}
 			b.OnDisconnect = func(reason string) {
 				disconnected.Add(1)
@@ -254,6 +262,13 @@ func wander(b *bot.Bot, seed int) {
 		}
 		stateTTL--
 		yaw := float32(0)
+		// 传送重同步：服务端 tp/橡皮筋修正后 b 内坐标已被权威覆盖，
+		// 本地积分坐标若继续用旧值会以大跨度回跳触发 moved too quickly。
+		sx, _, sz := b.Position()
+		if ddx, ddz := sx-x, sz-z; ddx*ddx+ddz*ddz > 25 {
+			x, z = sx, sz
+			tx, tz = x, z
+		}
 		if state != 1 {
 			// vanilla 速度：步行 4.3m/s≈0.215/tick，冲刺 5.6m/s≈0.28/tick
 			speed := 0.215
@@ -277,6 +292,10 @@ func wander(b *bot.Bot, seed int) {
 				yaw = float32(math.Atan2(dx, dz) * -180.0 / math.Pi)
 			}
 		}
+		// y 由重力物理权威驱动（b 内状态）——每拍重读，悬空下落/落地贴步
+		// 直接体现在发包流上，与 vanilla 客户端形态一致。
+		_, cy, _ := b.Position()
+		y = cy
 		if err := b.SendPositionLook(x, y, z, yaw, 0); err != nil {
 			return
 		}
@@ -335,7 +354,9 @@ func respawnLoop(b *bot.Bot) {
 	}
 }
 
-// digOnce 进服后挖掘指定方块一次（x,y,z 逗号分隔）。
+// digOnce 进服后挖掘指定方块至破坏（x,y,z 逗号分隔）。接近门控：
+// 目标在 4.5 格交互距离内才开挖，未接近则每秒重检——编排可先 join 再
+// 传送到位，挖掘在就位后自然触发；远离期间的空挖包不再骚扰服务端。
 func digOnce(b *bot.Bot, spec string) {
 	var x, y, z int32
 	if _, err := fmt.Sscanf(spec, "%d,%d,%d", &x, &y, &z); err != nil {
@@ -345,6 +366,29 @@ func digOnce(b *bot.Bot, spec string) {
 	case <-b.Spawned():
 	case <-b.Done():
 		return
+	}
+	// 传送沉淀：vanilla 实证传送确认窗口内挖掘被拒绝，对齐 4 秒。
+	select {
+	case <-time.After(4 * time.Second):
+	case <-b.Done():
+		return
+	}
+	for {
+		select {
+		case <-b.Done():
+			return
+		default:
+		}
+		bx, by, bz := b.Position()
+		dx, dy, dz := bx-float64(x)-0.5, by-float64(y)-0.5, bz-float64(z)-0.5
+		if dx*dx+dy*dy+dz*dz <= 20.25 {
+			break
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-b.Done():
+			return
+		}
 	}
 	_ = b.DigUntilBreak(x, y, z, 1, 900)
 }
