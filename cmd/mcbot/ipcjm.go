@@ -93,6 +93,7 @@ type jmBotInstance struct {
 	cfg        jmBotConfig
 	b          *bot.Bot
 	status     string // connecting/connected/disconnected/stopping
+	countedAs  string // 容量计数归属：connecting/active/空（终态出账）——迁移恰好一次
 	generation int
 	sessionID  string
 	eventSeq   int64
@@ -239,11 +240,18 @@ func (rt *jmRuntime) createBots(cfgs []jmBotConfig) []jmItemResult {
 	for _, cfg := range cfgs {
 		rt.mu.Lock()
 		_, dup := rt.bots[cfg.ID]
-		full := len(rt.bots) >= rt.maxBots
+		inflight := 0
+		for _, inst := range rt.bots {
+			if inst.status == "connecting" || inst.status == "connected" {
+				inflight++
+			}
+		}
+		full := inflight >= rt.maxBots
 		if !dup && !full {
 			rt.bots[cfg.ID] = &jmBotInstance{
 				cfg:        cfg,
 				status:     "connecting",
+				countedAs:  "connecting",
 				generation: cfg.Generation,
 				sessionID:  cfg.SessionID,
 			}
@@ -277,12 +285,16 @@ func (rt *jmRuntime) stopBots(ids []string) []jmItemResult {
 			results = append(results, jmItemResult{BotID: id, Accepted: false, Skipped: true, Status: "already-stopped"})
 			continue
 		}
+		rt.mu.Lock()
+		switch inst.countedAs {
+		case "active":
+			rt.activeBots.Add(-1)
+		case "connecting":
+			rt.connectingBots.Add(-1)
+		}
+		inst.countedAs = ""
+		rt.mu.Unlock()
 		if inst.b != nil {
-			if inst.status == "connected" {
-				rt.activeBots.Add(-1)
-			} else {
-				rt.connectingBots.Add(-1)
-			}
 			inst.b.Close()
 		}
 		results = append(results, jmItemResult{BotID: id, Accepted: true, Skipped: false, Status: "stopped"})
@@ -339,10 +351,13 @@ func (rt *jmRuntime) runBot(cfg jmBotConfig) {
 		if inst, ok := rt.bots[cfg.ID]; ok && inst.b == b {
 			inst.status = "connected"
 			inst.eventSeq++
+			if inst.countedAs == "connecting" {
+				rt.connectingBots.Add(-1)
+				rt.activeBots.Add(1)
+				inst.countedAs = "active"
+			}
 		}
 		rt.mu.Unlock()
-		rt.connectingBots.Add(-1)
-		rt.activeBots.Add(1)
 		rt.sink.BotEvent(cfg.ID, "spawn", map[string]any{})
 		rt.mu.Lock()
 		inst, ok := rt.bots[cfg.ID]
@@ -397,14 +412,27 @@ func (rt *jmRuntime) wanderIfEnabled(cfg jmBotConfig, b *bot.Bot) {
 
 func (rt *jmRuntime) botFailed(id, code, msg string) {
 	rt.mu.Lock()
-	if inst, ok := rt.bots[id]; ok {
-		inst.status = "disconnected"
-		inst.errorCode = code
-		inst.lastError = msg
-		inst.eventSeq++
+	inst, ok := rt.bots[id]
+	if !ok {
+		rt.mu.Unlock()
+		return
 	}
+	inst.status = "disconnected"
+	inst.errorCode = code
+	inst.lastError = msg
+	inst.eventSeq++
+	switch inst.countedAs {
+	case "active":
+		rt.activeBots.Add(-1)
+	case "connecting":
+		rt.connectingBots.Add(-1)
+	}
+	inst.countedAs = ""
+	failedBot := inst.b
 	rt.mu.Unlock()
-	rt.connectingBots.Add(-1)
+	if failedBot != nil {
+		failedBot.Close()
+	}
 	rt.sink.BotEvent(id, "kicked", map[string]any{"reason": msg})
 }
 
