@@ -200,3 +200,41 @@ func stripPacketID(frame []byte) []byte {
 	}
 	return nil
 }
+
+// handleTyped 类型化快道消费：genproto 生成结构体经族接口取字段直更实体表。
+// 零中间 map 分配——拥挤压测场景实体移动包是 server→client 流量主体，
+// 解释器路径（359ns/344B 每包）在本族被静态解码（16.6ns/0B）取代。
+// 返回 false=类型不含本族接口（形态漂移版本），调用方回退解释器。
+func (t *EntityTracker) handleTyped(name string, decoded any) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch name {
+	case "rel_entity_move", "entity_move_look":
+		rm, ok := decoded.(interface {
+			RelMoveFields() (int32, int16, int16, int16, bool)
+		})
+		if !ok {
+			return false
+		}
+		id, dx, dy, dz, _ := rm.RelMoveFields()
+		if e, hit := t.entities[id]; hit {
+			e.X += float64(dx) * relMoveUnit
+			e.Y += float64(dy) * relMoveUnit
+			e.Z += float64(dz) * relMoveUnit
+		}
+		return true
+	case "entity_teleport":
+		tp, ok := decoded.(interface {
+			TeleportFields() (int32, float64, float64, float64)
+		})
+		if !ok {
+			return false
+		}
+		id, x, y, z := tp.TeleportFields()
+		if e, hit := t.entities[id]; hit {
+			e.X, e.Y, e.Z = x, y, z
+		}
+		return true
+	}
+	return false
+}
