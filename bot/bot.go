@@ -34,6 +34,7 @@ type Bot struct {
 	closed       chan struct{}
 	announceOnce chan struct{}
 	announceSync sync.Once
+	spawnCh      chan struct{}
 	// OnDisconnect 断开回调（服务端 kick/网络错误）。
 	OnDisconnect func(reason string)
 	// OnSpawn 进图回调：首次传送确认（首批世界数据到达）触发一次。
@@ -106,11 +107,13 @@ func (b *Bot) Connect(addr string) error {
 		}
 		return b.handleModPayload(channel, data)
 	}
+	b.spawnCh = make(chan struct{})
 	b.conn.OnTeleport = func(x, y, z float64) {
 		b.mu.Lock()
 		b.x, b.y, b.z = x, y, z
 		b.mu.Unlock()
 		b.announceSync.Do(func() {
+			close(b.spawnCh)
 			close(b.announceOnce)
 			if b.OnSpawn != nil {
 				go b.OnSpawn()
@@ -208,6 +211,11 @@ func (b *Bot) Close() {
 
 // Done 断开信号通道。
 func (b *Bot) Done() <-chan struct{} { return b.closed }
+
+// Spawned 首个服务端传送包到达即关闭——vanilla 时序纪律：
+// 服务端权威位置未知前禁止发任何移动包（并发登录下对异步移交的
+// 服务端会形成 play 前垃圾包流，触发错态解码踢出）。
+func (b *Bot) Spawned() <-chan struct{} { return b.spawnCh }
 
 var _ = time.Second
 

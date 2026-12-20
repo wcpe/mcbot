@@ -196,6 +196,13 @@ func main() {
 // wander 拟真游走：三态状态机（步行/驻留/冲刺），20hz 发包。
 func wander(b *bot.Bot, seed int) {
 	rng := rand.New(rand.NewSource(int64(seed)*7919 + 13))
+	// vanilla 时序：等服务端首个传送包确立权威位置后才动——
+	// 提前发移动包对异步移交服务端（Folia 登录重写）是 play 前垃圾流。
+	select {
+	case <-b.Spawned():
+	case <-b.Done():
+		return
+	}
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	x, y, z := b.Position()
