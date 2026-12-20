@@ -35,6 +35,7 @@ func main() {
 	ipcMode := flag.Bool("ipc", false, "stdin/stdout JSON IPC 模式(外部编排器驱动)")
 	shardIndex := flag.Int("shard-index", 0, "分片序号(分布式编排：总群按 shard-count 切分，本进程只起自己那片)")
 	shardCount := flag.Int("shard-count", 1, "分片总数")
+	indexOffset := flag.Int("index-offset", 0, "用户名序号偏移——多波次编排：各波进程共用序号空间，偏移保证用户名不撞车")
 	bench := flag.Bool("bench", false, "资源基准模式：测量并输出 per-bot 内存/CPU 占用后退出")
 	jitter := flag.Bool("jitter", true, "登录错峰加随机抖动(防雷群同步)")
 	combat := flag.Bool("combat", false, "战斗行为：持续攻击最近实体")
@@ -178,7 +179,7 @@ func main() {
 			}
 			time.Sleep(stagger)
 			b := &bot.Bot{
-				Username:  fmt.Sprintf("%s%d", *prefix, idx),
+				Username:  fmt.Sprintf("%s%d", *prefix, idx+*indexOffset),
 				Protocol:  int32(*protocol),
 				SharedReg: shared,
 				// 高度表常开：重力落地物理是原版真实性的地基，
