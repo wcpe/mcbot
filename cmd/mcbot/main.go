@@ -40,6 +40,8 @@ func main() {
 	combat := flag.Bool("combat", false, "战斗行为：持续攻击最近实体")
 	autoRespawn := flag.Bool("auto-respawn", false, "生命值归零自动重生")
 	digAt := flag.String("dig", "", "挖掘目标方块 x,y,z(进服后挖一次至破坏)")
+	mixSpec := flag.String("mix", "", "行为编排配比(如 wander:40,combat:30,digger:20,chatter:10)——按 bot 序号取模百分位确定性分配，空串回退传统统一 flag 形态")
+	spread := flag.Bool("spread", false, "径向散布：各 bot 持固定罗盘朝向偏置游走，随时间扩散入不同 region")
 	// JianManager bot-worker 兼容模式：父进程 spawn 时携带
 	// --worker-epoch-generation 即进入契约化 stdin/stdout JSON 行协议。
 	// 必须先于 flag.Parse 检测——该参数不在 CLI flag 集内会被拒绝。
@@ -100,6 +102,52 @@ func main() {
 	var wg sync.WaitGroup
 	fmt.Printf("目标 %s 协议 %d 数量 %d\n", *addr, *protocol, *count)
 
+	// 编排配比解析：name:pct 逗号串→百分位桶。bot 序号 mod 100 落桶
+	// 决定行为集——确定性分配保证跨分片/跨轮次复测同构。
+	type mixBucket struct {
+		role string
+		hi   int // 百分位上界（不含）
+	}
+	var buckets []mixBucket
+	if *mixSpec != "" {
+		acc := 0
+		for _, part := range strings.Split(*mixSpec, ",") {
+			kv := strings.SplitN(strings.TrimSpace(part), ":", 2)
+			if len(kv) != 2 {
+				fmt.Fprintf(os.Stderr, "mix 项非法: %s\n", part)
+				os.Exit(2)
+			}
+			var pct int
+			fmt.Sscanf(kv[1], "%d", &pct)
+			acc += pct
+			buckets = append(buckets, mixBucket{role: kv[0], hi: acc})
+		}
+		if acc > 100 {
+			fmt.Fprintf(os.Stderr, "mix 配比超 100%%\n")
+			os.Exit(2)
+		}
+		if acc < 100 {
+			buckets = append(buckets, mixBucket{role: "wander", hi: 100})
+		}
+	}
+	roleOf := func(idx int) string {
+		if len(buckets) == 0 {
+			return ""
+		}
+		// 比例缩放牌位：idx*100/count——小集群亦按比例铺满全部桶
+		// （纯 idx%100 在 count<100 时只采样首桶，配比失真）。
+		p := 0
+		if *count > 0 {
+			p = idx * 100 / *count
+		}
+		for _, bk := range buckets {
+			if p < bk.hi {
+				return bk.role
+			}
+		}
+		return "wander"
+	}
+
 	spawned := 0
 	for i := 0; i < *count; i++ {
 		// 分布式分片：本进程只起属于自己片的 bot——
@@ -150,9 +198,12 @@ func main() {
 				}
 				b.ModProfile(profile)
 			}
+			// 编排角色前置决策：实体追踪等装配依赖角色——
+			// 必须在 bot 构造段决议而非连入后。
+			role := roleOf(idx)
 			// 实体追踪：combat/dig 等交互行为的目标源。内存有界
 			// （per-bot 视距内实体数百级）按需开启。
-			if *combat {
+			if *combat || role == "combat" {
 				b.Entities = bot.NewEntityTrackerForVersion(int32(*protocol))
 			}
 			b.OnDisconnect = func(reason string) {
@@ -173,10 +224,27 @@ func main() {
 			if metrics != nil {
 				metrics.Record(b.Username, "login_ok", "")
 			}
-			if *move {
-				go wander(b, idx)
+			// 角色语义：wander 游走 / combat 游走+战斗+重生 /
+			// digger 游走+就地挖掘循环+重生 / chatter 游走+聊天。
+			doMove := *move
+			doCombat := *combat
+			doRespawn := *autoRespawn
+			doDigLoop := false
+			doChat := *chatter > 0
+			if role != "" {
+				doMove = true
+				doCombat = role == "combat"
+				doRespawn = role == "combat" || role == "digger"
+				doDigLoop = role == "digger"
+				doChat = role == "chatter"
+				if metrics != nil {
+					metrics.Record(b.Username, "role", role)
+				}
 			}
-			if *combat {
+			if doMove {
+				go wander(b, idx, *spread)
+			}
+			if doCombat {
 				stop := make(chan struct{})
 				go func() {
 					select {
@@ -186,14 +254,21 @@ func main() {
 					}
 				}()
 			}
-			if *autoRespawn {
+			if doRespawn {
 				go respawnLoop(b)
+			}
+			if doDigLoop {
+				go digLoop(b, idx)
 			}
 			if *digAt != "" {
 				go digOnce(b, *digAt)
 			}
-			if *chatter > 0 {
-				go chatLoop(b, idx, *chatter)
+			if doChat {
+				iv := *chatter
+				if iv <= 0 {
+					iv = 30
+				}
+				go chatLoop(b, idx, iv)
 			}
 			b.Run()
 		}(i)
@@ -222,8 +297,12 @@ func main() {
 }
 
 // wander 拟真游走：三态状态机（步行/驻留/冲刺），20hz 发包。
-func wander(b *bot.Bot, seed int) {
+// spread 开启时携带确定性罗盘朝向（黄金角错位），目标点选取沿朝向
+// 偏置——群体随时间径向扩散，把负载摊进不同 region/区块域。
+func wander(b *bot.Bot, seed int, spread bool) {
 	rng := rand.New(rand.NewSource(int64(seed)*7919 + 13))
+	// 黄金角（约 137.5°）错位：相邻序号 bot 朝向均匀铺满圆周无共振
+	headingRad := float64(seed) * 2.399963
 	// vanilla 时序：等服务端首个传送包确立权威位置后才动——
 	// 提前发移动包对异步移交服务端（Folia 登录重写）是 play 前垃圾流。
 	select {
@@ -257,8 +336,16 @@ func wander(b *bot.Bot, seed int) {
 				state = 2
 				stateTTL = 20 + rng.Intn(30)
 			}
-			tx = x + (rng.Float64()-0.5)*48
-			tz = z + (rng.Float64()-0.5)*48
+			if spread {
+				// 朝向±40° 扇形内取 12-28m 目标——长程定向漂移叠加局部抖动
+				ang := headingRad + (rng.Float64()-0.5)*1.4
+				distT := 12 + rng.Float64()*16
+				tx = x + math.Sin(ang)*distT
+				tz = z + math.Cos(ang)*distT
+			} else {
+				tx = x + (rng.Float64()-0.5)*48
+				tz = z + (rng.Float64()-0.5)*48
+			}
 		}
 		stateTTL--
 		yaw := float32(0)
@@ -394,4 +481,49 @@ func digOnce(b *bot.Bot, spec string) {
 		}
 	}
 	_ = b.DigUntilBreak(x, y, z, 1, 900)
+}
+
+// digLoop 编排挖掘循环：就地挖掘身侧方块——游走 digger 角色
+// 走到哪挖到哪，服务端可见真实方块破坏流。四水平朝向轮转，
+// 空气/基岩等不可挖目标快速失败自然跳过，错误即 noise 不致命。
+func digLoop(b *bot.Bot, seed int) {
+	select {
+	case <-b.Spawned():
+	case <-b.Done():
+		return
+	}
+	// 传送沉淀纪律与 digOnce 同源
+	select {
+	case <-time.After(4 * time.Second):
+	case <-b.Done():
+		return
+	}
+	rng := rand.New(rand.NewSource(int64(seed)*104729 + 7))
+	tick := time.NewTicker(2600 * time.Millisecond)
+	defer tick.Stop()
+	for range tick.C {
+		select {
+		case <-b.Done():
+			return
+		default:
+		}
+		bx, by, bz := b.Position()
+		// 身侧水平邻位脚下方块：四向轮转避免自我掘落
+		dir := rng.Intn(4)
+		tx := int32(bx)
+		tz := int32(bz)
+		switch dir {
+		case 0:
+			tx++
+		case 1:
+			tx--
+		case 2:
+			tz++
+		default:
+			tz--
+		}
+		ty := int32(by) - 1
+		// 最尽力挖掘：目标不可挖时 DigUntilBreak 自行超时收场
+		_ = b.DigUntilBreak(tx, ty, tz, 1, 2000)
+	}
 }
