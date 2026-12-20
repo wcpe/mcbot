@@ -334,3 +334,36 @@ func readVarintBytes(buf []byte) (int, int) {
 	}
 	return 0, 0
 }
+
+// CollideHorizontal heightmap 推导水平碰撞：目标列站立面高差超 vanilla
+// 自动步进上限（0.6）即墙体阻挡，尝试轴向滑动（先 x 后 z 分解）。
+// 返回碰撞裁决后的可达坐标。无 heightmap 数据的列 fail-open 放行——
+// 与物理层同哲学：宁穿行不错阻（chunk 随后即达自愈）。
+// 约束边界：纯 heightmap 推导无法识别悬空挑檐（头顶障碍）与水体——
+// 游泳浮力需要 chunk 方块体数据解码，属已知欠账。
+func (b *Bot) CollideHorizontal(nx, nz float64) (float64, float64) {
+	if b.World == nil {
+		return nx, nz
+	}
+	b.mu.Lock()
+	cx, cy, cz := b.x, b.y, b.z
+	b.mu.Unlock()
+	pass := func(tx, tz float64) bool {
+		ground, ok := b.World.GroundY(tx, tz)
+		if !ok {
+			return true
+		}
+		return ground-cy <= 0.6
+	}
+	if pass(nx, nz) {
+		return nx, nz
+	}
+	// 轴向滑动分解：撞墙贴滑是 vanilla 碰撞箱的标准行为形态
+	if pass(nx, cz) {
+		return nx, cz
+	}
+	if pass(cx, nz) {
+		return cx, nz
+	}
+	return cx, cz
+}

@@ -286,8 +286,11 @@ func wander(b *bot.Bot, seed int) {
 			dist := dx*dx + dz*dz
 			if dist > 0.01 {
 				inv := speed / sqrt64(dist)
-				x += dx * inv
-				z += dz * inv
+				stepX, stepZ := x+dx*inv, z+dz*inv
+				// heightmap 推导水平碰撞：墙体阻挡则轴向滑动，
+				// 全阻即滞留（下个状态转移自然脱困）。
+				rx, rz := b.CollideHorizontal(stepX, stepZ)
+				x, z = rx, rz
 				// 朝向面向移动方向（vanilla yaw 0 度朝 +Z/南，取反 atan2 角度）
 				yaw = float32(math.Atan2(dx, dz) * -180.0 / math.Pi)
 			}
