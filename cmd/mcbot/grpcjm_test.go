@@ -6,6 +6,8 @@ package main
 // 默认仅做契约面（握手/回执/UNIMPLEMENTED）断言。
 
 import (
+	"unicode/utf8"
+
 	"context"
 	"net"
 	"os"
@@ -193,4 +195,22 @@ func TestGRPCLiveBotConverges(t *testing.T) {
 		}
 	}
 	t.Fatal("超时未见 connected 迁移")
+}
+
+func TestGRPCInvalidUTF8DoesNotKillStream(t *testing.T) {
+	// 压缩边界截断的断开原因串携半枚多字节序列——proto marshaling 遇非法 UTF-8
+	// 直接报错杀流（流断即 child 不健康=全场屠杀的规模化实证事故），净化后必须存活。
+	dirty := "登录失败: 服务器在登录阶段断开连接: \xc3\x28bad"
+	if got := validUTF8(dirty); !utf8.ValidString(got) {
+		t.Fatalf("净化后仍非法: %q", got)
+	}
+	snap := &jmSnapshot{ID: "b1", Status: "disconnected", LastError: dirty, ErrorCode: "CONNECT_FAILED"}
+	out := snapshotToProto(snap)
+	if !utf8.ValidString(out.LastError) {
+		t.Fatalf("snapshot LastError 未净化: %q", out.LastError)
+	}
+	r := itemResultToProto(jmItemResult{BotID: "b1", Status: "error", Error: dirty})
+	if !utf8.ValidString(r.Error) {
+		t.Fatalf("itemResult Error 未净化: %q", r.Error)
+	}
 }
