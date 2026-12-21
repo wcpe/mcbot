@@ -276,6 +276,9 @@ func (b *Bot) Run() error {
 			}
 			// 实体追踪：未消费的实体系包解码入表。
 			// 解析失败静默跳过——追踪是旁路感知，不得反噬主消费循环。
+			if b.Entities != nil && name == "respawn" {
+				b.Entities.Reset()
+			}
 			if !consumed && b.Entities != nil && isEntityPacket(name) {
 				body := stripPacketID(p)
 				// 类型化快道优先：命中即零分配静态解码消费；
