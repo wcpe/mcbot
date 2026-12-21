@@ -63,7 +63,8 @@ type Bot struct {
 
 	payloads   *payloadHub
 	payloadsMu sync.RWMutex
-	ownEntityID atomic.Int32
+	ownEntityID  atomic.Int32
+	combatHostile atomic.Bool
 	health      float32
 	windowID    int
 }

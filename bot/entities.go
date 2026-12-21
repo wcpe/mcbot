@@ -92,6 +92,29 @@ func (t *EntityTracker) Nearest(x, y, z float64, typeFilter int32) (*Entity, flo
 	return &cp, bestD, true
 }
 
+// NearestNonPlayer 最近非玩家实体——人怪混战场合优先怪物目标。
+func (t *EntityTracker) NearestNonPlayer(x, y, z float64) (*Entity, float64, bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	var best *Entity
+	bestD := 1e18
+	for _, e := range t.entities {
+		if e.IsPlayer {
+			continue
+		}
+		dx, dy, dz := e.X-x, e.Y-y, e.Z-z
+		if d := dx*dx + dy*dy + dz*dz; d < bestD {
+			bestD = d
+			best = e
+		}
+	}
+	if best == nil {
+		return nil, 0, false
+	}
+	cp := *best
+	return &cp, bestD, true
+}
+
 // 相对位移编码单位：1/4096 方块（wiki.vg 常量）。
 const relMoveUnit = 1.0 / 4096.0
 
