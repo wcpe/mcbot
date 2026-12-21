@@ -92,6 +92,14 @@ func (t *EntityTracker) Nearest(x, y, z float64, typeFilter int32) (*Entity, flo
 	return &cp, bestD, true
 }
 
+// Reset 清空追踪表——respawn（维度切换/死亡重生）后旧实体全部失效，
+// 留存即成幻影：攻击幻影 id 必触发服务端 invalid entity 踢出。
+func (t *EntityTracker) Reset() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.entities = make(map[int32]*Entity)
+}
+
 // NearestNonPlayer 最近非玩家实体——人怪混战场合优先怪物目标。
 func (t *EntityTracker) NearestNonPlayer(x, y, z float64) (*Entity, float64, bool) {
 	t.mu.RLock()

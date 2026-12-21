@@ -56,3 +56,18 @@ func TestTypedTrackerParity(t *testing.T) {
 		t.Errorf("非族类型误消费——回退机制失效")
 	}
 }
+
+func TestEntityTrackerResetClearsPhantomEntries(t *testing.T) {
+	tr := NewEntityTrackerForVersion(763)
+	tr.handlePacket("spawn_entity", map[string]any{"entityId": int32(42), "type": int64(100), "x": 1.0, "y": 2.0, "z": 3.0})
+	if tr.Count() != 1 {
+		t.Fatalf("spawn 后表长=%d 期望 1", tr.Count())
+	}
+	tr.Reset()
+	if tr.Count() != 0 {
+		t.Fatalf("Reset 后表长=%d 期望 0", tr.Count())
+	}
+	if _, _, ok := tr.Nearest(1, 2, 3, -1); ok {
+		t.Fatal("Reset 后不应命中任何实体")
+	}
+}
