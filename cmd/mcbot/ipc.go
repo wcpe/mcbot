@@ -98,11 +98,7 @@ func runIPC() {
 		case "ping":
 			ipcEmit(ipcEvent{Event: "pong"})
 		case "spawn":
-			b := &bot.Bot{
-				Username:  c.Username,
-				Protocol:  c.Protocol,
-				SharedReg: shared,
-			}
+			b := newIPCBot(c, shared)
 			// 实体追踪常驻：combat 角色运行时挂载会与服务包读竞态，内存有界故全员预装
 			b.Entities = bot.NewEntityTrackerForVersion(c.Protocol)
 			id := c.ID
@@ -218,6 +214,18 @@ func runIPC() {
 			}
 			return
 		}
+	}
+}
+
+// newIPCBot spawn 装配工厂。高度表世界模型常驻：无 World 则重力物理
+// 整条不启动——bot 悬空不落、CollideHorizontal 墙体裁决退化直通，
+// 跨维度传送后悬在真实地表之上是原版失真放大器。
+func newIPCBot(c ipcCommand, shared *version.Registry) *bot.Bot {
+	return &bot.Bot{
+		Username:  c.Username,
+		Protocol:  c.Protocol,
+		SharedReg: shared,
+		World:     bot.NewWorldStore(),
 	}
 }
 
