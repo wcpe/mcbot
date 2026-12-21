@@ -438,6 +438,19 @@ func (b *Bot) Position() (float64, float64, float64) {
 	return b.x, b.y, b.z
 }
 
+// Jump 施加 vanilla 跳跃冲量（0.42 竖直初速）。仅在贴地时生效——
+// 空中二次跳跃不是原版行为，物理重力积分接管后续弧线。
+func (b *Bot) Jump() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.onGround {
+		return false
+	}
+	b.vy = 0.42
+	b.onGround = false
+	return true
+}
+
 // Close 关闭连接。
 func (b *Bot) Close() {
 	if b.conn != nil {
