@@ -533,3 +533,63 @@ func digLoop(b *bot.Bot, seed int) {
 		_ = b.DigUntilBreak(tx, ty, tz, 1, 2000)
 	}
 }
+
+// hopLoop 原地/游走伴随随机跳跃——vanilla 跳跃冲量由物理层重力积分成弧线。
+func hopLoop(b *bot.Bot, seed int) {
+	select {
+	case <-b.Spawned():
+	case <-b.Done():
+		return
+	}
+	rng := rand.New(rand.NewSource(int64(seed)*3109 + 41))
+	for {
+		select {
+		case <-b.Done():
+			return
+		case <-time.After(time.Duration(700+rng.Intn(1800)) * time.Millisecond):
+		}
+		b.Jump()
+	}
+}
+
+// buildLoop 身侧脚下随机放置方块——use/place 包压力源；无方块或位置被占由
+// 服务端拒绝收场（压测目标是放置包处理路径，不追求成形）。
+func buildLoop(b *bot.Bot, seed int) {
+	select {
+	case <-b.Spawned():
+	case <-b.Done():
+		return
+	}
+	// 与 digLoop 同源的传送沉淀窗口
+	select {
+	case <-time.After(4 * time.Second):
+	case <-b.Done():
+		return
+	}
+	rng := rand.New(rand.NewSource(int64(seed)*7919 + 97))
+	tick := time.NewTicker(2400 * time.Millisecond)
+	defer tick.Stop()
+	for range tick.C {
+		select {
+		case <-b.Done():
+			return
+		default:
+		}
+		bx, by, bz := b.Position()
+		dir := rng.Intn(4)
+		tx := int32(bx)
+		tz := int32(bz)
+		switch dir {
+		case 0:
+			tx++
+		case 1:
+			tx--
+		case 2:
+			tz++
+		default:
+			tz--
+		}
+		// 朝身侧脚下方块顶面放置（direction=1 向上）
+		_ = b.PlaceBlock(tx, int32(by)-1, tz, 1)
+	}
+}

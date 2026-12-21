@@ -199,6 +199,10 @@ func runIPC() {
 				go digLoop(b, seed)
 			case "chatter":
 				go chatLoop(b, seed, 30)
+			case "hopper":
+				go hopLoop(b, seed)
+			case "builder":
+				go buildLoop(b, seed)
 			}
 		case "disconnect":
 			if b, ok := bots[c.ID]; ok {
