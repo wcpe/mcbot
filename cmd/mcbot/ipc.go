@@ -24,6 +24,7 @@ import (
 //   {"cmd":"attack","id":"b1","entity":42}
 //   {"cmd":"dig","id":"b1","x":0,"y":64,"z":0,"face":1}
 //   {"cmd":"switch_item","id":"b1","slot":3}
+//   {"cmd":"behave","id":"b1","role":"combat","move_hz":10}  ← 启动编排行为角色(wander/combat/digger/chatter)，幂等每 bot 一次
 //   {"cmd":"disconnect","id":"b1"}
 //   {"cmd":"quit"}
 //
@@ -51,6 +52,8 @@ type ipcCommand struct {
 	Entity   int32   `json:"entity"`
 	Face     int8    `json:"face"`
 	Slot     int16   `json:"slot"`
+	Role     string  `json:"role"`
+	MoveHz   int     `json:"move_hz"`
 }
 
 type ipcEvent struct {
@@ -73,6 +76,8 @@ func runIPC() {
 	_ = out
 
 	bots := map[string]*bot.Bot{}
+	behaveRoles := map[string]string{}
+	behaveSeed := 0
 	shared := version.NewRegistry()
 	ipcEmit(ipcEvent{Event: "ready"})
 
@@ -97,6 +102,8 @@ func runIPC() {
 				Protocol:  c.Protocol,
 				SharedReg: shared,
 			}
+			// 实体追踪常驻：combat 角色运行时挂载会与服务包读竞态，内存有界故全员预装
+			b.Entities = bot.NewEntityTrackerForVersion(c.Protocol)
 			id := c.ID
 			b.OnDisconnect = func(reason string) {
 				ipcEmit(ipcEvent{Event: "disconnected", ID: id, Reason: reason})
@@ -156,10 +163,48 @@ func runIPC() {
 					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: err.Error()})
 				}
 			}
+		case "behave":
+			b, ok := bots[c.ID]
+			if !ok {
+				break
+			}
+			role := c.Role
+			if role == "" {
+				role = "wander"
+			}
+			if prev, dup := behaveRoles[c.ID]; dup {
+				if prev != role {
+					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: "行为角色已启动为 " + prev + "，不支持热切换"})
+				}
+				break
+			}
+			behaveRoles[c.ID] = role
+			behaveSeed++
+			seed := behaveSeed
+			moveHz := c.MoveHz
+			go wander(b, seed, false, moveHz)
+			switch role {
+			case "combat":
+				stop := make(chan struct{})
+				go func() {
+					select {
+					case <-b.Spawned():
+						b.CombatLoop(stop)
+					case <-b.Done():
+					}
+				}()
+				go respawnLoop(b)
+			case "digger":
+				go respawnLoop(b)
+				go digLoop(b, seed)
+			case "chatter":
+				go chatLoop(b, seed, 30)
+			}
 		case "disconnect":
 			if b, ok := bots[c.ID]; ok {
 				b.Close()
 				delete(bots, c.ID)
+				delete(behaveRoles, c.ID)
 			}
 		case "quit":
 			for _, b := range bots {
