@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"math"
 	"time"
 
 	"github.com/wcpe/mcproto/session"
@@ -90,10 +91,37 @@ func (b *Bot) AttackNearestNonPlayer() (int32, bool) {
 		return 0, false
 	}
 	x, y, z := b.Position()
-	ent, _, ok := b.Entities.NearestNonPlayer(x, y, z)
+	ent, distSq, ok := b.Entities.NearestNonPlayer(x, y, z)
 	if !ok {
 		return 0, false
 	}
+	// 追踪器返回平方距离（免开方热路径惯例）——消费侧还原线性值。
+	dist := math.Sqrt(distSq)
+	// 追击：目标在攻击射程（3.2m 对齐 vanilla 近战）之外时向目标步进——
+	// 原地空挥等怪上门在怪物稀疏场合等同挂机。每拍推进 2.8m（冲刺速度
+	// 500ms 行程），与游走并发写入幅度悬殊故游走噪声不主导轨迹。
+	if dist > 3.2 {
+		dx, dz := ent.X-x, ent.Z-z
+		d := dist
+		if d < 1e-6 {
+			return 0, false
+		}
+		step := 2.8
+		if d-3.0 < step {
+			step = d - 3.0
+		}
+		if step <= 0 {
+			step = 0.2
+		}
+		nx, nz := x+dx/d*step, z+dz/d*step
+		nx, nz = b.CollideHorizontal(nx, nz)
+		yaw := float32(math.Atan2(dx, dz) * -180.0 / math.Pi)
+		_ = b.SendPositionLook(nx, y, nz, yaw, 0)
+		_ = b.SwingArm()
+		return ent.ID, false
+	}
+	yaw := float32(math.Atan2(ent.X-x, ent.Z-z) * -180.0 / math.Pi)
+	_ = b.SendPositionLook(x, y, z, yaw, 0)
 	if err := b.Attack(ent.ID); err != nil {
 		return 0, false
 	}
