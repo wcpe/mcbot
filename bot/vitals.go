@@ -59,6 +59,11 @@ func (b *Bot) AttackNearest() (int32, bool) {
 	return ent.ID, true
 }
 
+// SetCombatHostile 战斗目标偏好怪物（非玩家实体）——人怪混战场合避免互殴。
+func (b *Bot) SetCombatHostile(on bool) {
+	b.combatHostile.Store(on)
+}
+
 // CombatLoop 持续攻击最近实体直到 ctx 终止或断开（攻速 500ms 对齐 vanilla 冷却）。
 func (b *Bot) CombatLoop(stop <-chan struct{}) {
 	tk := time.NewTicker(500 * time.Millisecond)
@@ -70,9 +75,30 @@ func (b *Bot) CombatLoop(stop <-chan struct{}) {
 		case <-b.Done():
 			return
 		case <-tk.C:
-			b.AttackNearest()
+			if b.combatHostile.Load() {
+				b.AttackNearestNonPlayer()
+			} else {
+				b.AttackNearest()
+			}
 		}
 	}
+}
+
+// AttackNearestNonPlayer 攻击最近非玩家实体——目标缺失时本轮空挥不攻击玩家。
+func (b *Bot) AttackNearestNonPlayer() (int32, bool) {
+	if b.Entities == nil {
+		return 0, false
+	}
+	x, y, z := b.Position()
+	ent, _, ok := b.Entities.NearestNonPlayer(x, y, z)
+	if !ok {
+		return 0, false
+	}
+	if err := b.Attack(ent.ID); err != nil {
+		return 0, false
+	}
+	_ = b.SwingArm()
+	return ent.ID, true
 }
 
 // DigUntilBreak 挖掘至破坏：start→按硬度等待→finish 的 vanilla 三段式。

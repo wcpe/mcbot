@@ -54,6 +54,7 @@ type ipcCommand struct {
 	Slot     int16   `json:"slot"`
 	Role     string  `json:"role"`
 	MoveHz   int     `json:"move_hz"`
+	Target   string  `json:"target"`
 }
 
 type ipcEvent struct {
@@ -185,6 +186,7 @@ func runIPC() {
 			go wander(b, seed, false, moveHz)
 			switch role {
 			case "combat":
+				b.SetCombatHostile(c.Target == "hostile")
 				stop := make(chan struct{})
 				go func() {
 					select {
