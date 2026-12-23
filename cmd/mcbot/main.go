@@ -362,6 +362,14 @@ func wander(b *bot.Bot, seed int, spread bool, moveHz int) {
 			x, z = sx, sz
 			tx, tz = x, z
 		}
+		// 移动写入仲裁：追击窗口激活期间战斗循环持有写入权，
+		// 游走只重同步本地积分坐标不发包——两源并发互拽是原地
+		// 抖动与橡皮筋误判的第一成因。
+		if b.PursuitActive() {
+			x, z = sx, sz
+			tx, tz = x, z
+			continue
+		}
 		if state != 1 {
 			// vanilla 速度：步行 4.3m/s≈0.215/tick，冲刺 5.6m/s≈0.28/tick
 			speed := 0.215 * float64(tickMs) / 50.0
@@ -383,6 +391,14 @@ func wander(b *bot.Bot, seed int, spread bool, moveHz int) {
 				// heightmap 推导水平碰撞：墙体阻挡则轴向滑动，
 				// 全阻即滞留（下个状态转移自然脱困）。
 				rx, rz := b.CollideHorizontal(stepX, stepZ)
+				// 受阻跳跃：全阻时按 vanilla 玩家本能跳越——
+				// 无跳跃的游走撞墙即罚站，视觉上等同挂机。
+				if rx == x && rz == z {
+					b.Jump()
+				} else if state == 2 && rng.Float64() < 0.04 {
+					// 冲刺偶发跳步——vanilla 玩家冲刺跳的观感常态。
+					b.Jump()
+				}
 				x, z = rx, rz
 				// 朝向面向移动方向（vanilla yaw 0 度朝 +Z/南，取反 atan2 角度）
 				yaw = float32(math.Atan2(dx, dz) * -180.0 / math.Pi)

@@ -65,8 +65,20 @@ type Bot struct {
 	payloadsMu sync.RWMutex
 	ownEntityID  atomic.Int32
 	combatHostile atomic.Bool
+	// pursuitUntil 追击窗口截止（unix nano）——追击步进写入时刷新。
+	// 游走循环据此处裁移动写入权：追击激活期间游走让位并重同步，
+	// 两写入源互拽是原地抖动/橡皮筋误判的第一成因。
+	pursuitUntil atomic.Int64
+	// lastAttack 末次出刀时间（unix nano）——攻速冷却门控，
+	// 过快出刀服务端丢弃纯垃圾包。
+	lastAttack atomic.Int64
 	health      float32
 	windowID    int
+}
+
+// PursuitActive 追击窗口是否激活——移动写入仲裁的让位判据。
+func (b *Bot) PursuitActive() bool {
+	return time.Now().UnixNano() < b.pursuitUntil.Load()
 }
 
 // addressSuffix forge 画像加 FML3 身份标记。
