@@ -69,7 +69,7 @@ func (w *WorldStore) GroundY(x, z float64) (float64, bool) {
 	// 负数 chunk 坐标的位移修正：Go 的 >> 对负数是算术移位，正合 floor 语义。
 	w.mu.RLock()
 	hm, ok := w.chunks[chunkKey(int32(cx), int32(cz))]
-	w.mu.RUnlock()
+	defer w.mu.RUnlock()
 	if !ok || hm == nil {
 		return 0, false
 	}
@@ -99,6 +99,9 @@ func ParseChunkHeightmap(body []byte, protocol int32) (int32, int32, *[256]int16
 	var err error
 	if protocol >= 770 {
 		longs, err = parseHeightmapArray(rest)
+	} else if protocol >= 764 {
+		// 1.20.2 起网络 NBT 省略根标签名，子标签仍包含名称。
+		longs, err = parseHeightmapCompound(rest, 1)
 	} else {
 		longs, err = parseHeightmapNBT(rest)
 	}
@@ -177,16 +180,18 @@ func parseHeightmapArray(buf []byte) ([]int64, error) {
 // parseHeightmapNBT 763-769 格式：网络 NBT（无名 root compound）内
 // MOTION_BLOCKING long 数组。最小跳过式解析，不构造完整 NBT 树。
 func parseHeightmapNBT(buf []byte) ([]int64, error) {
+	if len(buf) < 3 {
+		return nil, fmt.Errorf("root 名截断")
+	}
+	return parseHeightmapCompound(buf, 3+int(binary.BigEndian.Uint16(buf[1:3])))
+}
+
+func parseHeightmapCompound(buf []byte, pos int) ([]int64, error) {
 	if len(buf) == 0 || buf[0] != 10 {
 		return nil, fmt.Errorf("root 非 compound")
 	}
 	// chunk heightmap 的 NBT 序列化带 root 名前缀（通常空名 u16=0）——
 	// 与网络匿名 NBT 不同，实测字节 0a 0000 0c... 证实。先跳过名字。
-	if len(buf) < 3 {
-		return nil, fmt.Errorf("root 名截断")
-	}
-	rootNameLen := int(binary.BigEndian.Uint16(buf[1:3]))
-	pos := 3 + rootNameLen
 	if pos > len(buf) {
 		return nil, fmt.Errorf("root 名越界")
 	}
@@ -335,35 +340,84 @@ func readVarintBytes(buf []byte) (int, int) {
 	return 0, 0
 }
 
-// CollideHorizontal heightmap 推导水平碰撞：目标列站立面高差超 vanilla
-// 自动步进上限（0.6）即墙体阻挡，尝试轴向滑动（先 x 后 z 分解）。
-// 返回碰撞裁决后的可达坐标。无 heightmap 数据的列 fail-open 放行——
-// 与物理层同哲学：宁穿行不错阻（chunk 随后即达自愈）。
-// 约束边界：纯 heightmap 推导无法识别悬空挑檐（头顶障碍）与水体——
-// 游泳浮力需要 chunk 方块体数据解码，属已知欠账。
+// CollideHorizontal 根据玩家宽度检测目标足迹，阻挡时沿未被阻挡的轴滑动。
 func (b *Bot) CollideHorizontal(nx, nz float64) (float64, float64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.collideLocked(nx, nz)
+}
+
+func (b *Bot) collideLocked(nx, nz float64) (float64, float64) {
 	if b.World == nil {
 		return nx, nz
 	}
-	b.mu.Lock()
-	cx, cy, cz := b.x, b.y, b.z
-	b.mu.Unlock()
 	pass := func(tx, tz float64) bool {
-		ground, ok := b.World.GroundY(tx, tz)
-		if !ok {
+		h, known := b.World.support(tx, tz)
+		if !known {
 			return true
 		}
-		return ground-cy <= 0.6
+		// 空中不可借用台阶自动抬升能力。起跳后必须真正越过方块上表面。
+		if !b.onGround {
+			return h <= b.y+1e-6
+		}
+		return h <= b.y+0.6
 	}
 	if pass(nx, nz) {
 		return nx, nz
 	}
-	// 轴向滑动分解：撞墙贴滑是 vanilla 碰撞箱的标准行为形态
-	if pass(nx, cz) {
-		return nx, cz
+	if nx != b.x && pass(nx, b.z) {
+		return nx, b.z
 	}
-	if pass(cx, nz) {
-		return cx, nz
+	if nz != b.z && pass(b.x, nz) {
+		return b.x, nz
 	}
-	return cx, cz
+	return b.x, b.z
+}
+
+// support 查询 0.6 格宽的脚底覆盖范围。中心刚跨过边界时，后脚仍受原方块支撑。
+func (w *WorldStore) support(x, z float64) (float64, bool) {
+	const half = 0.3 - 1e-7
+	minX, maxX := int32(floorF(x-half)), int32(floorF(x+half))
+	minZ, maxZ := int32(floorF(z-half)), int32(floorF(z+half))
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	var y int16
+	found := false
+	for bx := minX; bx <= maxX; bx++ {
+		for bz := minZ; bz <= maxZ; bz++ {
+			hm := w.chunks[chunkKey(bx>>4, bz>>4)]
+			if hm != nil {
+				h := hm[(bz&15)*16+(bx&15)]
+				if !found || h > y {
+					found = true
+					y = h
+				}
+			}
+		}
+	}
+	return float64(y), found
+}
+
+// reset 用于维度切换，同坐标的旧区块不能作为新世界的落脚点。
+func (w *WorldStore) reset() {
+	w.mu.Lock()
+	clear(w.chunks)
+	w.mu.Unlock()
+}
+
+// blockChange 仅更新与已知顶面相邻的方块，避免将空中平台或树冠吸附到脚下。
+func (w *WorldStore) blockChange(x, y, z int32, solid bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	hm := w.chunks[chunkKey(x>>4, z>>4)]
+	if hm == nil {
+		return
+	}
+	i := (z&15)*16 + (x & 15)
+	if solid && y == int32(hm[i]) {
+		hm[i]++
+	}
+	if !solid && y+1 == int32(hm[i]) {
+		hm[i]--
+	}
 }

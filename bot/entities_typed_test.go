@@ -37,18 +37,33 @@ func TestTypedTrackerParity(t *testing.T) {
 	if te.X != 101.0 || te.Y != 63.5 || te.Z != -199.75 {
 		t.Errorf("typed 位移量错误: (%v,%v,%v) 期望 (101,63.5,-199.75)", te.X, te.Y, te.Z)
 	}
+	if !te.OnGround {
+		t.Errorf("typed rel_move 未同步 onGround")
+	}
 
-	// entity_teleport 对拍
-	typed.handleTyped("entity_teleport", &p763.S2CEntityTeleport{
-		EntityId: 42, X: 50.5, Y: 70.0, Z: 60.25,
+	// entity_move_look 对拍
+	typed.handleTyped("entity_move_look", &p763.S2CEntityMoveLook{
+		EntityId: 42, DX: -4096, DY: 2048, DZ: 4096,
+		Yaw: 64, Pitch: -32, OnGround: false,
 	})
-	interp.handlePacket("entity_teleport", map[string]any{
-		"entityId": int64(42), "x": 50.5, "y": 70.0, "z": 60.25,
+	interp.handlePacket("entity_move_look", map[string]any{
+		"entityId": int64(42), "dX": int64(-4096), "dY": int64(2048), "dZ": int64(4096),
+		"yaw": int8(64), "pitch": int8(-32), "onGround": false,
 	})
 	te, _ = typed.Get(42)
 	ie, _ = interp.Get(42)
-	if te.X != ie.X || te.Y != ie.Y || te.Z != ie.Z {
-		t.Errorf("teleport 状态分叉: typed=(%v,%v,%v) interp=(%v,%v,%v)", te.X, te.Y, te.Z, ie.X, ie.Y, ie.Z)
+	if te.X != ie.X || te.Y != ie.Y || te.Z != ie.Z || te.Yaw != ie.Yaw || te.Pitch != ie.Pitch || te.OnGround != ie.OnGround {
+		t.Errorf("move_look 状态分叉: typed=%+v interp=%+v", te, ie)
+	}
+	if te.X != 100 || te.Y != 64 || te.Z != -198.75 || te.Yaw != 90 || te.Pitch != -45 || te.OnGround {
+		t.Errorf("move_look 字段错误: %+v", te)
+	}
+
+	// entity_teleport 需完整更新速度/视角/落地，类型化快道不含这些字段，必须回退。
+	if typed.handleTyped("entity_teleport", &p763.S2CEntityTeleport{
+		EntityId: 42, X: 50.5, Y: 70.0, Z: 60.25,
+	}) {
+		t.Errorf("entity_teleport 不应由残缺类型快道消费")
 	}
 
 	// 形态不符回退信号：非族类型必须 false

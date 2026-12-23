@@ -3,9 +3,10 @@
 package bot
 
 import (
-	"encoding/binary"
-	"os"
+	"context"
 	"fmt"
+	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,10 @@ import (
 type Bot struct {
 	Username string
 	Protocol int32
+	// ViewDistance 是客户端上报的区块视距，零使用原版默认值。
+	ViewDistance int
+	// MoveHz 控制水平移动同步频率，零按每秒 20 拍。
+	MoveHz int
 	// SharedReg 共享版本注册表——多 bot 必须共享，
 	// 每 bot 各自装载 schema 是纯浪费（200 bot × 177KB JSON 解析实测）。
 	SharedReg *version.Registry
@@ -32,8 +37,8 @@ type Bot struct {
 	// onGround 站立标记。默认须为 true（Connect 初始化）：压测 bot 常态
 	// 是站立地面；vanilla 语义中悬空（false）使挖掘速度降至 1/5 并影响
 	// 移动校验——从不置真曾致生存挖掘被服务端反作弊时间窗持续拒绝。
-	onGround bool
-	seq      int32
+	onGround     bool
+	seq          int32
 	modProfile   *modproto.SimProfile
 	neoforgeNego *modproto.NeoForgeNegotiator
 	closed       chan struct{}
@@ -52,19 +57,39 @@ type Bot struct {
 	// Entities 实体追踪表（nil 则不追踪——零开销 opt-in）。
 	// 用方创建 NewEntityTracker 赋值后，消费循环自动维护。
 	Entities *EntityTracker
+	// Inventory 背包/窗口状态表（nil 则不跟踪——零开销 opt-in）。
+	// 赋值 NewInventoryTracker() 后消费 window_items/set_slot 维护权威槽位。
+	Inventory *InventoryTracker
 	// World 地面高度表（nil 则关闭重力模拟——零开销 opt-in）。
 	// 赋值后启用 vanilla 对齐的重力落地物理：20hz 积分垂直速度，
 	// 悬空下落、触面落地、走落边缘自然下坠——服务端 flying 反作弊免疫。
 	World *WorldStore
 	// vy 垂直速度（格/tick）。vanilla 积分：vy=(vy-0.08)*0.98，
 	// 终端速度 -3.92。传送时清零。
-	vy float64
-	physTickCount int
+	vx, vy, vz                           float64
+	goal                                 movementGoal
+	motionReady                          bool
+	poseSeq                              uint64
+	lastSent                             session.PlayerPose
+	lastGround, lastCollision, sprinting bool
+	input                                byte
+	jumpQueued                           bool
+	sincePosition                        int
+	healthKnown                          bool
+	food                                 int
+	dimension                            string
+	worldSeq                             uint64
+	blockSeq                             uint64
+	windowState                          int32
+	waitingLoad                          bool
+	physTickCount                        int
 
-	payloads   *payloadHub
-	payloadsMu sync.RWMutex
-	ownEntityID  atomic.Int32
+	payloads      *payloadHub
+	payloadsMu    sync.RWMutex
+	ownEntityID   atomic.Int32
+	spawnSeq      atomic.Int64
 	combatHostile atomic.Bool
+	configuring   atomic.Bool
 	// pursuitUntil 追击窗口截止（unix nano）——追击步进写入时刷新。
 	// 游走循环据此处裁移动写入权：追击激活期间游走让位并重同步，
 	// 两写入源互拽是原地抖动/橡皮筋误判的第一成因。
@@ -72,8 +97,15 @@ type Bot struct {
 	// lastAttack 末次出刀时间（unix nano）——攻速冷却门控，
 	// 过快出刀服务端丢弃纯垃圾包。
 	lastAttack atomic.Int64
-	health      float32
-	windowID    int
+	health     float32
+	windowID   int
+	// sneaking 潜行意图：768+ 并入 player_input 位（32），771+ 起也是唯一表达方式。
+	sneaking bool
+	// abilitiesFlags/abilitiesKnown 跟随服务端 abilities 包，SetFlying 在其上改飞行位。
+	abilitiesFlags int8
+	flyingSpeed    float32
+	walkingSpeed   float32
+	abilitiesKnown bool
 }
 
 // PursuitActive 追击窗口是否激活——移动写入仲裁的让位判据。
@@ -91,6 +123,11 @@ func (b *Bot) addressSuffix() string {
 
 // Connect 拨号+离线登录+进入 play 态。
 func (b *Bot) Connect(addr string) error {
+	return b.ConnectContext(context.Background(), addr)
+}
+
+// ConnectContext 可中断拨号、登录和配置协商。连接交付后由 Run 与 Close 管理生命周期。
+func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 	b.onGround = true
 	vreg := b.SharedReg
 	if vreg == nil {
@@ -103,10 +140,20 @@ func (b *Bot) Connect(addr string) error {
 	b.reg = reg
 
 	host, portNum := splitHostPort(addr)
-	c, err := session.Dial(addr, 10*time.Second, 64)
+	nc, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("拨号失败: %w", err)
 	}
+	c := session.NewConn(nc, 64)
+	committed := false
+	abort := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer func() {
+		abort()
+		if !committed {
+			_ = c.Close()
+		}
+	}()
+	_ = c.SetReadDeadline(time.Now().Add(30 * time.Second))
 	if _, err := session.PerformHandshakeAndLogin(c, session.LoginRequest{
 		ProtocolVersion:    b.Protocol,
 		Address:            host,
@@ -119,7 +166,14 @@ func (b *Bot) Connect(addr string) error {
 		return fmt.Errorf("登录失败: %w", err)
 	}
 	// 765+（1.20.2+）configuration 阶段穿越：注册表同步/mod 协商/finish 应答。
+	vc := session.NewVersionedConn(c, reg, b.Protocol)
+	if b.Protocol >= 764 {
+		if err := vc.SendClientInformation(b.ViewDistance); err != nil {
+			return err
+		}
+	}
 	if err := session.TraverseConfiguration(c, reg, b.Protocol, &session.ConfigHooks{
+		OnStart: b.startModConfiguration,
 		OnPayload: func(channel string, data []byte, send func(ch string, payload []byte) error) ([]byte, bool) {
 			if b.modProfile != nil {
 				return b.handleConfigPayload(channel, data, send)
@@ -130,7 +184,11 @@ func (b *Bot) Connect(addr string) error {
 		c.Close()
 		return fmt.Errorf("configuration 阶段失败: %w", err)
 	}
-	b.conn = session.NewVersionedConn(c, reg, b.Protocol)
+	if !abort() {
+		return ctx.Err()
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	b.conn = vc
 	b.conn.OnCustomPayload = func(channel string, data []byte) bool {
 		if b.OnPayload != nil {
 			b.OnPayload(channel, data)
@@ -141,25 +199,7 @@ func (b *Bot) Connect(addr string) error {
 		return b.handleModPayload(channel, data)
 	}
 	b.spawnCh = make(chan struct{})
-	b.conn.OnTeleport = func(x, y, z float64) {
-		if os.Getenv("MCBOT_DEBUG") != "" {
-			fmt.Printf("[tp] %s teleport x=%.1f y=%.1f z=%.1f\n", b.Username, x, y, z)
-		}
-		b.mu.Lock()
-		b.x, b.y, b.z = x, y, z
-		b.vy = 0
-		b.mu.Unlock()
-		if b.World != nil {
-			b.World.EvictBeyond(int32(floorF(x))>>4, int32(floorF(z))>>4)
-		}
-		b.announceSync.Do(func() {
-			close(b.spawnCh)
-			close(b.announceOnce)
-			if b.OnSpawn != nil {
-				go b.OnSpawn()
-			}
-		})
-	}
+	b.conn.OnCorrection = b.applyCorrection
 	b.closed = make(chan struct{})
 	// play 宣告时序：真机实证 forge 服务端在 play 入口毫秒级窗口内
 	// 收到 custom_payload 即 DecoderException 踢出（协议切换竞态，
@@ -167,7 +207,12 @@ func (b *Bot) Connect(addr string) error {
 	// 首批世界数据后才发 brand——对齐该行为：首次传送回调触发，
 	// 2 秒兜底防永不传送的边缘服务端。
 	b.announceOnce = make(chan struct{})
+	committed = true
+	if b.modProfile == nil {
+		return nil
+	}
 	go func() {
+		defer b.recoverLoop("模组宣告")
 		select {
 		case <-b.announceOnce:
 		case <-time.After(2 * time.Second):
@@ -180,71 +225,29 @@ func (b *Bot) Connect(addr string) error {
 }
 
 // Run 读循环：分派 keepalive/传送确认直到断开。
-func (b *Bot) Run() error {
-	// 位置心跳：vanilla 客户端静止时亦每 20 tick 重发位置——缺了它
-	// 服务端侧实体会按重力下坠漂移，挖掘/交互的距离校验随之失败。
-	heartbeatStop := make(chan struct{})
-	defer close(heartbeatStop)
-	go func() {
-		// 等首个服务端传送包落地再发，避免 play 前垃圾包流。
-		select {
-		case <-b.spawnCh:
-		case <-heartbeatStop:
-			return
+func (b *Bot) Run() (runErr error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			runErr = fmt.Errorf("收包异常: %v", cause)
 		}
-		tick := time.NewTicker(1 * time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-heartbeatStop:
-				return
-			case <-b.closed:
-				return
-			case <-tick.C:
-				b.mu.Lock()
-				x, y, z := b.x, b.y, b.z
-				b.mu.Unlock()
-				_ = b.SendPosition(x, y, z)
-			}
+		// 断开原因先于 Done 写入：等待 Done 的调用方可直接读到原因。
+		if b.OnDisconnect != nil && runErr != nil {
+			func() {
+				defer b.recoverLoop("断线通知")
+				b.OnDisconnect(runErr.Error())
+			}()
 		}
+		close(b.closed)
+		b.Close()
 	}()
-	// 重力物理：20hz 垂直积分。悬空（脚下无支撑）下落，触 heightmap
-	// 站立面落地。vanilla 对齐——服务端 flying 反作弊按「悬空且 y 不下降」
-	// 累计踢出，重力下落即免疫。无地面数据时保持不动（fail-open 不坠虚空）。
-	if b.World != nil {
-		physStop := make(chan struct{})
-		defer close(physStop)
-		go func() {
-			select {
-			case <-b.spawnCh:
-			case <-physStop:
-				return
-			}
-			tick := time.NewTicker(50 * time.Millisecond)
-			defer tick.Stop()
-			for {
-				select {
-				case <-physStop:
-					return
-				case <-b.closed:
-					return
-				case <-tick.C:
-					b.physicsStep()
-				}
-			}
-		}()
-	}
-	buf := make([]byte, 256*1024)
+	go b.motionLoop()
+	buf := make([]byte, 64*1024)
 	for {
 		payloads, err := b.conn.ReadPayload(buf)
 		if err != nil {
-			if b.OnDisconnect != nil {
-				b.OnDisconnect(err.Error())
-			}
-			close(b.closed)
 			return err
 		}
-		for _, p := range payloads {
+		for i, p := range payloads {
 			if os.Getenv("MCBOT_FRAMES") != "" {
 				fmt.Fprintf(os.Stderr, "[frame] t=%d id=%#x len=%d\n", time.Now().UnixMilli(), p[0], len(p))
 			}
@@ -253,51 +256,66 @@ func (b *Bot) Run() error {
 				fmt.Fprintf(os.Stderr, "[pkt] %s\n", name)
 			}
 			if err != nil {
-				if b.OnDisconnect != nil {
-					b.OnDisconnect(err.Error())
-				}
-				close(b.closed)
 				return err
+			}
+			if consumed {
+				continue
+			}
+			if name == "start_configuration" {
+				if len(stripPacketID(p)) != 0 {
+					return fmt.Errorf("start_configuration 载荷应为空")
+				}
+				if err := b.handleStartConfiguration(payloads[i+1:]); err != nil {
+					return err
+				}
+				break
+			}
+			if name == "login" && b.Protocol == 763 {
+				if err := b.conn.SendClientInformation(b.ViewDistance); err != nil {
+					return err
+				}
+			}
+			if name == "multi_block_change" {
+				b.multiBlockChange(stripPacketID(p))
+			}
+			if name == "entity_velocity" {
+				b.applyVelocity(stripPacketID(p))
+			}
+			if name == "player_info" && b.Entities != nil {
+				if entries, err := b.conn.ReadPlayers(stripPacketID(p)); err == nil {
+					b.Entities.updatePlayers(entries)
+				}
 			}
 			// 高度表采集：map_chunk/unload_chunk 旁路解码。只读前缀
 			// （x,z,heightmaps），chunk 体数据不触碰——成本可忽略。
-			if !consumed && b.World != nil && (name == "map_chunk" || name == "unload_chunk") {
-				body := stripPacketID(p)
+			if b.World != nil {
 				if name == "map_chunk" {
-					if cx, cz, hm, err := ParseChunkHeightmap(body, b.Protocol); err == nil {
+					if cx, cz, hm, err := ParseChunkHeightmap(stripPacketID(p), b.Protocol); err == nil {
 						b.World.SetChunk(cx, cz, hm)
 					}
-				} else if len(body) >= 8 {
-					b.World.ForgetChunk(int32(binary.BigEndian.Uint32(body[0:4])), int32(binary.BigEndian.Uint32(body[4:8])))
+				} else if name == "unload_chunk" {
+					b.unloadChunk(stripPacketID(p))
 				}
 			}
 			// 方块变更旁观：position 打包 long（x 26/z 26/y 12 符号扩展）
 			// + blockstate varint。手工解析——schema 全解码对热路径过重。
-			if !consumed && name == "block_change" && b.OnBlockChange != nil {
-				body := stripPacketID(p)
-				if len(body) >= 9 {
-					packed := int64(binary.BigEndian.Uint64(body[0:8]))
-					px := int32(packed >> 38)
-					py := int32(packed << 52 >> 52)
-					pz := int32(packed << 26 >> 38)
-					state, sn := readVarintBytes(body[8:])
-					if sn > 0 {
-						b.OnBlockChange(px, py, pz, int64(state))
-					}
-				}
+			if name == "block_change" {
+				b.applyBlockChange(stripPacketID(p))
 			}
 			// 实体追踪：未消费的实体系包解码入表。
 			// 解析失败静默跳过——追踪是旁路感知，不得反噬主消费循环。
-			if b.Entities != nil && name == "respawn" {
-				b.Entities.Reset()
+			if name == "respawn" {
+				b.resetWorld()
 			}
-			if !consumed && b.Entities != nil && isEntityPacket(name) {
+			if b.Entities != nil && isEntityPacket(name) {
 				body := stripPacketID(p)
 				// 类型化快道优先：命中即零分配静态解码消费；
 				// 未命中（非直译包/形态漂移）回退解释器。
 				handled := false
-				if typed, ok := b.conn.DecodeTypedClientbound(name, body); ok {
-					handled = b.Entities.handleTyped(name, typed)
+				if name == "rel_entity_move" || name == "entity_move_look" {
+					if typed, ok := b.conn.DecodeTypedClientbound(name, body); ok {
+						handled = b.Entities.handleTyped(name, typed)
+					}
 				}
 				if !handled {
 					if vals, ok, _ := b.conn.DecodeClientbound(name, body); ok && len(vals) > 0 {
@@ -308,142 +326,61 @@ func (b *Bot) Run() error {
 				}
 			}
 			// 生命征象旁路：join game 捕获自身实体 id、update_health 同步生命值。
-			if !consumed && (name == "open_window" || name == "window_close" || name == "close_window") {
+			if name == "open_window" || name == "window_close" || name == "close_window" {
 				body := stripPacketID(p)
 				b.mu.Lock()
 				if name == "open_window" {
 					if m, ok, _ := b.conn.DecodeClientbound(name, body); ok {
 						if id, ok2 := intOf(m["windowId"]); ok2 {
 							b.windowID = int(id)
+							b.windowState = 0
 						}
 					}
 				} else {
 					b.windowID = 0
+					b.windowState = 0
 				}
 				b.mu.Unlock()
 			}
-			if !consumed && (name == "login" || name == "update_health") {
-				body := stripPacketID(p)
-				if m, ok, _ := b.conn.DecodeClientbound(name, body); ok {
-					if name == "login" {
-						if id, ok2 := intOf(m["entityId"]); ok2 {
-							b.ownEntityID.Store(int32(id))
-						}
-					} else if hp, ok2 := floatOf(m["health"]); ok2 {
-						b.mu.Lock()
-						b.health = hp
-						b.mu.Unlock()
-					}
-				}
+			switch name {
+			case "login", "respawn", "update_health", "window_items", "set_slot":
+				b.observeState(name, stripPacketID(p))
 			}
 		}
 	}
 }
 
-// SendPosition 发位置包（语义名版本无关）。
-func (b *Bot) SendPosition(x, y, z float64) error {
-	b.mu.Lock()
-	b.x, b.y, b.z = x, y, z
-	b.mu.Unlock()
-	return b.conn.SendPlay("position", map[string]any{
-		// onGround 为 767 前布尔形态；flags 为 768+ MovementFlags 位掩码
-		// （bit0=onGround）。编码器按版本 schema 取其一，多余键忽略。
-		"x": x, "y": y, "z": z, "onGround": b.onGround, "flags": b.moveFlags(),
-	})
-}
-
-// SendPositionLook 发位置+视角包。
-func (b *Bot) SendPositionLook(x, y, z float64, yaw, pitch float32) error {
-	b.mu.Lock()
-	b.x, b.y, b.z = x, y, z
-	b.yaw, b.pit = yaw, pitch
-	b.mu.Unlock()
-	return b.conn.SendPlay("position_look", map[string]any{
-		"x": x, "y": y, "z": z, "yaw": yaw, "pitch": pitch, "onGround": b.onGround, "flags": b.moveFlags(),
-	})
-}
-
-// moveFlags MovementFlags 位掩码：bit0 onGround，bit1 horizontalCollision（不上报）。
-func (b *Bot) moveFlags() int64 {
-	if b.onGround {
-		return 1
+// handleStartConfiguration 在 play 态收到服务器重配请求时，按原版顺序确认并穿越 configuration 阶段。
+func (b *Bot) handleStartConfiguration(pending [][]byte) error {
+	if b.Protocol < 764 || b.reg == nil {
+		return fmt.Errorf("协议 %d 不支持 play 态重新配置", b.Protocol)
 	}
-	return 0
-}
-
-// physicsTick vanilla 垂直物理一拍：支撑判定 → 落地/贴地步进或重力积分。
-// 规则：
-//   - 脚下有 heightmap 数据且 y 在站立面 ±步进窗内：贴地（踏上矮台阶自动步进，
-//     1.2 格窗对齐 vanilla 自动步进 0.6 加余量），vy 清零，onGround=true
-//   - 否则悬空：vy=(vy-0.08)*0.98（终端 -3.92）积分下落，触及站立面即落地
-//   - 无 heightmap 数据：保持不动（fail-open——宁悬浮不坠虚空，chunk 随后即达）
-func (b *Bot) physicsTick() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.physicsTickLocked()
-}
-
-// physicsTickLocked 锁内物理一拍，返回位置是否变化。
-func (b *Bot) physicsTickLocked() bool {
-	ground, ok := b.World.GroundY(b.x, b.z)
-	if ok && b.y >= ground-0.02 && b.y <= ground+0.65 {
-		// 贴地支撑带：站住或步进上升（0.65 对齐 vanilla 自动步进 0.6——
-		// 更宽的窗口会把整格高差瞬吸上去，单拍位移超速触发反作弊）
-		if b.vy <= 0 {
-			landed := !b.onGround || b.y != ground
-			b.y = ground
-			b.vy = 0
-			b.onGround = true
-			return landed
+	b.configuring.Store(true)
+	defer b.configuring.Store(false)
+	if err := b.conn.SendPlay("configuration_acknowledged", map[string]any{}); err != nil {
+		return fmt.Errorf("发送 configuration_acknowledged 失败: %w", err)
+	}
+	if err := b.conn.SendClientInformation(b.ViewDistance); err != nil {
+		return fmt.Errorf("重新配置阶段发送客户端设置失败: %w", err)
+	}
+	b.conn.PushbackFrames(pending)
+	hooks := &session.ConfigHooks{}
+	if b.modProfile != nil {
+		hooks.OnStart = b.startModConfiguration
+		hooks.OnPayload = func(channel string, data []byte, send func(string, []byte) error) ([]byte, bool) {
+			return b.handleConfigPayload(channel, data, send)
 		}
 	}
-	if !ok {
-		// 高度表未覆盖（新入区块数据未达/超视距）：fail-open 报站立。
-		// 否则位置冻结+onGround=false 会被服务端悬空判据累计踢出
-		// ——与 CollideHorizontal 的缺数据放行纪律同源。
-		if !b.onGround {
-			b.onGround = true
-			return true
-		}
-		return false
+	if err := session.TraverseConfiguration(b.conn.Conn, b.reg, b.Protocol, hooks); err != nil {
+		return fmt.Errorf("重新进入 configuration 阶段失败: %w", err)
 	}
-	// 悬空重力积分
-	b.vy = (b.vy - 0.08) * 0.98
-	if b.vy < -3.92 {
-		b.vy = -3.92
-	}
-	b.y += b.vy
-	b.onGround = false
-	if b.y <= ground {
-		b.y = ground
-		b.vy = 0
-		b.onGround = true
-	}
-	return true
+	return nil
 }
 
-// physicsStep 物理一拍+按需发包。vanilla 纪律：位置变化即发包——
-// 自由落体时每拍移动必达 20hz 发送，服务端看到的单步位移与真实
-// 客户端同构（终端速度 3.92/拍），不会触发 moved too quickly。
-// 若发包频率依赖行为层（游走/心跳），驻留或低频心跳期下落会攒出
-// 几十格单步位移被反作弊回弹循环——实测事故形态。
-func (b *Bot) physicsStep() {
-	b.mu.Lock()
-	moved := b.physicsTickLocked()
-	x, y, z := b.x, b.y, b.z
-	b.physTickCount++
-	evict := b.physTickCount%100 == 0
-	b.mu.Unlock()
-	// 游走迁移的窗口驱逐：传送回调只覆盖瞬移场景，步行跨 chunk 的
-	// 积累靠这里——5 秒一拍，超窗 chunk 释放防无界增长。
-	if evict && b.World != nil {
-		b.World.EvictBeyond(int32(floorF(x))>>4, int32(floorF(z))>>4)
-	}
-	if moved {
-		if os.Getenv("MCBOT_DEBUG") != "" {
-			fmt.Fprintf(os.Stderr, "[phys] y=%.2f vy=%.2f og=%v\n", y, b.vy, b.onGround)
-		}
-		_ = b.SendPosition(x, y, z)
+func (b *Bot) recoverLoop(scope string) {
+	if cause := recover(); cause != nil {
+		fmt.Fprintf(os.Stderr, "[%s] %s 异常已隔离: %v\n", b.Username, scope, cause)
+		b.Close()
 	}
 }
 
@@ -459,11 +396,12 @@ func (b *Bot) Position() (float64, float64, float64) {
 func (b *Bot) Jump() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.onGround {
+	if b.World == nil || !b.onGround || b.healthKnown && b.health <= 0 {
 		return false
 	}
 	b.vy = 0.42
 	b.onGround = false
+	b.jumpQueued = true
 	return true
 }
 
@@ -482,6 +420,22 @@ func (b *Bot) Done() <-chan struct{} { return b.closed }
 // 服务端会形成 play 前垃圾包流，触发错态解码踢出）。
 func (b *Bot) Spawned() <-chan struct{} { return b.spawnCh }
 
+// IsSpawned 当前连接是否已经收到首个权威位置。
+func (b *Bot) IsSpawned() bool {
+	if b.spawnCh == nil {
+		return false
+	}
+	select {
+	case <-b.spawnCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// SpawnEventSeq 返回权威位置确认次数，首次进服与每次重生后各递增一次。
+func (b *Bot) SpawnEventSeq() int64 { return b.spawnSeq.Load() }
+
 var _ = time.Second
 
 func splitHostPort(addr string) (string, uint16) {
@@ -490,6 +444,9 @@ func splitHostPort(addr string) (string, uint16) {
 	for i := len(addr) - 1; i >= 0; i-- {
 		if addr[i] == ':' {
 			host = addr[:i]
+			if len(host) > 1 && host[0] == '[' && host[len(host)-1] == ']' {
+				host = host[1 : len(host)-1]
+			}
 			var p int
 			for _, c := range addr[i+1:] {
 				if c < '0' || c > '9' {
@@ -508,6 +465,12 @@ func splitHostPort(addr string) (string, uint16) {
 
 func intOf(v any) (int64, bool) {
 	switch n := v.(type) {
+	case int8:
+		return int64(n), true
+	case uint8:
+		return int64(n), true
+	case int16:
+		return int64(n), true
 	case int64:
 		return n, true
 	case int32:

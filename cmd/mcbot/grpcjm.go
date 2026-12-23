@@ -1,28 +1,25 @@
 package main
 
-// JianManager bot-worker gRPC 传输层（ADR-077 一等契约轨）：
+// JianManager bot-worker gRPC 传输层：
 // 实现 proto/botworker.proto BotWorkerService——unix socket 服务端，
 // 复用 ipcjm.go 传输无关核心，事件经有界队列广播到 StreamEvents 单流。
 //
 // 契约语义（对齐 JianManager docs/specs/botworker-grpc/spec.md）：
 //   - 事件流首消息必须是 worker-ready；event_seq 进程级单调
 //   - unary 响应只代表 admission，连接/执行结果只经事件流
-//   - 编排面未实现一律 UNIMPLEMENTED——类型化显式信号不静默
 //   - 事件发送有界队列+溢出丢弃计数（droppedEvents heartbeat 上报）
 
 import (
-	"strings"
 	"context"
 	"encoding/json"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 
 	botworkerpb "github.com/wcpe/JianManager/proto/botworkerpb"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 // eventQueueSize 单流事件有界队列长度——溢出即丢（收敛不依赖逐事件到达）。
@@ -49,14 +46,10 @@ func newGRPCSink() *grpcSink {
 
 // broadcast 非阻塞分发：溢出丢弃计数（对齐 spec 背压语义）。
 func (s *grpcSink) broadcast(evt *botworkerpb.BotWorkerEvent) {
-	evt.EventSeq = uint64(s.eventSeq.Add(1))
 	s.mu.Lock()
-	clients := make([]*grpcStreamClient, 0, len(s.streams))
+	defer s.mu.Unlock()
+	evt.EventSeq = uint64(s.eventSeq.Add(1))
 	for _, c := range s.streams {
-		clients = append(clients, c)
-	}
-	s.mu.Unlock()
-	for _, c := range clients {
 		select {
 		case c.queue <- evt:
 		default:
@@ -71,6 +64,7 @@ func (s *grpcSink) register(rt *jmRuntime) *grpcStreamClient {
 		queue: make(chan *botworkerpb.BotWorkerEvent, eventQueueSize),
 		done:  make(chan struct{}),
 	}
+	s.mu.Lock()
 	ready := &botworkerpb.BotWorkerEvent{
 		EventSeq:              uint64(s.eventSeq.Add(1)),
 		WorkerEpochGeneration: int64(rt.workerEpochGen),
@@ -80,13 +74,12 @@ func (s *grpcSink) register(rt *jmRuntime) *grpcStreamClient {
 				WorkerEpochGeneration: int64(rt.workerEpochGen),
 				BotWorkerVersion:      botWorkerVersion,
 				MaxBots:               int64(rt.maxBots),
-				Features:              []string{"fleet-v1"},
+				Features:              workerFeatures(),
 				CapacityGeneration:    rt.capacityGen,
 			},
 		},
 	}
 	c.queue <- ready
-	s.mu.Lock()
 	id := s.nextID
 	s.nextID++
 	s.streams[id] = c
@@ -160,6 +153,17 @@ func (s *grpcSink) BotError(errMsg string) {
 	})
 }
 
+func (s *grpcSink) BotErrorDetail(botID, errorCode, errMsg string) {
+	s.broadcast(&botworkerpb.BotWorkerEvent{
+		WorkerEpochGeneration: int64(s.rt.workerEpochGen),
+		Payload: &botworkerpb.BotWorkerEvent_BotError{
+			BotError: &botworkerpb.BotErrorPayload{
+				BotId: validUTF8(botID), Error: validUTF8(errMsg), ErrorCode: validUTF8(errorCode),
+			},
+		},
+	})
+}
+
 // ---------- proto 转换 ----------
 
 // botStatusToProto 状态字符串→枚举（账本内部仍是字符串，出口类型化）。
@@ -180,7 +184,6 @@ func botStatusToProto(status string) botworkerpb.BotStatus {
 	}
 	return botworkerpb.BotStatus_BOT_STATUS_UNSPECIFIED
 }
-
 
 // validUTF8 净化进 proto 的字符串——proto3 string 字段非法 UTF-8 会在 marshaling
 // 阶段直接报错并杀死整条事件流（spec 语义：流断即 child 不健康=全场屠杀）。
@@ -205,6 +208,7 @@ func snapshotToProto(snap *jmSnapshot) *botworkerpb.BotStateSnapshot {
 		LastError:             validUTF8(snap.LastError),
 		ObservedAtUnixMs:      snap.ObservedAt,
 		Behavior:              validUTF8(snap.Behavior),
+		Health:                snap.Health, Food: snap.Food, Dimension: validUTF8(snap.Dimension), CurrentStepId: validUTF8(snap.CurrentStepID),
 	}
 	if snap.Position != nil {
 		out.Position = &botworkerpb.Vec3{X: snap.Position.X, Y: snap.Position.Y, Z: snap.Position.Z}
@@ -251,17 +255,23 @@ func (s *botWorkerServer) CreateBots(_ context.Context, req *botworkerpb.CreateB
 	cfgs := make([]jmBotConfig, 0, len(req.Bots))
 	for _, pb := range req.Bots {
 		cfgs = append(cfgs, jmBotConfig{
-			ID:                     pb.Id,
-			Name:                   pb.Name,
-			Host:                   pb.Host,
-			Port:                   int(pb.Port),
-			Username:               pb.Username,
-			Version:                pb.Version,
-			Auth:                   pb.Auth,
-			Behavior:               pb.Behavior,
-			SessionID:              pb.SessionId,
-			Generation:             int(pb.Generation),
+			ID:             pb.Id,
+			Name:           pb.Name,
+			Host:           pb.Host,
+			Port:           int(pb.Port),
+			Username:       pb.Username,
+			Version:        pb.Version,
+			Auth:           pb.Auth,
+			Behavior:       pb.Behavior,
+			Target:         pb.Target,
+			SessionID:      pb.SessionId,
+			Generation:     pb.Generation,
+			BehaviorConfig: json.RawMessage(pb.BehaviorConfigJson), Scenario: json.RawMessage(pb.ScenarioJson),
+			CohortKey: pb.CohortKey, ResumeStepID: pb.ResumeStepId, CorrelationSeed: pb.CorrelationSeed,
+			DisablePhysics: pb.DisablePhysics, ViewDistance: int(pb.ViewDistance),
 			ConfigHash:             pb.ConfigHash,
+			Bungee:                 json.RawMessage(pb.BungeeJson),
+			Server:                 pb.Server,
 			ConnectNotBeforeUnixMs: pb.ConnectNotBeforeUnixMs,
 		})
 	}
@@ -274,7 +284,7 @@ func (s *botWorkerServer) CreateBots(_ context.Context, req *botworkerpb.CreateB
 }
 
 func (s *botWorkerServer) StopBots(_ context.Context, req *botworkerpb.StopBotsRequest) (*botworkerpb.StopBotsResponse, error) {
-	results := s.rt.stopBots(req.BotIds)
+	results := s.rt.stopGeneration(req.BotIds, req.Generation)
 	resp := &botworkerpb.StopBotsResponse{Results: make([]*botworkerpb.BotItemResult, 0, len(results))}
 	for _, r := range results {
 		resp.Results = append(resp.Results, itemResultToProto(r))
@@ -293,43 +303,15 @@ func (s *botWorkerServer) GetFleetSnapshot(_ context.Context, _ *botworkerpb.Get
 
 func (s *botWorkerServer) SendCommand(_ context.Context, req *botworkerpb.SendCommandRequest) (*botworkerpb.SendCommandResponse, error) {
 	if err := s.rt.sendCommand(req.BotId, req.Command); err != nil {
-		return &botworkerpb.SendCommandResponse{Accepted: false, Error: err.Error()}, nil
+		s.rt.emitBotErrorFor(err, req.BotId)
+		return &botworkerpb.SendCommandResponse{Accepted: false, Error: validUTF8(err.Error())}, nil
 	}
 	return &botworkerpb.SendCommandResponse{Accepted: true}, nil
 }
 
-func (s *botWorkerServer) SetBehavior(_ context.Context, _ *botworkerpb.SetBehaviorRequest) (*botworkerpb.SetBehaviorResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "set-behavior 运行中切换暂未支持（创建时 behavior 字段生效）")
-}
-
-func (s *botWorkerServer) SignalActions(_ context.Context, _ *botworkerpb.SignalActionsRequest) (*botworkerpb.SignalActionsResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "场景编排面暂未实现: signal-actions")
-}
-
-func (s *botWorkerServer) ApplyCommandSchedules(_ context.Context, _ *botworkerpb.ApplyCommandSchedulesRequest) (*botworkerpb.ApplyCommandSchedulesResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "场景编排面暂未实现: command-schedule")
-}
-
-func (s *botWorkerServer) ReleaseCommandSchedules(_ context.Context, _ *botworkerpb.ReleaseCommandSchedulesRequest) (*botworkerpb.ReleaseCommandSchedulesResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "场景编排面暂未实现: command-schedule-release")
-}
-
-func (s *botWorkerServer) CancelCommandSchedules(_ context.Context, _ *botworkerpb.CancelCommandSchedulesRequest) (*botworkerpb.CancelCommandSchedulesResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "场景编排面暂未实现: command-schedule-cancel")
-}
-
-func (s *botWorkerServer) RunScript(_ context.Context, _ *botworkerpb.RunScriptRequest) (*botworkerpb.RunScriptResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "场景编排面暂未实现: run-script")
-}
-
-func (s *botWorkerServer) StopScript(_ context.Context, _ *botworkerpb.StopScriptRequest) (*botworkerpb.StopScriptResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "场景编排面暂未实现: stop-script")
-}
-
 // runJMGRPC gRPC 服务模式入口：unix socket 监听 + 事件循环。
 func runJMGRPC(workerEpochGen int, socketPath string) {
-	// 陈旧 socket 清理（worker 每代生成唯一路径，防御性处理）
-	_ = os.Remove(socketPath)
+
 	lis, err := net.Listen("unix", socketPath)
 	if err != nil {
 		_, _ = os.Stderr.WriteString("gRPC socket 监听失败: " + err.Error() + "\n")
@@ -339,13 +321,14 @@ func runJMGRPC(workerEpochGen int, socketPath string) {
 	rt := newJMRuntime(workerEpochGen, sink)
 	sink.rt = rt
 	stop := make(chan struct{})
+	defer close(stop)
+	defer rt.shutdown()
 	go rt.heartbeatLoop(stop)
 	go rt.stateLoop(stop)
 
 	server := grpc.NewServer()
 	botworkerpb.RegisterBotWorkerServiceServer(server, &botWorkerServer{rt: rt})
-	// stdout/stderr 已解放（ADR-077 红利）：运行日志可自由输出
-	_, _ = os.Stderr.WriteString("mcbot gRPC bot-worker 就绪: "+socketPath+"\n")
+	_, _ = os.Stderr.WriteString("mcbot gRPC bot-worker 就绪: " + socketPath + "\n")
 	if err := server.Serve(lis); err != nil {
 		_, _ = os.Stderr.WriteString("gRPC 服务退出: " + err.Error() + "\n")
 		os.Exit(1)

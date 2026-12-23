@@ -4,6 +4,7 @@ package bot
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/wcpe/mcproto/modproto"
 	"github.com/wcpe/mcproto/session"
@@ -11,16 +12,37 @@ import (
 
 // Chat 发送聊天消息。
 func (b *Bot) Chat(message string) error {
+	if strings.HasPrefix(message, "/") {
+		return b.Command(message)
+	}
+	if message == "" || strings.ContainsAny(message, "\r\n\x00") {
+		return fmt.Errorf("聊天内容无效")
+	}
 	return b.conn.Chat(message)
 }
 
 // Command 执行斜杠命令（不带前导斜杠）。
 func (b *Bot) Command(cmd string) error {
+	cmd = strings.TrimPrefix(cmd, "/")
+	if strings.TrimSpace(cmd) == "" || strings.ContainsAny(cmd, "\r\n\x00") {
+		return fmt.Errorf("命令内容无效")
+	}
 	return b.conn.Command(cmd)
 }
 
 // Attack 攻击实体。
 func (b *Bot) Attack(entityID int32) error {
+	if entityID == b.OwnEntityID() {
+		return fmt.Errorf("不能攻击自身")
+	}
+	if b.Entities != nil {
+		b.Entities.mu.RLock()
+		defer b.Entities.mu.RUnlock()
+		e := b.Entities.entities[entityID]
+		if e == nil || !e.Attackable(b.OwnEntityID()) {
+			return fmt.Errorf("实体 %d 不可攻击或已离开视野", entityID)
+		}
+	}
 	return b.conn.Attack(entityID, false)
 }
 
@@ -44,12 +66,26 @@ func (b *Bot) PlaceBlock(x, y, z int32, direction int32) error {
 
 // SetHeldItem 切换快捷栏。
 func (b *Bot) SetHeldItem(slot int16) error {
+	if slot < 0 || slot > 8 {
+		return fmt.Errorf("快捷栏槽位应在 0..8")
+	}
 	return b.conn.SetHeldItem(slot)
 }
 
 // UseItem 使用物品。
 func (b *Bot) UseItem() error {
-	return b.conn.UseItem(0, b.nextSeq())
+	return b.UseHand(0)
+}
+
+// UseHand 以当前视角使用主手或副手物品。
+func (b *Bot) UseHand(hand int32) error {
+	if hand != 0 && hand != 1 {
+		return fmt.Errorf("未知手 %d", hand)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.seq++
+	return b.conn.UseItemFacing(hand, b.seq, b.yaw, b.pit)
 }
 
 func (b *Bot) handleConfigPayload(channel string, data []byte, send func(ch string, payload []byte) error) ([]byte, bool) {
@@ -72,6 +108,30 @@ func (b *Bot) handleConfigPayload(channel string, data []byte, send func(ch stri
 		return nil, false
 	}
 	return nil, false
+}
+
+// startModConfiguration 在 configuration 读循环前主动发起协商链。
+// NeoForge 以 minecraft:register 通道表开场；Fabric 无握手，只做通道同步。
+func (b *Bot) startModConfiguration(send func(channel string, payload []byte) error) error {
+	if b.modProfile == nil {
+		return nil
+	}
+	switch b.modProfile.Loader {
+	case modproto.LoaderNeoForge:
+		if b.neoforgeNego == nil {
+			b.neoforgeNego = modproto.NewNeoForgeNegotiator(*b.modProfile)
+		}
+		channel, data := b.neoforgeNego.InitialRegistration()
+		return send(channel, data)
+	case modproto.LoaderFabric:
+		channels := modproto.ChannelsForLoader(*b.modProfile)
+		if len(channels) == 0 {
+			return nil
+		}
+		return send(modproto.RegisterChannel, modproto.FabricConfigurationSync(channels))
+	default:
+		return nil
+	}
 }
 
 // handleModPayload mod 通道入向包分派：forge 握手应答。

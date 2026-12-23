@@ -2,6 +2,8 @@ package ipcclient
 
 import (
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -9,7 +11,10 @@ import (
 // TestIPCClientPingPong IPC 客户端骨架回归：ping→pong 事件链路。
 // 需要 mcbot 二进制——构建后放置于临时路径驱动。
 func TestIPCClientPingPong(t *testing.T) {
-	bin := t.TempDir() + "/mcbot"
+	bin := filepath.Join(t.TempDir(), "mcbot")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", bin, "../cmd/mcbot")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("构建 mcbot 失败: %v %s", err, out)
