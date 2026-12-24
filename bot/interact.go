@@ -13,7 +13,7 @@ func (b *Bot) InteractEntity(entityID int32) error {
 // ClickWindowSlot 容器槽位点击（普通左键模式）。
 // 完整七模式参数走 conn.WindowClick 直接使用——薄封装只覆盖最高频形态。
 func (b *Bot) ClickWindowSlot(windowID uint8, slot int16, button int8) error {
-	return b.conn.WindowClick(windowID, 0, slot, button, session.ClickNormal, nil, session.EmptySlot())
+	return b.conn.WindowClick(windowID, b.currentWindowState(windowID), slot, button, session.ClickNormal, nil, session.EmptySlot())
 }
 
 // CloseContainer 关闭容器窗口。
@@ -23,7 +23,7 @@ func (b *Bot) CloseContainer(windowID uint8) error {
 
 // ClickSlotShift shift 点击槽位（容器→背包快速转移的 vanilla 路径）。
 func (b *Bot) ClickSlotShift(windowID uint8, slot int16) error {
-	return b.conn.WindowClick(windowID, 0, slot, 0, session.ClickShift, nil, session.EmptySlot())
+	return b.conn.WindowClick(windowID, b.currentWindowState(windowID), slot, 0, session.ClickShift, nil, session.EmptySlot())
 }
 
 // DragSplit 拖拽分堆组合序列（vanilla 拖拽路径）：
@@ -36,15 +36,15 @@ func (b *Bot) DragSplit(windowID uint8, slots []int16, right bool) error {
 	if right {
 		base = 4
 	}
-	if err := b.conn.WindowClick(windowID, 0, -999, base+0, session.ClickDrag, nil, session.EmptySlot()); err != nil {
+	if err := b.conn.WindowClick(windowID, b.currentWindowState(windowID), -999, base+0, session.ClickDrag, nil, session.EmptySlot()); err != nil {
 		return err
 	}
 	for _, slot := range slots {
-		if err := b.conn.WindowClick(windowID, 0, slot, base+1, session.ClickDrag, nil, session.EmptySlot()); err != nil {
+		if err := b.conn.WindowClick(windowID, b.currentWindowState(windowID), slot, base+1, session.ClickDrag, nil, session.EmptySlot()); err != nil {
 			return err
 		}
 	}
-	return b.conn.WindowClick(windowID, 0, -999, base+2, session.ClickDrag, nil, session.EmptySlot())
+	return b.conn.WindowClick(windowID, b.currentWindowState(windowID), -999, base+2, session.ClickDrag, nil, session.EmptySlot())
 }
 
 // CraftRecipe 合成请求薄封装（recipe book 路径）。
@@ -61,4 +61,13 @@ func (b *Bot) SelectTrade(index int32) error {
 // EnchantItem 附魔选择薄封装（button 0-2）。
 func (b *Bot) EnchantItem(windowID uint8, button int8) error {
 	return b.conn.EnchantItem(windowID, button)
+}
+
+func (b *Bot) currentWindowState(id uint8) int32 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if int(id) != b.windowID {
+		return 0
+	}
+	return b.windowState
 }

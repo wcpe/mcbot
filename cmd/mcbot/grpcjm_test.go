@@ -3,7 +3,7 @@ package main
 // gRPC bot-worker 服务模式端到端测试：unix socket 真实监听+真实客户端拨号，
 // 断言事件流首消息为 worker-ready、CreateBots 准入回执、bot-state 收敛——
 // 需要可用的真实 MC 服务器时走 live 验证（环境变量 MCBOT_LIVE_HOST 驱动），
-// 默认仅做契约面（握手/回执/UNIMPLEMENTED）断言。
+// 默认仅做契约面（握手、回执和失败原因）断言。
 
 import (
 	"unicode/utf8"
@@ -18,9 +18,8 @@ import (
 
 	botworkerpb "github.com/wcpe/JianManager/proto/botworkerpb"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/status"
+	"slices"
 )
 
 // dialGRPCWorker 起服务+拨号，返回客户端与清理函数。
@@ -46,6 +45,7 @@ func dialGRPCWorker(t *testing.T) (botworkerpb.BotWorkerServiceClient, func()) {
 	return botworkerpb.NewBotWorkerServiceClient(conn), func() {
 		conn.Close()
 		server.Stop()
+		rt.shutdown()
 	}
 }
 
@@ -71,7 +71,7 @@ func TestGRPCWorkerReadyFirst(t *testing.T) {
 		t.Fatalf("worker-ready 字段缺失: %+v", ready)
 	}
 	features := ready.Features
-	if len(features) != 1 || features[0] != "fleet-v1" {
+	if !slices.Contains(features, "fleet-v1") || !slices.Contains(features, "scenario-v2") {
 		t.Fatalf("features 不含 fleet-v1: %v", features)
 	}
 }
@@ -128,19 +128,32 @@ func TestGRPCCreateAndStopAdmission(t *testing.T) {
 	}
 }
 
-// TestGRPCUnimplementedExplicit 编排面必须显式 UNIMPLEMENTED 而非静默。
-func TestGRPCUnimplementedExplicit(t *testing.T) {
+func TestGRPCRejectedRequests(t *testing.T) {
 	client, cleanup := dialGRPCWorker(t)
 	defer cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := client.SignalActions(ctx, &botworkerpb.SignalActionsRequest{})
-	if status.Code(err) != codes.Unimplemented {
-		t.Fatalf("signal-actions 应 UNIMPLEMENTED, 实际: %v", err)
+	sig, err := client.SignalActions(ctx, &botworkerpb.SignalActionsRequest{Signals: []*botworkerpb.ActionSignal{{SignalId: "sig"}}})
+	if err != nil || len(sig.Results) != 1 || sig.Results[0].Accepted || sig.Results[0].ErrorCode != "ephemeral_unavailable" {
+		t.Fatalf("信号未正确拒绝: %v %v", sig, err)
 	}
-	_, err = client.ApplyCommandSchedules(ctx, &botworkerpb.ApplyCommandSchedulesRequest{})
-	if status.Code(err) != codes.Unimplemented {
-		t.Fatalf("command-schedule 应 UNIMPLEMENTED, 实际: %v", err)
+	expired, err := client.ApplyCommandSchedules(ctx, &botworkerpb.ApplyCommandSchedulesRequest{Items: []*botworkerpb.CommandScheduleItem{{ScheduleRunId: "bad"}}})
+	if err != nil || len(expired.Results) != 1 || expired.Results[0].Accepted || expired.Results[0].ErrorCode != "COMMAND_DEADLINE_EXCEEDED" {
+		t.Fatalf("过期计划应先报 deadline 越界: %v %v", expired, err)
+	}
+	plan, err := client.ApplyCommandSchedules(ctx, &botworkerpb.ApplyCommandSchedulesRequest{Items: []*botworkerpb.CommandScheduleItem{{
+		ScheduleRunId: "bad", RunDeadlineUnixMs: time.Now().Add(time.Minute).UnixMilli(),
+	}}})
+	if err != nil || len(plan.Results) != 1 || plan.Results[0].Accepted || plan.Results[0].ErrorCode != "COMMAND_ARGUMENT_INVALID" {
+		t.Fatalf("错误计划未正确拒绝: %v %v", plan, err)
+	}
+	set, err := client.SetBehavior(ctx, &botworkerpb.SetBehaviorRequest{BotId: "missing", Behavior: "wander"})
+	if err != nil || set.Accepted || set.Error == "" {
+		t.Fatalf("不存在的机器人仍可切换行为: %v %v", set, err)
+	}
+	script, err := client.RunScript(ctx, &botworkerpb.RunScriptRequest{ScriptId: "bad"})
+	if err != nil || script.Accepted || script.Error == "" {
+		t.Fatalf("空脚本未拒绝: %v %v", script, err)
 	}
 }
 
@@ -171,7 +184,7 @@ func TestGRPCLiveBotConverges(t *testing.T) {
 		BatchId: "live1",
 		Bots: []*botworkerpb.BotConfig{{
 			Id: "live1", Name: "livebot1", Host: host, Port: int32(port), Username: "grpcbot1",
-			Version: "1.21.11", Auth: "offline", SessionId: "ls1", Generation: 1, ConfigHash: "lh1",
+			Version: os.Getenv("MCBOT_LIVE_VERSION"), Auth: "offline", SessionId: "ls1", Generation: 1, ConfigHash: "lh1",
 		}},
 	})
 	if err != nil {
@@ -212,5 +225,42 @@ func TestGRPCInvalidUTF8DoesNotKillStream(t *testing.T) {
 	r := itemResultToProto(jmItemResult{BotID: "b1", Status: "error", Error: dirty})
 	if !utf8.ValidString(r.Error) {
 		t.Fatalf("itemResult Error 未净化: %q", r.Error)
+	}
+}
+
+// TestGRPCCreateBotsMapsTarget gRPC CreateBots 必须把 target 透传到行为计划：
+// follow 缺 target 会以 INVALID_CONFIG 拒绝，带 target 才允许准入。
+func TestGRPCCreateBotsMapsTarget(t *testing.T) {
+	client, cleanup := dialGRPCWorker(t)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp, err := client.CreateBots(ctx, &botworkerpb.CreateBotsRequest{
+		BatchId: "target-batch",
+		Bots: []*botworkerpb.BotConfig{{
+			Id: "target-1", Name: "target-1", Host: "127.0.0.1", Port: 1, Username: "target-1",
+			Version: "1.21.11", Auth: "offline", Behavior: "follow", Target: "Steve",
+			SessionId: "s1", Generation: 1, ConfigHash: "h1",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateBots 调用失败: %v", err)
+	}
+	if len(resp.Results) != 1 || !resp.Results[0].Accepted || resp.Results[0].Skipped {
+		t.Fatalf("带 target 的 follow 行为被错误拒绝: %+v", resp.Results)
+	}
+	denied, err := client.CreateBots(ctx, &botworkerpb.CreateBotsRequest{
+		BatchId: "target-batch-2",
+		Bots: []*botworkerpb.BotConfig{{
+			Id: "target-2", Name: "target-2", Host: "127.0.0.1", Port: 1, Username: "target-2",
+			Version: "1.21.11", Auth: "offline", Behavior: "follow",
+			SessionId: "s1", Generation: 1, ConfigHash: "h1",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateBots 对照调用失败: %v", err)
+	}
+	if len(denied.Results) != 1 || denied.Results[0].Accepted || denied.Results[0].ErrorCode != "INVALID_CONFIG" {
+		t.Fatalf("缺 target 的 follow 应被 INVALID_CONFIG 拒绝: %+v", denied.Results)
 	}
 }

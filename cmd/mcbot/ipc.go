@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -24,7 +25,7 @@ import (
 //   {"cmd":"attack","id":"b1","entity":42}
 //   {"cmd":"dig","id":"b1","x":0,"y":64,"z":0,"face":1}
 //   {"cmd":"switch_item","id":"b1","slot":3}
-//   {"cmd":"behave","id":"b1","role":"combat","move_hz":10}  ← 启动编排行为角色(wander/combat/digger/chatter)，幂等每 bot 一次
+//   {"cmd":"behave","id":"b1","role":"combat","move_hz":10}  ← 启动编排行为角色(wander/combat/digger/chatter)，允许切换和停止
 //   {"cmd":"disconnect","id":"b1"}
 //   {"cmd":"quit"}
 //
@@ -36,25 +37,26 @@ import (
 //   {"event":"pong"}（对 {"cmd":"ping"} 的应答——活性探测）
 
 type ipcCommand struct {
-	Cmd      string  `json:"cmd"`
-	ID       string  `json:"id"`
-	Addr     string  `json:"addr"`
-	Protocol int32   `json:"protocol"`
-	Username string  `json:"username"`
-	Message  string  `json:"message"`
-	Text     string  `json:"text"`
-	X        float64 `json:"x"`
-	Y        float64 `json:"y"`
-	Z        float64 `json:"z"`
-	Yaw      float32 `json:"yaw"`
-	Pitch    float32 `json:"pitch"`
-	Hand     int32   `json:"hand"`
-	Entity   int32   `json:"entity"`
-	Face     int8    `json:"face"`
-	Slot     int16   `json:"slot"`
-	Role     string  `json:"role"`
-	MoveHz   int     `json:"move_hz"`
-	Target   string  `json:"target"`
+	Cmd      string          `json:"cmd"`
+	ID       string          `json:"id"`
+	Addr     string          `json:"addr"`
+	Protocol int32           `json:"protocol"`
+	Username string          `json:"username"`
+	Message  string          `json:"message"`
+	Text     string          `json:"text"`
+	X        float64         `json:"x"`
+	Y        float64         `json:"y"`
+	Z        float64         `json:"z"`
+	Yaw      float32         `json:"yaw"`
+	Pitch    float32         `json:"pitch"`
+	Hand     int32           `json:"hand"`
+	Entity   int32           `json:"entity"`
+	Face     int8            `json:"face"`
+	Slot     int16           `json:"slot"`
+	Role     string          `json:"role"`
+	MoveHz   int             `json:"move_hz"`
+	Config   json.RawMessage `json:"config"`
+	Target   string          `json:"target"`
 }
 
 type ipcEvent struct {
@@ -69,152 +71,131 @@ func ipcEmit(ev ipcEvent) {
 	fmt.Println(string(data))
 }
 
-// runIPC IPC 主循环：阻塞直到 quit 或 stdin 关闭。
-func runIPC() {
-	out := bufio.NewWriter(os.Stdout)
-	defer out.Flush()
-	// 行输出走 fmt.Println 直接到 stdout——bufio 包装仅未来批量优化余量
-	_ = out
+type ipcBot struct {
+	b    *bot.Bot
+	d    driver
+	done chan struct{}
+}
 
-	bots := map[string]*bot.Bot{}
-	behaveRoles := map[string]string{}
-	behaveSeed := 0
+func (x *ipcBot) close() { x.b.Close(); x.d.halt(); <-x.done }
+
+func runIPC() {
+	bots := map[string]*ipcBot{}
+	defer func() {
+		for _, x := range bots {
+			x.close()
+		}
+	}()
 	shared := version.NewRegistry()
 	ipcEmit(ipcEvent{Event: "ready"})
-
 	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 65536), 65536)
+	sc.Buffer(make([]byte, 65536), 1<<20)
 	for sc.Scan() {
-		line := sc.Text()
-		if line == "" {
+		if len(sc.Bytes()) == 0 {
 			continue
 		}
 		var c ipcCommand
-		if err := json.Unmarshal([]byte(line), &c); err != nil {
-			ipcEmit(ipcEvent{Event: "action_error", Error: "命令解析失败: " + err.Error()})
+		if err := json.Unmarshal(sc.Bytes(), &c); err != nil {
+			ipcEmit(ipcEvent{Event: "action_error", Error: err.Error()})
 			continue
+		}
+		id := c.ID
+		report := func(err error) { ipcEmit(ipcEvent{Event: "action_error", ID: id, Error: err.Error()}) }
+		x := bots[id]
+		if x != nil {
+			select {
+			case <-x.done:
+				x.d.halt()
+				delete(bots, id)
+				x = nil
+			default:
+			}
 		}
 		switch c.Cmd {
 		case "ping":
 			ipcEmit(ipcEvent{Event: "pong"})
+		case "quit":
+			return
 		case "spawn":
-			b := newIPCBot(c, shared)
-			// 实体追踪常驻：combat 角色运行时挂载会与服务包读竞态，内存有界故全员预装
-			b.Entities = bot.NewEntityTrackerForVersion(c.Protocol)
-			id := c.ID
-			b.OnDisconnect = func(reason string) {
-				ipcEmit(ipcEvent{Event: "disconnected", ID: id, Reason: reason})
+			if c.Protocol == 0 {
+				c.Protocol = 763
 			}
+			if x != nil || id == "" || c.MoveHz < 0 || c.MoveHz > 20 {
+				ipcEmit(ipcEvent{Event: "connect_failed", ID: id, Error: "重复或无效的 ID 或频率"})
+				continue
+			}
+			b := newIPCBot(c, shared)
+			b.OnDisconnect = func(reason string) { ipcEmit(ipcEvent{Event: "disconnected", ID: id, Reason: reason}) }
 			if err := b.Connect(c.Addr); err != nil {
 				ipcEmit(ipcEvent{Event: "connect_failed", ID: id, Error: err.Error()})
 				continue
 			}
-			bots[id] = b
-			go b.Run()
+			x = &ipcBot{b: b, done: make(chan struct{})}
+			bots[id] = x
 			ipcEmit(ipcEvent{Event: "connected", ID: id})
-		case "chat":
-			if b, ok := bots[c.ID]; ok {
-				if err := b.Chat(c.Message); err != nil {
-					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: err.Error()})
-				}
-			}
-		case "command":
-			if b, ok := bots[c.ID]; ok {
-				if err := b.Command(c.Text); err != nil {
-					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: err.Error()})
-				}
-			}
-		case "move":
-			if b, ok := bots[c.ID]; ok {
-				if err := b.SendPosition(c.X, c.Y, c.Z); err != nil {
-					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: err.Error()})
-				}
-			}
-		case "look_move":
-			if b, ok := bots[c.ID]; ok {
-				if err := b.SendPositionLook(c.X, c.Y, c.Z, c.Yaw, c.Pitch); err != nil {
-					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: err.Error()})
-				}
-			}
-		case "use_item":
-			if b, ok := bots[c.ID]; ok {
-				if err := b.UseItem(); err != nil {
-					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: err.Error()})
-				}
-			}
-		case "attack":
-			if b, ok := bots[c.ID]; ok {
-				if err := b.Attack(c.Entity); err != nil {
-					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: err.Error()})
-				}
-			}
-		case "dig":
-			if b, ok := bots[c.ID]; ok {
-				if err := b.DigBlock(c.XI(), c.YI(), c.ZI()); err != nil {
-					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: err.Error()})
-				}
-			}
-		case "switch_item":
-			if b, ok := bots[c.ID]; ok {
-				if err := b.SetHeldItem(c.Slot); err != nil {
-					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: err.Error()})
-				}
-			}
-		case "behave":
-			b, ok := bots[c.ID]
-			if !ok {
-				break
-			}
-			role := c.Role
-			if role == "" {
-				role = "wander"
-			}
-			if prev, dup := behaveRoles[c.ID]; dup {
-				if prev != role {
-					ipcEmit(ipcEvent{Event: "action_error", ID: c.ID, Error: "行为角色已启动为 " + prev + "，不支持热切换"})
-				}
-				break
-			}
-			behaveRoles[c.ID] = role
-			behaveSeed++
-			seed := behaveSeed
-			moveHz := c.MoveHz
-			go wander(b, seed, false, moveHz)
-			switch role {
-			case "combat":
-				b.SetCombatHostile(c.Target == "hostile")
-				stop := make(chan struct{})
-				go func() {
-					select {
-					case <-b.Spawned():
-						b.CombatLoop(stop)
-					case <-b.Done():
-					}
-				}()
-				go respawnLoop(b)
-			case "digger":
-				go respawnLoop(b)
-				go digLoop(b, seed)
-			case "chatter":
-				go chatLoop(b, seed, 30)
-			case "hopper":
-				go hopLoop(b, seed)
-			case "builder":
-				go buildLoop(b, seed)
-			}
+			go func(inst *ipcBot) { defer close(inst.done); _ = inst.b.Run() }(x)
 		case "disconnect":
-			if b, ok := bots[c.ID]; ok {
-				b.Close()
-				delete(bots, c.ID)
-				delete(behaveRoles, c.ID)
+			if x != nil {
+				x.close()
+				delete(bots, id)
 			}
-		case "quit":
-			for _, b := range bots {
-				b.Close()
+		default:
+			if x == nil {
+				report(fmt.Errorf("机器人未连接"))
+				continue
 			}
-			return
+			if err := x.do(c, report); err != nil {
+				report(err)
+			}
 		}
 	}
+	if err := sc.Err(); err != nil {
+		ipcEmit(ipcEvent{Event: "action_error", Error: err.Error()})
+	}
+}
+
+func (x *ipcBot) do(c ipcCommand, report func(error)) error {
+	b := x.b
+	switch c.Cmd {
+	case "behave":
+		if c.Role == "" {
+			c.Role = "wander"
+		}
+		plan, err := parseBehavior(c.Role, c.Target, c.Config)
+		if err != nil {
+			return err
+		}
+		if c.MoveHz != 0 {
+			if err = b.SetMoveHz(c.MoveHz); err != nil {
+				return err
+			}
+		}
+		x.d.start(context.Background(), b, plan, report)
+		ipcEmit(ipcEvent{Event: "behavior_changed", ID: c.ID})
+		return nil
+	case "chat":
+		return b.Chat(c.Message)
+	case "command":
+		return b.Command(c.Text)
+	case "move":
+		return b.SendPosition(c.X, c.Y, c.Z)
+	case "look_move":
+		return b.SendPositionLook(c.X, c.Y, c.Z, c.Yaw, c.Pitch)
+	case "use_item":
+		return b.UseHand(c.Hand)
+	case "attack":
+		return b.Attack(c.Entity)
+	case "dig":
+		if c.Face < 0 || c.Face > 5 || !(point{c.X, c.Y, c.Z}).valid() {
+			return fmt.Errorf("无效的方块面或坐标")
+		}
+		return b.DigUntilBreak(c.XI(), c.YI(), c.ZI(), c.Face, 0)
+	case "switch_item":
+		return b.SetHeldItem(c.Slot)
+	case "look", "jump", "swing", "respawn", "close_window", "interact_entity":
+		return runOperation(context.Background(), b, operation{Action: c.Cmd, Entity: c.Entity, Yaw: c.Yaw, Pitch: c.Pitch})
+	}
+	return fmt.Errorf("未知命令 %q", c.Cmd)
 }
 
 // newIPCBot spawn 装配工厂。高度表世界模型常驻：无 World 则重力物理
@@ -224,8 +205,8 @@ func newIPCBot(c ipcCommand, shared *version.Registry) *bot.Bot {
 	return &bot.Bot{
 		Username:  c.Username,
 		Protocol:  c.Protocol,
-		SharedReg: shared,
-		World:     bot.NewWorldStore(),
+		SharedReg: shared, MoveHz: c.MoveHz, Entities: bot.NewEntityTrackerForVersion(c.Protocol),
+		World: bot.NewWorldStore(),
 	}
 }
 

@@ -3,8 +3,8 @@ module github.com/wcpe/mcbot
 go 1.26.2
 
 require (
-	github.com/wcpe/JianManager v0.26.1-0.20261219234657-8dee59d6c2f9
-	github.com/wcpe/mcproto v0.10.1
+	github.com/wcpe/JianManager v0.26.1-0.20261223231007-868a133e58f4
+	github.com/wcpe/mcproto v0.12.0
 	google.golang.org/grpc v1.81.1
 )
 

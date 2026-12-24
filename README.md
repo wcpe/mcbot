@@ -8,7 +8,7 @@
 ## 特性
 
 - **极致轻量**：实测 per-bot 534.6KB 内存（Paper 1.21.11/774 在线态），300 bot 单核 22% CPU
-- **拟真行为**：三态移动状态机（步行/驻留/冲刺）20hz 发包、聊天、挖掘/攻击/容器/物品全动作原语
+- **拟真行为**：三态移动状态机（步行/驻留/冲刺）20hz 发包、聊天、挖掘/攻击/容器/物品全动作原语、可选背包/窗口状态模型
 - **mod 客户端模拟**：`-modsim forge/fabric/neoforge` 一键画像，自定义 mod 列表与通道宣告，Forge/NeoForge 真机进服验证通过
 - **压测编排**：ramp 登录速率控制、分批分片（多机分布式）、登录错峰抖动、metrics jsonl 指标流
 - **IPC 模式**：stdin/stdout JSON 行协议，任意语言脚本可远程驱动 bot 群
@@ -64,7 +64,7 @@ mcbot -metrics metrics.jsonl -ipc
 
 ## 版本与发布
 
-tag 自推导发声（同 mcproto 工作流）。Release 附 linux/amd64 预编译二进制。
+手动发布（Actions 运行 `release` 工作流；同 mcproto）。合并 PR 不再自动发版；Release 附 linux/amd64 预编译二进制。
 
 ## License
 
