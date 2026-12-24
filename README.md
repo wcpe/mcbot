@@ -64,7 +64,7 @@ mcbot -metrics metrics.jsonl -ipc
 
 ## 版本与发布
 
-tag 自推导发声（同 mcproto 工作流）。Release 附 linux/amd64 预编译二进制。
+手动发布（Actions 运行 `release` 工作流；同 mcproto）。合并 PR 不再自动发版；Release 附 linux/amd64 预编译二进制。
 
 ## License
 

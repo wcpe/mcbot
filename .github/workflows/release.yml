@@ -1,14 +1,12 @@
-# 发布工作流：tag 维护的自推导版本体系。
-# 机制：main 分支每次推送后，扫描上一 tag 以来的提交，
+# 发布工作流：手动触发的自推导版本体系。
+# 机制：在 Actions 中手动运行 release（默认 main），扫描上一 tag 以来的提交，
 # 按 Conventional Commits 推导版本级别（breaking/!→major、feat→minor、
-# fix/perf→patch，无功能提交不发声），自动打 tag 并创建 GitHub Release。
+# fix/perf→patch，无功能提交不发声），打 tag 并创建 GitHub Release。
 # Go modules 原生以 git tag 为版本——tag 落地即发布完成，
 # 消费方 go get github.com/wcpe/mcbot@vX.Y.Z 直接可用。
 name: release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
