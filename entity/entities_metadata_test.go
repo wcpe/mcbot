@@ -1,4 +1,4 @@
-package bot
+package entity
 
 import (
 	"encoding/binary"
@@ -36,8 +36,8 @@ func decodeMetadataPacket(t *testing.T, protocol int32, body []byte) map[string]
 
 func TestEntityMetadataHealthAcrossProtocols(t *testing.T) {
 	for _, protocol := range []int32{763, 768, 774} {
-		tr := NewEntityTrackerForVersion(protocol)
-		tr.handlePacket("spawn_entity", map[string]any{
+		tr := NewTrackerForVersion(protocol)
+		tr.HandlePacket("spawn_entity", map[string]any{
 			"entityId": int32(42), "type": int32(100), "x": 1.0, "y": 2.0, "z": 3.0,
 		})
 
@@ -45,7 +45,7 @@ func TestEntityMetadataHealthAcrossProtocols(t *testing.T) {
 		unrelated := appendMetadataByte([]byte{42}, 0, 1)
 		unrelated = append(unrelated, 0xFF)
 		vals := decodeMetadataPacket(t, protocol, unrelated)
-		if !tr.handlePacket("entity_metadata", vals) {
+		if !tr.HandlePacket("entity_metadata", vals) {
 			t.Fatalf("协议 %d 未识别 entity_metadata", protocol)
 		}
 		if e, _ := tr.Get(42); e.HealthKnown {
@@ -56,7 +56,7 @@ func TestEntityMetadataHealthAcrossProtocols(t *testing.T) {
 		body = appendMetadataFloat(body, entityMetadataHealthKey, 14.5)
 		body = append(body, 0xFF)
 		vals = decodeMetadataPacket(t, protocol, body)
-		if !tr.handlePacket("entity_metadata", vals) {
+		if !tr.HandlePacket("entity_metadata", vals) {
 			t.Fatalf("协议 %d 未识别含生命值的 entity_metadata", protocol)
 		}
 		e, _ := tr.Get(42)
@@ -67,14 +67,14 @@ func TestEntityMetadataHealthAcrossProtocols(t *testing.T) {
 }
 
 func TestEntityMetadataZeroHealthMarksDead(t *testing.T) {
-	tr := NewEntityTrackerForVersion(774)
-	tr.handlePacket("spawn_entity", map[string]any{
+	tr := NewTrackerForVersion(774)
+	tr.HandlePacket("spawn_entity", map[string]any{
 		"entityId": int32(7), "type": int32(100), "x": 0.0, "y": 64.0, "z": 0.0,
 	})
 	body := appendMetadataFloat([]byte{7}, entityMetadataHealthKey, 0)
 	body = append(body, 0xFF)
 	vals := decodeMetadataPacket(t, 774, body)
-	if !tr.handlePacket("entity_metadata", vals) {
+	if !tr.HandlePacket("entity_metadata", vals) {
 		t.Fatal("未识别 entity_metadata")
 	}
 	e, _ := tr.Get(7)
@@ -87,11 +87,11 @@ func TestEntityMetadataZeroHealthMarksDead(t *testing.T) {
 }
 
 func TestEntityMetadataUnknownEntityIsConsumed(t *testing.T) {
-	tr := NewEntityTrackerForVersion(763)
+	tr := NewTrackerForVersion(763)
 	body := appendMetadataFloat([]byte{99}, entityMetadataHealthKey, 5)
 	body = append(body, 0xFF)
 	vals := decodeMetadataPacket(t, 763, body)
-	if !tr.handlePacket("entity_metadata", vals) {
+	if !tr.HandlePacket("entity_metadata", vals) {
 		t.Fatal("未知实体的 entity_metadata 应被消费而非回退")
 	}
 }

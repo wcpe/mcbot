@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/wcpe/mcbot/bot"
+	"github.com/wcpe/mcbot/metrics"
 	"github.com/wcpe/mcproto/modproto"
 	"github.com/wcpe/mcproto/version"
 )
@@ -83,14 +84,14 @@ func main() {
 	defer cancel()
 
 	// 指标记录器（可选）
-	var metrics *bot.MetricsRecorder
+	var metricRec *metrics.Recorder
 	if *metricsPath != "" {
-		m, err := bot.NewMetricsRecorder(*metricsPath)
+		m, err := metrics.NewRecorder(*metricsPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "指标文件打开失败: %v\n", err)
 		} else {
-			metrics = m
-			defer metrics.Close()
+			metricRec = m
+			defer metricRec.Close()
 		}
 	}
 	if *cpuprofile != "" {
@@ -146,8 +147,8 @@ func main() {
 				if r := recover(); r != nil {
 					disconnected.Add(1)
 					fmt.Fprintf(os.Stderr, "[%d] bot panic 已隔离: %v\n", idx, r)
-					if metrics != nil {
-						metrics.Record(fmt.Sprintf("%s%d", *prefix, idx), "panic", fmt.Sprintf("%v", r))
+					if metricRec != nil {
+						metricRec.Record(fmt.Sprintf("%s%d", *prefix, idx), "panic", fmt.Sprintf("%v", r))
 					}
 				}
 			}()
@@ -194,15 +195,15 @@ func main() {
 			}
 			b.OnDisconnect = func(reason string) {
 				disconnected.Add(1)
-				if metrics != nil {
-					metrics.Record(b.Username, "disconnect", reason)
+				if metricRec != nil {
+					metricRec.Record(b.Username, "disconnect", reason)
 				}
 			}
 			if err := b.ConnectContext(ctx, *addr); err != nil {
 				disconnected.Add(1)
 				fmt.Fprintf(os.Stderr, "[%d] 连接失败: %v\n", idx, err)
-				if metrics != nil {
-					metrics.Record(b.Username, "login_fail", err.Error())
+				if metricRec != nil {
+					metricRec.Record(b.Username, "login_fail", err.Error())
 				}
 				return
 			}
@@ -211,12 +212,12 @@ func main() {
 			defer b.Close()
 			stop := context.AfterFunc(ctx, b.Close)
 			defer stop()
-			if metrics != nil {
-				metrics.Record(b.Username, "login_ok", "")
+			if metricRec != nil {
+				metricRec.Record(b.Username, "login_ok", "")
 			}
 			// 角色语义：wander 游走 / combat 游走+战斗+重生 /
-			if role != "" && metrics != nil {
-				metrics.Record(b.Username, "role", role)
+			if role != "" && metricRec != nil {
+				metricRec.Record(b.Username, "role", role)
 			}
 			if role == "" {
 				switch {

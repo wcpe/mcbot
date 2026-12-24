@@ -283,7 +283,7 @@ func (b *Bot) Run() (runErr error) {
 			}
 			if name == "player_info" && b.Entities != nil {
 				if entries, err := b.conn.ReadPlayers(stripPacketID(p)); err == nil {
-					b.Entities.updatePlayers(entries)
+					b.Entities.UpdatePlayers(entries)
 				}
 			}
 			// 高度表采集：map_chunk/unload_chunk 旁路解码。只读前缀
@@ -314,12 +314,12 @@ func (b *Bot) Run() (runErr error) {
 				handled := false
 				if name == "rel_entity_move" || name == "entity_move_look" {
 					if typed, ok := b.conn.DecodeTypedClientbound(name, body); ok {
-						handled = b.Entities.handleTyped(name, typed)
+						handled = b.Entities.HandleTyped(name, typed)
 					}
 				}
 				if !handled {
 					if vals, ok, _ := b.conn.DecodeClientbound(name, body); ok && len(vals) > 0 {
-						b.Entities.handlePacket(name, vals)
+						b.Entities.HandlePacket(name, vals)
 					} else if os.Getenv("MCBOT_DEBUG") != "" {
 						fmt.Fprintf(os.Stderr, "[trk-dbg] %s ok=%v err=%v\n", name, ok, err)
 					}

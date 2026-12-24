@@ -96,10 +96,8 @@ func (b *Bot) Engage(id int32, chase bool) bool {
 	if !b.motionReady || b.healthKnown && b.health <= 0 {
 		return false
 	}
-	b.Entities.mu.RLock()
-	defer b.Entities.mu.RUnlock()
-	e := b.Entities.entities[id]
-	if e == nil || !e.Attackable(b.OwnEntityID()) {
+	e, ok := b.Entities.Get(id)
+	if !ok || !e.Attackable(b.OwnEntityID()) {
 		return false
 	}
 	dx, dy, dz := e.X-b.x, e.Y-b.y, e.Z-b.z
@@ -141,10 +139,8 @@ func (b *Bot) AttackNow(id int32) bool {
 	if !b.motionReady || b.healthKnown && b.health <= 0 {
 		return false
 	}
-	b.Entities.mu.RLock()
-	defer b.Entities.mu.RUnlock()
-	entity := b.Entities.entities[id]
-	if entity == nil || !entity.Attackable(b.OwnEntityID()) {
+	entity, ok := b.Entities.Get(id)
+	if !ok || !entity.Attackable(b.OwnEntityID()) {
 		return false
 	}
 	dx, dy, dz := entity.X-b.x, entity.Y-b.y, entity.Z-b.z

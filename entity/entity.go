@@ -1,4 +1,7 @@
-package bot
+// Package entity 实体追踪理解层：bot 对周围世界的最小感知。
+// 设计取舍：只缓存 id/类型/位置/视角/生命值——战斗压测的靶向与避障输入；
+// 其余 metadata/装备/属性不缓存，避免为压测行为无关的数据付出全量解析成本。
+package entity
 
 import (
 	"sync"
@@ -6,10 +9,6 @@ import (
 	"github.com/wcpe/mcproto/data"
 	"github.com/wcpe/mcproto/session"
 )
-
-// 实体追踪理解层：bot 对周围世界的最小感知。
-// 设计取舍：只缓存 id/类型/位置/视角/生命值——战斗压测的靶向与避障输入；
-// 其余 metadata/装备/属性不缓存，避免为压测行为无关的数据付出全量解析成本。
 
 // Entity 一个被追踪实体。
 type Entity struct {
@@ -35,8 +34,8 @@ type Entity struct {
 	HurtCount int
 }
 
-// EntityTracker 实体表。并发安全。
-type EntityTracker struct {
+// Tracker 实体表。并发安全。
+type Tracker struct {
 	mu           sync.RWMutex
 	entities     map[int32]*Entity
 	protocol     int32
@@ -44,21 +43,21 @@ type EntityTracker struct {
 	playerTypeID int32 // 本版本玩家实体类型注册表 id（1.20.2+ spawn_entity 判别）
 }
 
-// NewEntityTracker 建空表。
-func NewEntityTracker() *EntityTracker {
-	return NewEntityTrackerForVersion(0)
+// NewTracker 建空表。
+func NewTracker() *Tracker {
+	return NewTrackerForVersion(0)
 }
 
-// NewEntityTrackerForVersion 版本感知构造：协议号决定玩家实体类型 id。
+// NewTrackerForVersion 版本感知构造：协议号决定玩家实体类型 id。
 // 1.20.2+ 玩家经 spawn_entity 生成，类型 id 逐版本漂移，
 // 数据源 mcproto data.PlayerTypeID（minecraft-data 逐版本实查）。
-func NewEntityTrackerForVersion(protocol int32) *EntityTracker {
-	t := &EntityTracker{entities: map[int32]*Entity{}, protocol: protocol, players: make(map[[16]byte]session.PlayerEntry), playerTypeID: data.PlayerTypeID(protocol)}
+func NewTrackerForVersion(protocol int32) *Tracker {
+	t := &Tracker{entities: map[int32]*Entity{}, protocol: protocol, players: make(map[[16]byte]session.PlayerEntry), playerTypeID: data.PlayerTypeID(protocol)}
 	return t
 }
 
 // Get 查实体。
-func (t *EntityTracker) Get(id int32) (*Entity, bool) {
+func (t *Tracker) Get(id int32) (*Entity, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	e, ok := t.entities[id]
@@ -70,14 +69,14 @@ func (t *EntityTracker) Get(id int32) (*Entity, bool) {
 }
 
 // Count 当前追踪数。
-func (t *EntityTracker) Count() int {
+func (t *Tracker) Count() int {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return len(t.entities)
 }
 
 // Range 遍历快照（回调内不得再调 tracker 方法——持读锁）。
-func (t *EntityTracker) Range(fn func(*Entity)) {
+func (t *Tracker) Range(fn func(*Entity)) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	for _, e := range t.entities {
@@ -86,7 +85,7 @@ func (t *EntityTracker) Range(fn func(*Entity)) {
 }
 
 // Nearest 找最近实体（typeFilter<0 不过滤）。
-func (t *EntityTracker) Nearest(x, y, z float64, typeFilter int32) (*Entity, float64, bool) {
+func (t *Tracker) Nearest(x, y, z float64, typeFilter int32) (*Entity, float64, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	var best *Entity
@@ -111,14 +110,14 @@ func (t *EntityTracker) Nearest(x, y, z float64, typeFilter int32) (*Entity, flo
 
 // Reset 清空追踪表——respawn（维度切换/死亡重生）后旧实体全部失效，
 // 留存即成幻影：攻击幻影 id 必触发服务端 invalid entity 踢出。
-func (t *EntityTracker) Reset() {
+func (t *Tracker) Reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.entities = make(map[int32]*Entity)
 }
 
 // NearestNonPlayer 只选择已知怪物，排除掉落物、装饰实体与弹射物。
-func (t *EntityTracker) NearestNonPlayer(x, y, z float64) (*Entity, float64, bool) {
+func (t *Tracker) NearestNonPlayer(x, y, z float64) (*Entity, float64, bool) {
 	return t.NearestTarget(x, y, z, 0, true)
 }
 
@@ -131,7 +130,7 @@ func (e Entity) Attackable(self int32) bool {
 func (e Entity) Hostile() bool { return e.Kind == data.EntityHostile }
 
 // NearestTarget 按距离和实体编号稳定选择可攻击目标。
-func (t *EntityTracker) NearestTarget(x, y, z float64, self int32, hostile bool) (*Entity, float64, bool) {
+func (t *Tracker) NearestTarget(x, y, z float64, self int32, hostile bool) (*Entity, float64, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	var best *Entity
@@ -154,7 +153,8 @@ func (t *EntityTracker) NearestTarget(x, y, z float64, self int32, hostile bool)
 	return &cp, distance, true
 }
 
-func (t *EntityTracker) updatePlayers(entries []session.PlayerEntry) {
+// UpdatePlayers 合并 player_info 条目并回填已追踪玩家的名称与观战态。
+func (t *Tracker) UpdatePlayers(entries []session.PlayerEntry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, entry := range entries {
@@ -175,7 +175,7 @@ func (t *EntityTracker) updatePlayers(entries []session.PlayerEntry) {
 	}
 }
 
-func (t *EntityTracker) linkPlayer(e *Entity) {
+func (t *Tracker) linkPlayer(e *Entity) {
 	e.Kind, e.TypeName = data.EntityPlayer, "player"
 	if profile, ok := t.players[e.UUID]; ok {
 		e.Name = profile.Name
@@ -218,7 +218,7 @@ func byteAngleValue(v any) float32 {
 }
 
 // applyVelocity 按版本量化单位保存实体速度：768-772 为 i16/8000，773+ 为 lpVec3。
-func (t *EntityTracker) applyVelocity(e *Entity, raw any) {
+func (t *Tracker) applyVelocity(e *Entity, raw any) {
 	m, ok := raw.(map[string]any)
 	if !ok {
 		return
@@ -275,8 +275,8 @@ func applyMetadata(e *Entity, raw any) {
 // 相对位移编码单位：1/4096 方块（wiki.vg 常量）。
 const relMoveUnit = 1.0 / 4096.0
 
-// handlePacket 按包名+解码值更新实体表。返回值表示是否识别。
-func (t *EntityTracker) handlePacket(name string, vals map[string]any) bool {
+// HandlePacket 按包名+解码值更新实体表。返回值表示是否识别。
+func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 	num := func(key string) float64 { return numberValue(vals[key]) }
 	id := func() int32 {
 		switch v := vals["entityId"].(type) {
@@ -424,8 +424,8 @@ func (t *EntityTracker) handlePacket(name string, vals map[string]any) bool {
 	return false
 }
 
-// isEntityPacket 实体系包名判定（追踪覆盖面=位置生命周期核心五族）。
-func isEntityPacket(name string) bool {
+// IsEntityPacket 实体系包名判定（追踪覆盖面=位置生命周期核心五族）。
+func IsEntityPacket(name string) bool {
 	switch name {
 	case "spawn_entity", "named_entity_spawn", "rel_entity_move",
 		"entity_move_look", "entity_look", "entity_teleport", "sync_entity_position", "entity_velocity", "entity_status", "hurt_animation", "entity_metadata", "player_remove", "entity_destroy":
@@ -434,21 +434,11 @@ func isEntityPacket(name string) bool {
 	return false
 }
 
-// stripPacketID 去掉帧首 varint 包 id，返回包体。
-func stripPacketID(frame []byte) []byte {
-	for i := 0; i < len(frame) && i < 5; i++ {
-		if frame[i]&0x80 == 0 {
-			return frame[i+1:]
-		}
-	}
-	return nil
-}
-
-// handleTyped 类型化快道消费：genproto 生成结构体经族接口取字段直更实体表。
+// HandleTyped 类型化快道消费：genproto 生成结构体经族接口取字段直更实体表。
 // 零中间 map 分配——拥挤压测场景实体移动包是 server→client 流量主体，
 // 解释器路径（359ns/344B 每包）在本族被静态解码（16.6ns/0B）取代。
 // 返回 false=类型不含本族接口（形态漂移版本），调用方回退解释器。
-func (t *EntityTracker) handleTyped(name string, decoded any) bool {
+func (t *Tracker) HandleTyped(name string, decoded any) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch name {

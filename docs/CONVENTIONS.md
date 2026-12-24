@@ -7,14 +7,14 @@
 
 ## 分包规则
 
-- `bot`：单 bot 生命周期——连接、状态、事件循环；对 mcproto 的唯一集成点
-- `behavior`：行为层——移动状态机/攻击/挖掘/容器/物品；只操作 bot 暴露的接口
-- `entity`：实体跟踪理解层（视野内实体位置/类型缓存）
-- `orchestrate`：多 bot 集群编排——ramp/分批/分布；只依赖 bot
-- `metrics`：指标采集与 jsonl 输出；零依赖叶子
-- `ipc`：stdin/stdout JSON IPC 契约（JianManager 对接面）
-- `modsim`：mod 客户端模拟——modlist 配置、通道宣告、自定义包收发
-- 依赖方向单向：entity/behavior ← bot ← orchestrate ← 入口；禁止反向与环
+- `bot`：单 bot 生命周期、状态、事件循环与行为原语；对 mcproto 的唯一集成点。`Bot` 的方法必须留在本包（Go 方法接收者约束），同包文件按职责命名分组
+- `entity`：实体追踪理解层（视野内实体位置/类型缓存），独立包；bot 通过类型别名与兼容构造入口消费
+- `metrics`：指标采集与 jsonl 输出，零依赖叶子包；bot 保留兼容别名
+- `cmd/mcbot`：入口与编排层（CLI / legacy IPC / JianManager runtime / scenario engine）；`package main` 内按文件分组
+- `ipcclient`：legacy IPC 客户端
+- `behavior` / `orchestrate` / `ipc` / `modsim` 暂不拆为独立 Go 包：behavior 方法与 `Bot` 状态强绑定，orchestrate/ipc 与运行时私有状态耦合；后续若拆需先抽接口并单独立项
+- 依赖方向单向：entity/metrics ← bot ← cmd/mcbot（以及 e2e/ipcclient 测试入口）；禁止反向与环
+- Go 包边界即目录，同包内多文件平铺是惯例；拆包按独立类型/可复用边界，不按文件名机械拆分
 
 ## 崩溃隔离纪律（硬规则）
 

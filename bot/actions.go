@@ -36,10 +36,8 @@ func (b *Bot) Attack(entityID int32) error {
 		return fmt.Errorf("不能攻击自身")
 	}
 	if b.Entities != nil {
-		b.Entities.mu.RLock()
-		defer b.Entities.mu.RUnlock()
-		e := b.Entities.entities[entityID]
-		if e == nil || !e.Attackable(b.OwnEntityID()) {
+		e, ok := b.Entities.Get(entityID)
+		if !ok || !e.Attackable(b.OwnEntityID()) {
 			return fmt.Errorf("实体 %d 不可攻击或已离开视野", entityID)
 		}
 	}
