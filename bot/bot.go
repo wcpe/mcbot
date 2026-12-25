@@ -21,6 +21,8 @@ import (
 type Bot struct {
 	Username string
 	Protocol int32
+	// OnlineMode 为正版服务器提供 session join 与加密验证；nil 表示离线登录。
+	OnlineMode session.OnlineModeAuthenticator
 	// ViewDistance 是客户端上报的区块视距，零使用原版默认值。
 	ViewDistance int
 	// MoveHz 控制水平移动同步频率，零按每秒 20 拍。
@@ -121,13 +123,18 @@ func (b *Bot) addressSuffix() string {
 	return ""
 }
 
-// Connect 拨号+离线登录+进入 play 态。
+// Connect 拨号、登录并进入 play 态。
 func (b *Bot) Connect(addr string) error {
 	return b.ConnectContext(context.Background(), addr)
 }
 
 // ConnectContext 可中断拨号、登录和配置协商。连接交付后由 Run 与 Close 管理生命周期。
 func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
+	if b.modProfile != nil {
+		if err := ValidateModProfile(*b.modProfile); err != nil {
+			return fmt.Errorf("mod 客户端画像无效: %w", err)
+		}
+	}
 	b.onGround = true
 	vreg := b.SharedReg
 	if vreg == nil {
@@ -161,11 +168,12 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 		Username:           b.Username,
 		LoginPluginHandler: b.loginPluginHandler(),
 		AddressSuffix:      b.addressSuffix(),
+		OnlineMode:         b.OnlineMode,
 	}); err != nil {
 		c.Close()
 		return fmt.Errorf("登录失败: %w", err)
 	}
-	// 765+（1.20.2+）configuration 阶段穿越：注册表同步/mod 协商/finish 应答。
+	// 764（1.20.2）起才有配置阶段。763 的加载器画像只需在 play 阶段宣告。
 	vc := session.NewVersionedConn(c, reg, b.Protocol)
 	if b.Protocol >= 764 {
 		if err := vc.SendClientInformation(b.ViewDistance); err != nil {
@@ -219,7 +227,10 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 		case <-b.closed:
 			return
 		}
-		_ = b.announcePlay()
+		// 宣告失败不能让配置了画像的客户端静默退化成普通连接。
+		if err := b.announcePlay(); err != nil {
+			b.Close()
+		}
 	}()
 	return nil
 }

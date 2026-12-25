@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	localArrivalStableMS    = 500
+	localArrivalStableMS = 500
 	// attackReach 对齐原版实体交互距离 3.0（留 0.1 余量）：超过它服务端
 	// 直接丢弃 use_entity，客户端计数照涨但零伤害（真服实测 4.0 全落空）。
 	attackReach             = 2.9
@@ -722,6 +722,11 @@ type attackUntilAction struct {
 	evidenceSatisfied    *bool
 	windowCounts         map[int64]int
 	probeEvents          map[string]bool
+	serverEvidenceSeen   bool
+	lastTargetHealth     float32
+	hasTargetHealth      bool
+	lastTargetHurtCount  int
+	hasTargetHurtCount   bool
 }
 
 func (a *attackUntilAction) start(ctx *scenarioActionContext) scenarioActionResult {
@@ -741,6 +746,8 @@ func (a *attackUntilAction) start(ctx *scenarioActionContext) scenarioActionResu
 }
 
 func (a *attackUntilAction) tick(ctx *scenarioActionContext, now int64) scenarioActionResult {
+	a.observeClientEvidence(ctx, now)
+	a.updateLocalEvidenceSatisfied(ctx, now)
 	durationMS := ctx.Step.Stop.DurationMS
 	if now-ctx.StartedAt >= durationMS {
 		return a.finishAtDeadline(ctx)
@@ -790,6 +797,7 @@ func (a *attackUntilAction) drive(ctx *scenarioActionContext, now int64) scenari
 	if target == nil {
 		return actionRunning(a.result(), "")
 	}
+	a.observeClientEvidence(ctx, now)
 	a.targetDead = target.Dead
 	if chase := a.chase(ctx, *target); chase != nil || ctx.CancelToken.cancelled {
 		if chase != nil {
@@ -1072,17 +1080,85 @@ func (a *attackUntilAction) applyTrustedEvent(
 		a.probeEvents[probeEvent] = true
 	}
 	if eventType == "damage" || eventType == "damage_dealt" {
+		a.serverEvidenceSeen = true
 		a.damage += payloadPositiveFirst(payload, 1, "damage", "amount", "value")
 		a.damageEvents++
 		a.recordEvidence(signal, payload)
 		return true
 	}
 	if eventType == "kill" || eventType == "entity_killed" {
+		a.serverEvidenceSeen = true
 		a.kills += int(payloadPositiveFirst(payload, 1, "count"))
 		a.recordEvidence(signal, payload)
 		return true
 	}
 	return matchesProbe
+}
+
+// observeClientEvidence 从客户端实体快照提取攻击后的可信证据。
+// 怪物使用 metadata 生命值下降，玩家使用 hurt_animation 次数，均不依赖外部探针。
+func (a *attackUntilAction) observeClientEvidence(ctx *scenarioActionContext, now int64) {
+	if a.serverEvidenceSeen || a.clientAttackAttempts == 0 || !a.hasTargetEntityID {
+		return
+	}
+	for _, entity := range ctx.Capabilities.entities() {
+		if entity.ID != a.targetEntityID {
+			continue
+		}
+		if entity.HealthKnown {
+			if !a.hasTargetHealth {
+				a.lastTargetHealth, a.hasTargetHealth = entity.Health, true
+			} else if entity.Health < a.lastTargetHealth {
+				delta := float64(a.lastTargetHealth - entity.Health)
+				a.damage += delta
+				a.damageEvents++
+				a.recordLocalEvidence(now, 1)
+				a.lastTargetHealth = entity.Health
+			}
+		} else {
+			if !a.hasTargetHurtCount {
+				a.lastTargetHurtCount, a.hasTargetHurtCount = entity.HurtCount, true
+			} else if entity.HurtCount > a.lastTargetHurtCount {
+				delta := entity.HurtCount - a.lastTargetHurtCount
+				a.damage += float64(delta)
+				a.damageEvents += delta
+				a.recordLocalEvidence(now, delta)
+				a.lastTargetHurtCount = entity.HurtCount
+			}
+		}
+		if entity.Dead && !a.targetDead {
+			a.kills++
+			a.targetDead = true
+			a.recordLocalEvidence(now, 1)
+		}
+		return
+	}
+}
+
+func (a *attackUntilAction) recordLocalEvidence(now int64, events int) {
+	if events <= 0 || a.evidenceWindowMS <= 0 {
+		return
+	}
+	if !a.hasObservationStart {
+		a.observationStart, a.hasObservationStart = now, true
+		clear(a.windowCounts)
+	}
+	index := (now - a.observationStart) / a.evidenceWindowMS
+	if index >= 0 {
+		a.windowCounts[index] += events
+	}
+}
+
+func (a *attackUntilAction) updateLocalEvidenceSatisfied(ctx *scenarioActionContext, now int64) {
+	if ctx.Step.Stop.MinDamageEventsPerWindow <= 0 || ctx.Step.Stop.EvidenceWindowMS <= 0 || !a.hasObservationStart {
+		return
+	}
+	windowCount := (now - a.observationStart) / ctx.Step.Stop.EvidenceWindowMS
+	if windowCount <= 0 {
+		return
+	}
+	satisfied := everyWindowSatisfied(a.windowCounts, windowCount, ctx.Step.Stop.MinDamageEventsPerWindow)
+	a.evidenceSatisfied = &satisfied
 }
 
 func (a *attackUntilAction) startObservation(signal actionSignal, payload map[string]any) scenarioActionResult {

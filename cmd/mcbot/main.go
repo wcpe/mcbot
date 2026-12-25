@@ -17,42 +17,49 @@ import (
 
 	"github.com/wcpe/mcbot/bot"
 	"github.com/wcpe/mcbot/metrics"
-	"github.com/wcpe/mcproto/modproto"
+	"github.com/wcpe/mcproto/data"
+	"github.com/wcpe/mcproto/session"
 	"github.com/wcpe/mcproto/version"
 )
 
 func main() {
-	cpuprofile := flag.String("cpuprofile", "", "CPU profile 输出文件")
-	addr := flag.String("addr", "127.0.0.1:25565", "服务器地址")
-	count := flag.Int("count", 1, "机器人数量")
-	protocol := flag.Int("protocol", 763, "协议号")
-	prefix := flag.String("prefix", "bot", "用户名前缀")
-	ramp := flag.Int("ramp", 6, "每秒登录速率")
-	move := flag.Bool("move", true, "是否拟真移动")
-	modsim := flag.String("modsim", "", "mod 加载器模拟: forge/fabric/neoforge")
-	mods := flag.String("mods", "", "模拟安装的 mod 列表(逗号分隔,如 mymod,fakemod)")
-	modchannels := flag.String("modchannels", "", "额外宣告的自定义通道(逗号分隔)")
-	chatter := flag.Int("chat", 0, "聊天间隔秒数(0=不聊天)")
-	metricsPath := flag.String("metrics", "", "指标 jsonl 输出文件(空=不记录)")
-	ipcMode := flag.Bool("ipc", false, "stdin/stdout JSON IPC 模式(外部编排器驱动)")
-	shardIndex := flag.Int("shard-index", 0, "分片序号(分布式编排：总群按 shard-count 切分，本进程只起自己那片)")
-	shardCount := flag.Int("shard-count", 1, "分片总数")
-	indexOffset := flag.Int("index-offset", 0, "用户名序号偏移——多波次编排：各波进程共用序号空间，偏移保证用户名不撞车")
-	bench := flag.Bool("bench", false, "资源基准模式：测量并输出 per-bot 内存/CPU 占用后退出")
-	jitter := flag.Bool("jitter", true, "登录错峰加随机抖动(防雷群同步)")
-	combat := flag.Bool("combat", false, "战斗行为：追击最近可攻击的活体")
-	autoRespawn := flag.Bool("auto-respawn", false, "生命值归零自动重生")
-	digAt := flag.String("dig", "", "挖掘目标方块 x,y,z(进服后挖一次至破坏)")
-	mixSpec := flag.String("mix", "", "行为编排配比(如 wander:40,combat:30,digger:20,chatter:10)——按 bot 序号取模百分位确定性分配，空串回退传统统一 flag 形态")
-	spread := flag.Bool("spread", false, "径向散布：各 bot 持固定罗盘朝向偏置游走，随时间扩散入不同 region")
-	moveHz := flag.Int("move-hz", 20, "移动包频率 Hz（1..20，默认 20，保留落地和校正包）")
+	os.Exit(runCLI(os.Args[1:]))
+}
+
+func runCLI(args []string) int {
+	flags := flag.NewFlagSet("mcbot", flag.ContinueOnError)
+	cpuprofile := flags.String("cpuprofile", "", "CPU profile 输出文件")
+	addr := flags.String("addr", "127.0.0.1:25565", "服务器地址")
+	count := flags.Int("count", 1, "机器人数量")
+	protocolArg := flags.String("protocol", "763", "协议号或游戏版本（例如 767 或 1.21.1）")
+	auth := flags.String("auth", "offline", "认证方式: offline/online；online 凭据从 MCBOT_ONLINE_* 环境变量读取")
+	prefix := flags.String("prefix", "bot", "用户名前缀")
+	ramp := flags.Int("ramp", 6, "每秒登录速率")
+	move := flags.Bool("move", true, "是否拟真移动")
+	modsim := flags.String("modsim", "", "mod 加载器模拟: forge/fabric/neoforge")
+	mods := flags.String("mods", "", "模拟安装的 mod 列表(逗号分隔,如 mymod,fakemod)")
+	modchannels := flags.String("modchannels", "", "额外宣告的自定义通道(逗号分隔)")
+	chatter := flags.Int("chat", 0, "聊天间隔秒数(0=不聊天)")
+	metricsPath := flags.String("metrics", "", "指标 jsonl 输出文件(空=不记录)")
+	ipcMode := flags.Bool("ipc", false, "stdin/stdout JSON IPC 模式(外部编排器驱动)")
+	shardIndex := flags.Int("shard-index", 0, "分片序号(分布式编排：总群按 shard-count 切分，本进程只起自己那片)")
+	shardCount := flags.Int("shard-count", 1, "分片总数")
+	indexOffset := flags.Int("index-offset", 0, "用户名序号偏移——多波次编排：各波进程共用序号空间，偏移保证用户名不撞车")
+	bench := flags.Bool("bench", false, "资源基准模式：测量并输出 per-bot 内存/CPU 占用后退出")
+	jitter := flags.Bool("jitter", true, "登录错峰加随机抖动(防雷群同步)")
+	combat := flags.Bool("combat", false, "战斗行为：追击最近可攻击的活体")
+	autoRespawn := flags.Bool("auto-respawn", false, "生命值归零自动重生")
+	digAt := flags.String("dig", "", "挖掘目标方块 x,y,z(进服后挖一次至破坏)")
+	mixSpec := flags.String("mix", "", "行为编排配比(如 wander:40,combat:30,digger:20,chatter:10)——按 bot 序号取模百分位确定性分配，空串回退传统统一 flag 形态")
+	spread := flags.Bool("spread", false, "径向散布：各 bot 持固定罗盘朝向偏置游走，随时间扩散入不同 region")
+	moveHz := flags.Int("move-hz", 20, "移动包频率 Hz（1..20，默认 20，保留落地和校正包）")
 	// JianManager bot-worker 兼容模式：父进程 spawn 时携带
 	// --worker-epoch-generation 即进入契约化 stdin/stdout JSON 行协议。
 	// 必须先于 flag.Parse 检测——该参数不在 CLI flag 集内会被拒绝。
 	grpcSocket := ""
 	gen := 0
 	hasGen := false
-	for _, arg := range os.Args[1:] {
+	for _, arg := range args {
 		if strings.HasPrefix(arg, "--worker-epoch-generation=") {
 			fmt.Sscanf(strings.TrimPrefix(arg, "--worker-epoch-generation="), "%d", &gen)
 			hasGen = true
@@ -64,21 +71,44 @@ func main() {
 	// gRPC 轨优先：携带 --grpc-socket 即为一等契约模式（ADR-077）
 	if grpcSocket != "" {
 		runJMGRPC(gen, grpcSocket)
-		return
+		return 0
 	}
 	if hasGen {
 		runJMIPC(gen)
-		return
+		return 0
 	}
-	flag.Parse()
-	if _, ok := version.Resolve(strconv.Itoa(*protocol)); !ok || *count < 1 || *ramp < 1 || *shardCount < 1 || *shardIndex < 0 || *shardIndex >= *shardCount || *moveHz < 1 || *moveHz > 20 || *chatter < 0 || *chatter > 86400 || *indexOffset < 0 {
-		fmt.Fprintln(os.Stderr, "无效的协议、数量、登录速率、分片、移动频率或聊天间隔")
-		os.Exit(2)
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	protocol, ok := version.Resolve(*protocolArg)
+	if !ok {
+		fmt.Fprintf(os.Stderr, "不支持的协议号或游戏版本 %q（例如 763 或 1.21.1）\n", *protocolArg)
+		return 2
+	}
+	if (*auth != "offline" && *auth != "online") || *count < 1 || *ramp < 1 || *shardCount < 1 || *shardIndex < 0 || *shardIndex >= *shardCount || *moveHz < 1 || *moveHz > 20 || *chatter < 0 || *chatter > 86400 || *indexOffset < 0 {
+		fmt.Fprintln(os.Stderr, "无效的数量、登录速率、分片、认证方式、移动频率或聊天间隔")
+		return 2
+	}
+	profile, err := parseModProfile(*modsim, *mods, *modchannels)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mod 客户端模拟配置无效: %v\n", err)
+		return 2
+	}
+	var onlineAuthenticator session.OnlineModeAuthenticator
+	if *auth == "online" {
+		onlineAuthenticator, err = newOnlineModeAuthenticatorFromEnv()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "online-mode 配置无效: %v\n", err)
+			return 2
+		}
 	}
 	buckets, err := parseMix(*mixSpec)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		return 2
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -106,13 +136,14 @@ func main() {
 
 	if *ipcMode {
 		runIPC()
-		return
+		return 0
 	}
 
 	shared := version.NewRegistry()
 	var online, disconnected atomic.Int64
+	var failed atomic.Bool
 	var wg sync.WaitGroup
-	fmt.Printf("目标 %s 协议 %d 数量 %d\n", *addr, *protocol, *count)
+	fmt.Printf("目标 %s 协议 %d（%s）数量 %d\n", *addr, protocol, data.GameVersion[protocol], *count)
 
 	roleOf := func(idx int) string {
 		if len(buckets) == 0 {
@@ -141,10 +172,11 @@ func main() {
 
 		wg.Add(1)
 		go func(idx int) {
-			// 崩溃隔离：单 bot panic 不得拖垮整群——压测中一个 bot 的
-			// 协议边角 crash 是常态事件，隔离后其余 bot 数据仍有效。
+			// 先完成错误记账和指标写入，再通知主协程可以返回退出码、关闭记录器。
+			defer wg.Done()
 			defer func() {
 				if r := recover(); r != nil {
+					failed.Store(true)
 					disconnected.Add(1)
 					fmt.Fprintf(os.Stderr, "[%d] bot panic 已隔离: %v\n", idx, r)
 					if metricRec != nil {
@@ -152,7 +184,6 @@ func main() {
 					}
 				}
 			}()
-			defer wg.Done()
 			// 登录风暴规避：按 ramp 限速错峰 + 窗口内随机抖动
 			stagger := time.Duration(idx/(*ramp)) * time.Second
 			if *jitter {
@@ -165,25 +196,15 @@ func main() {
 			}
 			b := &bot.Bot{
 				Username:  fmt.Sprintf("%s%d", *prefix, idx+*indexOffset),
-				Protocol:  int32(*protocol),
+				Protocol:  protocol,
 				SharedReg: shared, MoveHz: *moveHz,
+				OnlineMode: onlineAuthenticator,
 				// 高度表常开：重力落地物理是原版真实性的地基，
 				// 内存代价约 28KB/bot 可接受。
 				World: bot.NewWorldStore(),
 			}
-			if *modsim != "" {
-				profile := modproto.SimProfile{Loader: modproto.LoaderKind(*modsim)}
-				for _, m := range strings.Split(*mods, ",") {
-					if m != "" {
-						profile.Mods = append(profile.Mods, modproto.ModDefinition{ID: m, Version: "1.0.0"})
-					}
-				}
-				for _, ch := range strings.Split(*modchannels, ",") {
-					if ch != "" {
-						profile.Channels = append(profile.Channels, ch)
-					}
-				}
-				b.ModProfile(profile)
+			if profile != nil {
+				b.ModProfile(*profile)
 			}
 			// 编排角色前置决策：实体追踪等装配依赖角色——
 			// 必须在 bot 构造段决议而非连入后。
@@ -191,7 +212,7 @@ func main() {
 			// 实体追踪：combat/dig 等交互行为的目标源。内存有界
 			// （per-bot 视距内实体数百级）按需开启。
 			if *combat || role == "combat" || role == "guard" {
-				b.Entities = bot.NewEntityTrackerForVersion(int32(*protocol))
+				b.Entities = bot.NewEntityTrackerForVersion(protocol)
 			}
 			b.OnDisconnect = func(reason string) {
 				disconnected.Add(1)
@@ -200,6 +221,9 @@ func main() {
 				}
 			}
 			if err := b.ConnectContext(ctx, *addr); err != nil {
+				if ctx.Err() == nil {
+					failed.Store(true)
+				}
 				disconnected.Add(1)
 				fmt.Fprintf(os.Stderr, "[%d] 连接失败: %v\n", idx, err)
 				if metricRec != nil {
@@ -248,7 +272,10 @@ func main() {
 			if *digAt != "" {
 				go digOnce(b, *digAt)
 			}
-			_ = b.Run()
+			if err := b.Run(); err != nil && ctx.Err() == nil {
+				failed.Store(true)
+				fmt.Fprintf(os.Stderr, "[%d] 连接中断: %v\n", idx, err)
+			}
 		}(i)
 	}
 	go func() {
@@ -278,6 +305,11 @@ func main() {
 		}()
 	}
 	wg.Wait()
+	// 脚本必须能区分服务端拒绝接入和正常到时退出，不能只看进程是否结束。
+	if failed.Load() {
+		return 1
+	}
+	return 0
 }
 
 type mixBucket struct {
