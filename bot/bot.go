@@ -130,6 +130,11 @@ func (b *Bot) Connect(addr string) error {
 
 // ConnectContext 可中断拨号、登录和配置协商。连接交付后由 Run 与 Close 管理生命周期。
 func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
+	if b.modProfile != nil {
+		if err := ValidateModProfile(*b.modProfile); err != nil {
+			return fmt.Errorf("mod 客户端画像无效: %w", err)
+		}
+	}
 	b.onGround = true
 	vreg := b.SharedReg
 	if vreg == nil {
@@ -168,7 +173,7 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 		c.Close()
 		return fmt.Errorf("登录失败: %w", err)
 	}
-	// 765+（1.20.2+）configuration 阶段穿越：注册表同步/mod 协商/finish 应答。
+	// 764（1.20.2）起才有配置阶段。763 的加载器画像只需在 play 阶段宣告。
 	vc := session.NewVersionedConn(c, reg, b.Protocol)
 	if b.Protocol >= 764 {
 		if err := vc.SendClientInformation(b.ViewDistance); err != nil {
@@ -222,7 +227,10 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 		case <-b.closed:
 			return
 		}
-		_ = b.announcePlay()
+		// 宣告失败不能让配置了画像的客户端静默退化成普通连接。
+		if err := b.announcePlay(); err != nil {
+			b.Close()
+		}
 	}()
 	return nil
 }

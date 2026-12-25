@@ -163,6 +163,22 @@ func (b *Bot) nextSeq() int32 {
 	return b.seq
 }
 
+// ValidateModProfile 在 CLI 和库入口统一校验。普通服务端的品牌和通道宣告不依赖配置阶段。
+func ValidateModProfile(profile modproto.SimProfile) error {
+	// 兼容已发布的协议库：旧版 Validate 只检查模组标识。
+	switch profile.Loader {
+	case "", modproto.LoaderFabric, modproto.LoaderForge, modproto.LoaderNeoForge:
+	default:
+		return fmt.Errorf("不支持的 mod 加载器 %q（可选 forge/fabric/neoforge）", profile.Loader)
+	}
+	for _, ch := range profile.Channels {
+		if strings.ContainsRune(ch, '\x00') {
+			return fmt.Errorf("通道名不能包含注册列表分隔符")
+		}
+	}
+	return profile.Validate()
+}
+
 // ModProfile 配置 mod 客户端模拟画像——必须在 Connect 前设置。
 func (b *Bot) ModProfile(profile modproto.SimProfile) {
 	b.modProfile = &profile
@@ -182,10 +198,7 @@ func (b *Bot) announcePlay() error {
 		return nil
 	}
 	for _, pair := range modproto.PlayAnnounce(*b.modProfile) {
-		if err := b.conn.SendPlay("custom_payload", map[string]any{
-			"channel": pair[0],
-			"data":    []byte(pair[1]),
-		}); err != nil {
+		if err := b.SendPayload(pair[0], []byte(pair[1])); err != nil {
 			return fmt.Errorf("mod 宣告 %s 发送失败: %w", pair[0], err)
 		}
 	}

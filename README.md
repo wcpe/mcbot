@@ -31,8 +31,9 @@ go install github.com/wcpe/mcbot/cmd/mcbot@latest
 # 100 个 bot 压测本地服，每秒 6 个登录
 mcbot -addr 127.0.0.1:25565 -count 100 -protocol 763 -ramp 6
 
-# forge 客户端画像 + 自定义 mod 列表进 mod 服
-mcbot -addr 127.0.0.1:25598 -protocol 763 -modsim forge -mods mymod,fakemod -count 20
+# 用加载器画像连接普通服务器：按服务器游戏版本选择协议，不需要服务端安装模组
+mcbot -addr 127.0.0.1:25565 -protocol 1.20.1 -modsim forge -modchannels test:sync
+mcbot -addr 127.0.0.1:25565 -protocol 1.21.1 -modsim neoforge -modchannels test:sync
 
 # 分布式分片：3 机各起一片，合起来是 300 bot 完整群
 mcbot -count 300 -shard-count 3 -shard-index 0  # 机器一
@@ -54,7 +55,7 @@ mcbot -auth online -addr 127.0.0.1:25565 -count 1
 |---|---|---|
 | `-addr` | 127.0.0.1:25565 | 服务器地址 |
 | `-count` | 1 | 机器人数量 |
-| `-protocol` | 763 | 协议号（763-774） |
+| `-protocol` | 763 | 游戏版本或协议号；1.20.1 = 763，1.21.1 = 767，1.21.2/1.21.3 = 768，1.21.11 = 774 |
 | `-auth` | offline | 认证方式，支持 offline/online |
 | `-prefix` | bot | 用户名前缀 |
 | `-ramp` | 6 | 每秒登录速率 |
@@ -68,6 +69,10 @@ mcbot -auth online -addr 127.0.0.1:25565 -count 1
 | `-shard-index`/`-shard-count` | 0/1 | 分布式分片 |
 | `-bench` | false | 资源基准模式 |
 | `-jitter` | true | 登录错峰抖动 |
+
+`-modsim` 选择的是客户端画像，不会改变协议号或安装模组。普通 Bukkit/Paper/Folia 不发加载器握手时，三种画像均可在 play 阶段宣告 `minecraft:brand` 和对应通道。763 没有 configuration；764 起 Fabric（配置通道时）和 NeoForge 还会在 configuration 阶段注册通道。仅在收到服务端相应请求时才进行专属协商。`-mods`、`-modchannels` 需配合 `-modsim` 使用。
+
+直连 CLI 接受数字协议号或精确游戏版本，不自动猜测目标版本。参数或画像无效返回退出码 2，连接失败或意外掉线返回 1，正常结束返回 0。
 
 online-mode 使用 `MCBOT_ONLINE_ACCESS_TOKEN` 与 `MCBOT_ONLINE_SELECTED_PROFILE`。
 测试环境可以设置 `MCBOT_SESSION_JOIN_ENDPOINT` 指向本地 HTTP mock。JianManager gRPC/IPC 配置使用 `auth: "online"`，凭据仍从同一组环境变量读取。
