@@ -18,8 +18,9 @@ func (c *jmBotConfig) prepare() (*jmBotInstance, error) {
 	if c.ID == "" || strings.TrimSpace(c.Host) == "" || strings.ContainsAny(c.Host, "\x00\r\n") || c.Port < 1 || c.Port > 65535 || c.Generation < 0 {
 		return nil, fmt.Errorf("无效的机器人标识、代次或服务地址")
 	}
-	if c.Auth != "" && c.Auth != "offline" || len(c.Bungee) > 0 && string(c.Bungee) != "null" {
-		return nil, fmt.Errorf("原生客户端当前仅支持离线直连")
+	auth := strings.ToLower(strings.TrimSpace(c.Auth))
+	if auth != "" && auth != "offline" && auth != "online" || len(c.Bungee) > 0 && string(c.Bungee) != "null" {
+		return nil, fmt.Errorf("认证方式必须是 offline 或 online，且不支持 bungee 转发")
 	}
 	if c.Name == "" {
 		c.Name = c.Username
@@ -213,6 +214,14 @@ func (rt *jmRuntime) runBot(i *jmBotInstance) {
 	}
 	protocol, _ := version.Resolve(cfg.Version)
 	b := &bot.Bot{Username: cfg.Username, Protocol: protocol, ViewDistance: cfg.ViewDistance, SharedReg: rt.shared, Entities: bot.NewEntityTrackerForVersion(protocol)}
+	if strings.EqualFold(strings.TrimSpace(cfg.Auth), "online") {
+		authenticator, err := newOnlineModeAuthenticatorFromEnv()
+		if err != nil {
+			rt.fail(i, "AUTH_CONFIG_INVALID", err.Error())
+			return
+		}
+		b.OnlineMode = authenticator
+	}
 	// JM 编排需要可查询的权威背包状态：库层默认关闭，这里按运行时显式启用。
 	b.Inventory = bot.NewInventoryTracker()
 	if resolveBotPhysicsEnabled(cfg) {

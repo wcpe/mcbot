@@ -21,6 +21,8 @@ import (
 type Bot struct {
 	Username string
 	Protocol int32
+	// OnlineMode 为正版服务器提供 session join 与加密验证；nil 表示离线登录。
+	OnlineMode session.OnlineModeAuthenticator
 	// ViewDistance 是客户端上报的区块视距，零使用原版默认值。
 	ViewDistance int
 	// MoveHz 控制水平移动同步频率，零按每秒 20 拍。
@@ -121,7 +123,7 @@ func (b *Bot) addressSuffix() string {
 	return ""
 }
 
-// Connect 拨号+离线登录+进入 play 态。
+// Connect 拨号、登录并进入 play 态。
 func (b *Bot) Connect(addr string) error {
 	return b.ConnectContext(context.Background(), addr)
 }
@@ -161,6 +163,7 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 		Username:           b.Username,
 		LoginPluginHandler: b.loginPluginHandler(),
 		AddressSuffix:      b.addressSuffix(),
+		OnlineMode:         b.OnlineMode,
 	}); err != nil {
 		c.Close()
 		return fmt.Errorf("登录失败: %w", err)

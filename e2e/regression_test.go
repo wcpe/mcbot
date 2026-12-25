@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wcpe/mcbot/bot"
+	"github.com/wcpe/mcproto/modproto"
 	"github.com/wcpe/mcproto/testkit"
 	"github.com/wcpe/mcproto/version"
 )
@@ -68,6 +69,7 @@ func TestModsimForgeRegression(t *testing.T) {
 		Addr:  "127.0.0.1:0",
 		Forge: true,
 		OnForgeValidation: func(conn net.Conn, ok bool, detail string) {
+			t.Logf("Forge 验证: pass=%v detail=%s", ok, detail)
 			validated <- ok
 		},
 	}
@@ -82,21 +84,22 @@ func TestModsimForgeRegression(t *testing.T) {
 		Protocol:  763,
 		SharedReg: shared,
 	}
-	bot2 := b
-	// forge 画像经 modsim 注入（模拟 ModProfile 路径）
-	_ = bot2
+	b.ModProfile(modproto.SimProfile{
+		Loader: modproto.LoaderForge,
+		Mods:   []modproto.ModDefinition{{ID: "examplemod", Version: "1.0.0"}},
+	})
 	if err := b.Connect(srv.BoundAddr().String()); err != nil {
 		t.Fatalf("连接失败: %v", err)
 	}
 	go b.Run()
 	defer b.Close()
 
-	// vanilla bot 不触发 forge 验证——此用例先验证基线链路;
-	// modsim 画像注入路径的回归在 CLI 层冒烟覆盖
 	select {
-	case <-validated:
-		t.Log("forge 验证回调触发")
-	case <-time.After(500 * time.Millisecond):
-		t.Log("vanilla 基线：无 forge 验证（预期）")
+	case ok := <-validated:
+		if !ok {
+			t.Fatal("Forge 登录握手验证失败")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Forge 登录握手验证超时")
 	}
 }

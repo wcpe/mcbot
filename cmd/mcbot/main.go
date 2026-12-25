@@ -18,6 +18,7 @@ import (
 	"github.com/wcpe/mcbot/bot"
 	"github.com/wcpe/mcbot/metrics"
 	"github.com/wcpe/mcproto/modproto"
+	"github.com/wcpe/mcproto/session"
 	"github.com/wcpe/mcproto/version"
 )
 
@@ -26,6 +27,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:25565", "服务器地址")
 	count := flag.Int("count", 1, "机器人数量")
 	protocol := flag.Int("protocol", 763, "协议号")
+	auth := flag.String("auth", "offline", "认证方式: offline/online；online 凭据从 MCBOT_ONLINE_* 环境变量读取")
 	prefix := flag.String("prefix", "bot", "用户名前缀")
 	ramp := flag.Int("ramp", 6, "每秒登录速率")
 	move := flag.Bool("move", true, "是否拟真移动")
@@ -71,9 +73,18 @@ func main() {
 		return
 	}
 	flag.Parse()
-	if _, ok := version.Resolve(strconv.Itoa(*protocol)); !ok || *count < 1 || *ramp < 1 || *shardCount < 1 || *shardIndex < 0 || *shardIndex >= *shardCount || *moveHz < 1 || *moveHz > 20 || *chatter < 0 || *chatter > 86400 || *indexOffset < 0 {
+	if _, ok := version.Resolve(strconv.Itoa(*protocol)); !ok || (*auth != "offline" && *auth != "online") || *count < 1 || *ramp < 1 || *shardCount < 1 || *shardIndex < 0 || *shardIndex >= *shardCount || *moveHz < 1 || *moveHz > 20 || *chatter < 0 || *chatter > 86400 || *indexOffset < 0 {
 		fmt.Fprintln(os.Stderr, "无效的协议、数量、登录速率、分片、移动频率或聊天间隔")
 		os.Exit(2)
+	}
+	var onlineAuthenticator *session.SessionServerAuthenticator
+	if *auth == "online" {
+		var err error
+		onlineAuthenticator, err = newOnlineModeAuthenticatorFromEnv()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "online-mode 配置无效: %v\n", err)
+			os.Exit(2)
+		}
 	}
 	buckets, err := parseMix(*mixSpec)
 	if err != nil {
@@ -167,6 +178,7 @@ func main() {
 				Username:  fmt.Sprintf("%s%d", *prefix, idx+*indexOffset),
 				Protocol:  int32(*protocol),
 				SharedReg: shared, MoveHz: *moveHz,
+				OnlineMode: onlineAuthenticator,
 				// 高度表常开：重力落地物理是原版真实性的地基，
 				// 内存代价约 28KB/bot 可接受。
 				World: bot.NewWorldStore(),
