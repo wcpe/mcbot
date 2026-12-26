@@ -119,7 +119,9 @@ PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `
 
 ## 版本与发布
 
-在 Actions 中手动运行 `release`。合并 PR 和上游 mcproto 发版都不会触发 mcbot 发布。GitHub Release 提供 Linux amd64、Windows amd64、macOS amd64 和 macOS arm64 二进制。
+在 Actions 中手动运行 `release`。合并 PR 和上游 mcproto 发版都不会触发 mcbot 发布。
+
+v0.18.0 提供 Linux amd64、Windows amd64 和 macOS 双架构。带 `manifest.json` 与 `checksums.txt` 的新版发布还提供 Linux arm64，详见[平台映射与离线校验](docs/distribution.md)。
 
 查看[兼容矩阵、依赖升级与回退](docs/dependency-upgrades.md)及[变更记录](CHANGELOG.md)。需要复现某个组合时请固定 mcbot 标签或二进制摘要。
 

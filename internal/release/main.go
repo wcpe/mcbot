@@ -1,0 +1,58 @@
+// 命令 release 用于构建和离线核验 mcbot 发行文件，仅依赖 Go 标准库。
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	err := run(ctx, os.Args[1:])
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("用法：release build|verify [参数]")
+	}
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	dir := fs.String("dir", "dist", "发行目录")
+	version := fs.String("version", "", "应用版本 vX.Y.Z")
+	revision := fs.String("revision", "", "完整提交号")
+	var target string
+	if args[0] == "verify" {
+		fs.StringVar(&target, "target", "", "仅校验指定的 GOOS/GOARCH，默认校验全部文件")
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("存在未识别的位置参数")
+	}
+	var m manifest
+	var err error
+	switch args[0] {
+	case "build":
+		m, err = build(ctx, *dir, *version, *revision)
+	case "verify":
+		m, err = verify(*dir, target, *version, *revision)
+	default:
+		return fmt.Errorf("未知命令 %q", args[0])
+	}
+	if err != nil {
+		return err
+	}
+	if target == "" {
+		target = "全部平台"
+	}
+	fmt.Printf("核验通过 %s %s %s mcproto %s\n", target, m.Version, m.Revision, m.MCProtoVersion)
+	return nil
+}

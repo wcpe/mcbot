@@ -1,0 +1,47 @@
+# 发行文件与离线校验
+
+带版本化清单的发行包在同一目录提供五个原生程序和两个元数据文件。v0.18.0 及更早版本仍以各自的 GitHub Release 为准，不会补写旧资产。
+
+| Go 目标 | npm os / cpu | 固定文件名 |
+| --- | --- | --- |
+| linux/amd64 | linux / x64 | `mcbot-linux-amd64` |
+| linux/arm64 | linux / arm64 | `mcbot-linux-arm64` |
+| windows/amd64 | win32 / x64 | `mcbot-windows-amd64.exe` |
+| darwin/amd64 | darwin / x64 | `mcbot-darwin-amd64` |
+| darwin/arm64 | darwin / arm64 | `mcbot-darwin-arm64` |
+
+包的目标标记依据 [npm 的 os 和 cpu 字段](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#os)。表中列出的是文件映射，不能据此推断某个注册表中已有对应的包。
+
+## 从源码构建
+
+在有完整 Go 工具链和 Git 的干净检出目录下执行。以下示例使用 Bash，PowerShell 可先设置 `$env:GOWORK = 'off'`。`v0.0.0` 仅用作本地演练版本。
+
+```bash
+export GOWORK=off
+go build -mod=readonly -o bin/release ./internal/release
+bin/release build -dir dist -version v0.0.0 -revision "$(git rev-parse HEAD)"
+bin/release verify -dir dist -version v0.0.0 -revision "$(git rev-parse HEAD)"
+```
+
+`build` 在无远端的临时 Git 仓库检出目标提交，并仅在副本中建立标签来生成模块版本。每个目标编译一次，关闭 CGO 和工作区，使用 `-trimpath` 和只读模块模式。读取五份二进制的 Go 构建信息并核验全部文件，再一次性交付新目录。拒绝覆盖已有目录。分发渠道须复用这些文件。
+
+若同一提交打标签前已经在本地构建过，强制 `GOPROXY=off` 可能复用旧的伪版本。版本不符会阻断构建。使用独立模块缓存或指向已准备好的本地文件代理，保留校验。离线核验成品无需 Go 模块缓存。
+
+## 校验下载结果
+
+预先从可信源码构建上述工具，复制到离线机器。将下载的 `manifest.json`、`checksums.txt` 和目标平台程序保留原名放在同一目录。校验时不会运行待检查的程序，也不会访问网络。
+
+```bash
+bin/release verify -dir downloads -target linux/arm64
+```
+
+可以增加 `-version` 和 `-revision`，与独立获取的版本及完整提交号比较。省略 `-target` 时校验整套目录，缺失文件、多余文件、符号链接、错误平台、错误依赖或摘要不一致均导致非零退出。单平台模式仍校验整份清单与校验文件，只检查所选目标的实际二进制。
+
+完整下载后也可以在目录内运行 `sha256sum -c checksums.txt`。摘要用于发现文件损坏，来源须另外核对。由同一不可信来源提供的文件及其摘要不能独立证明来源。
+
+## 清单约定
+
+- `manifest.json` 使用 UTF-8、两空格缩进、LF 行尾与固定字段顺序。`schemaVersion` 为整数 1，`version` 带 v 前缀，`revision` 是完整 Git 提交号，`goVersion` 与 `mcprotoVersion` 取自实际构建信息。
+- `assets` 的顺序与上表一致。每项记录 `goos`、`goarch`、`npmOS`、`npmCPU`、`file`、字节数 `size`、小写十六进制 `sha256` 和该程序实际链接的 `dependencies`。模块按 `path` 排序，每项记录 `path` 与 `version`。
+- `checksums.txt` 依次包含五个程序和 `manifest.json` 的 SHA-256，每行以两个空格分隔摘要与文件名。校验器拒绝非规范编码、重复键、未知字段及多余的校验行。
+- 核对目标平台与构建信息属于静态检查。只有在目标环境启动程序并执行版本查询与 IPC 冒烟后，才记录相应平台的运行结果。

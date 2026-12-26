@@ -2,6 +2,10 @@
 
 ## Unreleased（未发布）
 
+- 保留四个已有下载文件名，增加 Linux ARM64、版本化平台清单、SHA-256 校验文件及离线核验入口。
+
+## [v0.18.0](https://github.com/wcpe/mcbot/releases/tag/v0.18.0)（2026-12-26）
+
 - 新增离线版本查询 `mcbot version` 和 `mcbot --version`，支持 `--json`。输出实际协议库版本、目标平台、修订与控制接口。发布构建额外核对注入标签。
 - 独立构建检查覆盖 CLI、外部 Go SDK、普通 IPC 和 Worker。开发时仍可使用本地工作区。
 - 将直接依赖 mcproto 从 v0.12.0 升至 v0.13.0。公开的 `bot.ValidateModProfile` 继续保留，加载器、通道分隔符与模组标识统一由协议库校验。已有 CLI 画像参数和控制接口保持兼容。
