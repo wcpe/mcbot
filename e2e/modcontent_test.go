@@ -111,21 +111,25 @@ func TestModContentPingPong(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- b.Run() }()
-	defer func() {
-		b.Close()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-		}
-	}()
 
 	select {
 	case pass := <-validated:
 		if !pass {
-			t.Fatalf("服务端侧 mod 内容验证失败")
+			t.Error("服务端侧 mod 内容验证失败")
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatalf("mod 验证超时——ping 未到达或 pong 未回")
+		t.Error("mod 验证超时——ping 未到达或 pong 未回")
+	}
+
+	// 服务端收到 pong 时，客户端回调可能还没更新计数。等收包循环退出后再读取。
+	b.Close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("bot 收包循环退出超时")
+	}
+	if t.Failed() {
+		return
 	}
 	if tc.pings == 0 {
 		t.Errorf("bot 侧未收到 ping")
