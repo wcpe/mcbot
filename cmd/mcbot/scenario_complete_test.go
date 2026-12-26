@@ -10,7 +10,7 @@ func newCompletionTestRunner(t *testing.T, scenario *scenarioPlan, next func() s
 	runner, err := newScenarioRunner(scenarioRunnerOptions{
 		BotID: "bot-1", BotName: "BotOne", Username: "BotOne", RunID: "run-1",
 		Generation: 3, CohortKey: "cohort", Scenario: scenario,
-		Capabilities: &stubScenarioCaps{},
+		Capabilities:    &stubScenarioCaps{},
 		NextActionRunID: next,
 	})
 	if err != nil {

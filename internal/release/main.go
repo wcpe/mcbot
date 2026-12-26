@@ -21,14 +21,14 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：release build|verify [参数]")
+		return fmt.Errorf("用法：release build|verify|smoke [参数]")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	dir := fs.String("dir", "dist", "发行目录")
 	version := fs.String("version", "", "应用版本 vX.Y.Z")
 	revision := fs.String("revision", "", "完整提交号")
 	var target string
-	if args[0] == "verify" {
+	if args[0] == "verify" || args[0] == "smoke" {
 		fs.StringVar(&target, "target", "", "仅校验指定的 GOOS/GOARCH，默认校验全部文件")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
@@ -44,6 +44,8 @@ func run(ctx context.Context, args []string) error {
 		m, err = build(ctx, *dir, *version, *revision)
 	case "verify":
 		m, err = verify(*dir, target, *version, *revision)
+	case "smoke":
+		return smoke(ctx, *dir, target, *version, *revision)
 	default:
 		return fmt.Errorf("未知命令 %q", args[0])
 	}

@@ -174,7 +174,7 @@ func TestApplyBlockChangeDecodesSignedPackedPosition(t *testing.T) {
 	const state = int64(987654321)
 	packed := (uint64(uint32(x))&0x3ffffff)<<38 |
 		(uint64(uint32(z))&0x3ffffff)<<12 |
-		(uint64(uint32(y))&0xfff)
+		(uint64(uint32(y)) & 0xfff)
 	body := make([]byte, 8)
 	binary.BigEndian.PutUint64(body, packed)
 	body = appendTestVarint(body, uint64(state))

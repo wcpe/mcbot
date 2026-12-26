@@ -37,7 +37,7 @@ func TestStopGenerationAcceptsNewerGeneration(t *testing.T) {
 	cfg := jmBotConfig{
 		ID: "bot", Name: "bot", Host: "127.0.0.1", Port: 1,
 		ConnectNotBeforeUnixMs: time.Now().Add(time.Hour).UnixMilli(),
-		Version: "1.20.1", Generation: 1, SessionID: "session",
+		Version:                "1.20.1", Generation: 1, SessionID: "session",
 	}
 	if res := rt.createBots([]jmBotConfig{cfg}); len(res) != 1 || !res[0].Accepted {
 		t.Fatalf("创建 Bot 失败: %+v", res)
@@ -58,7 +58,7 @@ func TestStopGenerationRejectsOlderGeneration(t *testing.T) {
 	cfg := jmBotConfig{
 		ID: "bot", Name: "bot", Host: "127.0.0.1", Port: 1,
 		ConnectNotBeforeUnixMs: time.Now().Add(time.Hour).UnixMilli(),
-		Version: "1.20.1", Generation: 2, SessionID: "session",
+		Version:                "1.20.1", Generation: 2, SessionID: "session",
 	}
 	if res := rt.createBots([]jmBotConfig{cfg}); len(res) != 1 || !res[0].Accepted {
 		t.Fatalf("创建 Bot 失败: %+v", res)
@@ -83,7 +83,7 @@ func TestStopGenerationRejectsNegativeGeneration(t *testing.T) {
 	cfg := jmBotConfig{
 		ID: "bot", Name: "bot", Host: "127.0.0.1", Port: 1,
 		ConnectNotBeforeUnixMs: time.Now().Add(time.Hour).UnixMilli(),
-		Version: "1.20.1", Generation: 1, SessionID: "session",
+		Version:                "1.20.1", Generation: 1, SessionID: "session",
 	}
 	if res := rt.createBots([]jmBotConfig{cfg}); len(res) != 1 || !res[0].Accepted {
 		t.Fatalf("创建 Bot 失败: %+v", res)

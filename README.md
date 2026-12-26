@@ -117,6 +117,8 @@ PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `
 
 要验证冷缓存，将 `GOMODCACHE` 和 `GOCACHE` 分别指向两个空的绝对目录，再运行检查。首次运行需能访问已声明的依赖。复用这两个目录再次执行可验证已有缓存路径。
 
+[PR 工作流](.github/workflows/ci.yml)使用只读仓库权限，依次检查格式、静态分析、独立消费、全量和竞态测试，再生成五个平台的候选文件。各平台在对应系统中运行同一批文件，分别报告[编译和运行结果](docs/distribution.md#pr-检查与原生运行)。
+
 ## 版本与发布
 
 在 Actions 中手动运行 `release`。合并 PR 和上游 mcproto 发版都不会触发 mcbot 发布。

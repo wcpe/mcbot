@@ -27,6 +27,22 @@ bin/release verify -dir dist -version v0.0.0 -revision "$(git rev-parse HEAD)"
 
 若同一提交打标签前已经在本地构建过，强制 `GOPROXY=off` 可能复用旧的伪版本。版本不符会阻断构建。使用独立模块缓存或指向已准备好的本地文件代理，保留校验。离线核验成品无需 Go 模块缓存。
 
+## PR 检查与原生运行
+
+[CI](../.github/workflows/ci.yml) 使用 `go.mod` 指定的 Go 版本和 `GOWORK=off`。PR 使用临时版本 `v0.0.0`，只读检出源码，禁用凭据持久化。检查不需要生产凭据、包写入权限或受控服务器。
+
+1. 在 Linux amd64 检查受控 Go 文件的 `gofmt`、`go vet`、[独立构建与全量测试](../README.md#独立构建检查)，再执行 `go test -mod=readonly -race -count=1 ./...`。本地复现格式检查时使用 LF 检出。
+2. 生成五个平台的候选文件，核对清单与 `sha256sum`，在副本中损坏一个程序并确认校验失败。该任务只报告交叉编译与静态校验。
+3. 五个[托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)按本次运行的产物 ID 下载同一批文件，分别校验本机程序，运行 `version --json`，向 `-ipc` 发送 `ping`、`quit`，核对 `ready`、`pong` 和正常退出。平台不匹配或超时均失败。Linux amd64 在第一步执行[竞态检测](https://go.dev/doc/articles/race_detector)，其余四个平台分别在本机执行同一条竞态检测命令。
+
+仅在可信的候选文件上使用 `smoke`。例如在 Linux amd64 上执行以下命令。
+
+```bash
+bin/release smoke -dir dist -target linux/amd64 -version v0.0.0 -revision "$(git rev-parse HEAD)"
+```
+
+上述检查不连接真实游戏服务器。涉及游戏行为的验收另行在受控 Paper / Folia 环境执行，以服务端 harness 的结果文件为准。
+
 ## 校验下载结果
 
 预先从可信源码构建上述工具，复制到离线机器。将下载的 `manifest.json`、`checksums.txt` 和目标平台程序保留原名放在同一目录。校验时不会运行待检查的程序，也不会访问网络。

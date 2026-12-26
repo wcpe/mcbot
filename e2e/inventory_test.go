@@ -71,8 +71,8 @@ func TestInventoryOperationsWireShape(t *testing.T) {
 	// 763 serverbound play 包 id：window_click=0x0b craft_recipe_request=0x1b
 	// select_trade=0x26 enchant_item=0x0a（探针实证值）
 	type expect struct {
-		id    byte
-		desc  string
+		id   byte
+		desc string
 	}
 	expects := []expect{
 		{0x0b, "drag start"},
