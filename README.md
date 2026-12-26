@@ -117,9 +117,13 @@ PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `
 
 要验证冷缓存，将 `GOMODCACHE` 和 `GOCACHE` 分别指向两个空的绝对目录，再运行检查。首次运行需能访问已声明的依赖。复用这两个目录再次执行可验证已有缓存路径。
 
+[PR 工作流](.github/workflows/ci.yml)使用只读仓库权限，依次检查格式、静态分析、独立消费、全量和竞态测试，再生成五个平台的候选文件。各平台在对应系统中运行同一批文件，分别报告[编译和运行结果](docs/distribution.md#pr-检查与原生运行)。
+
 ## 版本与发布
 
-在 Actions 中手动运行 `release`。合并 PR 和上游 mcproto 发版都不会触发 mcbot 发布。GitHub Release 提供 Linux amd64、Windows amd64、macOS amd64 和 macOS arm64 二进制。
+在 Actions 中从 `main` 手动运行 `release`。默认 `preview` 只预演，`publish` 通过全部检查后发布，`resume` 需要指定已有标签。合并 PR 和上游 mcproto 发版都不会触发 mcbot 发布。详见[发布决策与中断恢复](docs/distribution.md#手动发布与恢复)。
+
+v0.18.0 提供 Linux amd64、Windows amd64 和 macOS 双架构。带 `manifest.json` 与 `checksums.txt` 的新版发布还提供 Linux arm64，详见[平台映射与离线校验](docs/distribution.md)。
 
 查看[兼容矩阵、依赖升级与回退](docs/dependency-upgrades.md)及[变更记录](CHANGELOG.md)。需要复现某个组合时请固定 mcbot 标签或二进制摘要。
 

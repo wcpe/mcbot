@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      version:
+        description: 本次验证的固定版本
+        required: true
+        type: string
+      revision:
+        description: 规划阶段锁定的主线提交
+        required: true
+        type: string
+    outputs:
+      artifact-id:
+        description: 同一运行内已通过验证的五平台文件
+        value: ${{ jobs.bundle.outputs.artifact-id }}
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: 'off'
+  # PR 使用临时版本，手动发布复用同一套检查和产物。
+  VERSION: ${{ inputs.version || 'v0.0.0' }}
+  REVISION: ${{ inputs.revision || github.sha }}
+
+jobs:
+  quality:
+    name: 格式、静态检查和竞态测试
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: 检查全部受控 Go 文件的格式
+        shell: bash
+        run: |
+          set -euo pipefail
+          bad=$(git ls-files -z -- '*.go' | xargs -0 gofmt -l)
+          if [[ -n "$bad" ]]; then
+            printf '以下文件需要 gofmt\n%s\n' "$bad"
+            exit 1
+          fi
+      - name: 静态检查
+        run: go vet -mod=readonly -tags=standalone ./...
+      - name: 独立 CLI、外部 Go SDK、IPC、安装及全量测试
+        run: go test -mod=readonly -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
+      - name: Linux amd64 全量竞态检测
+        run: go test -mod=readonly -race -count=1 ./...
+
+  bundle:
+    name: 交叉编译五个平台并核验清单
+    needs: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: 生成一次并独立校验
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -mod=readonly -o "$RUNNER_TEMP/check" ./internal/release
+          "$RUNNER_TEMP/check" build -version "$VERSION" -revision "$REVISION" -dir dist
+          "$RUNNER_TEMP/check" verify -version "$VERSION" -revision "$REVISION" -dir dist
+          (cd dist && sha256sum -c checksums.txt)
+          cp -r dist "$RUNNER_TEMP/damaged"
+          printf 'x' >> "$RUNNER_TEMP/damaged/mcbot-linux-arm64"
+          if "$RUNNER_TEMP/check" verify -dir "$RUNNER_TEMP/damaged"; then
+            echo '损坏的发行文件未被拒绝'
+            exit 1
+          fi
+      - name: 保存本次运行的候选文件
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcbot-${{ env.REVISION }}-${{ github.run_attempt }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  native:
+    name: 原生执行 ${{ matrix.target }}
+    needs: bundle
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: linux/amd64 }
+          - { runner: ubuntu-24.04-arm, target: linux/arm64 }
+          - { runner: windows-2025, target: windows/amd64 }
+          - { runner: macos-15-intel, target: darwin/amd64 }
+          - { runner: macos-15, target: darwin/arm64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.bundle.outputs.artifact-id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: dist
+      - name: 校验本机目标、版本查询和 IPC 退出
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: go run -mod=readonly ./internal/release smoke -dir dist -target "$TARGET" -version "$VERSION" -revision "$REVISION"
+      # Linux amd64 已在 quality 完成全量竞态检测。
+      - name: 本机全量竞态检测
+        if: matrix.target != 'linux/amd64'
+        run: go test -mod=readonly -race -count=1 ./...

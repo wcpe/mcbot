@@ -196,15 +196,15 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		return opAck(name, map[string]any{"entityId": target}), nil
 	case "use_item_on_block":
 		var a struct {
-			Hand       int32   `json:"hand"`
-			X          int32   `json:"x"`
-			Y          int32   `json:"y"`
-			Z          int32   `json:"z"`
-			Face       int32   `json:"face"`
-			CursorX    float32 `json:"cursorX"`
-			CursorY    float32 `json:"cursorY"`
-			CursorZ    float32 `json:"cursorZ"`
-			InsideBlock bool   `json:"insideBlock"`
+			Hand        int32   `json:"hand"`
+			X           int32   `json:"x"`
+			Y           int32   `json:"y"`
+			Z           int32   `json:"z"`
+			Face        int32   `json:"face"`
+			CursorX     float32 `json:"cursorX"`
+			CursorY     float32 `json:"cursorY"`
+			CursorZ     float32 `json:"cursorZ"`
+			InsideBlock bool    `json:"insideBlock"`
 		}
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err

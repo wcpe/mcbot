@@ -7,7 +7,7 @@ mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库�
 | mcbot | 实际 mcproto | 普通 IPC / Worker | 验证范围 |
 | --- | --- | --- | --- |
 | [v0.17.0](https://github.com/wcpe/mcbot/releases/tag/v0.17.0) | v0.12.0 | 逐行 JSON，无版本协商 / 0.2.0 | Windows amd64 发布产物，嵌入依赖、IPC、JSON Worker、Forge 游戏阶段对照和回退 |
-| Unreleased 独立构建 | [v0.13.0](https://github.com/wcpe/mcproto/releases/tag/v0.13.0) | 逐行 JSON，无版本协商 / 0.2.0 | Windows amd64，Go SDK、CLI、临时模块安装、JSON 与 gRPC Worker。Linux amd64、macOS amd64 和 arm64 验证交叉编译 |
+| [v0.18.0](https://github.com/wcpe/mcbot/releases/tag/v0.18.0) | [v0.13.0](https://github.com/wcpe/mcproto/releases/tag/v0.13.0) | 逐行 JSON，无版本协商 / 0.2.0 | Windows amd64 发布包、Go SDK、固定版本安装、JSON 与 gRPC Worker。Linux amd64、macOS amd64 和 arm64 核对嵌入信息和[发布摘要](https://api.github.com/repos/wcpe/mcbot/releases/tags/v0.18.0) |
 
 候选 SDK 在 Folia 1.20.1（协议 763）与 Paper 1.21.1（协议 767）上覆盖原版、Fabric、Forge、NeoForge。服务端检查登录、品牌、通道、持续在线和两轮双向插件消息。原版用例通过公开 API 声明 vanilla 品牌和测试通道。此矩阵只覆盖普通服务端上的客户端画像，未验证完整模组服务端或图形界面。
 
@@ -45,7 +45,7 @@ go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
 
 ## 发布决策
 
-`release` 只有手动入口。工作流扫描上个标签以来的提交标题，使用最高级别。采用 squash 时以最终标题为准。
+`release` 只有[手动入口](distribution.md#手动发布与恢复)。工作流选择主线上的最高稳定版，扫描此后的提交，使用最高级别。采用 squash 时以最终提交标题和正文中的 `BREAKING CHANGE:` 或 `BREAKING-CHANGE:` 声明为准。当前提交已有稳定标签时直接核对该版本。
 
 | 变更 | 标题示例 | 单独出现时 |
 | --- | --- | --- |

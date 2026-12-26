@@ -9,18 +9,20 @@ type respawnTestCaps struct {
 	ignoreRespawn bool
 }
 
-func (c *respawnTestCaps) now() int64                                            { return 0 }
-func (c *respawnTestCaps) isSpawned() bool                                        { return !c.dead }
-func (c *respawnTestCaps) connectionEndReason() string                            { return "" }
-func (c *respawnTestCaps) getPosition() (point, bool)                             { return point{}, true }
+func (c *respawnTestCaps) now() int64                  { return 0 }
+func (c *respawnTestCaps) isSpawned() bool             { return !c.dead }
+func (c *respawnTestCaps) connectionEndReason() string { return "" }
+func (c *respawnTestCaps) getPosition() (point, bool)  { return point{}, true }
 func (c *respawnTestCaps) setPathfinderGoal(scenarioPathfinderGoal) scenarioPathfinderResult {
 	return scenarioPathfinderResult{}
 }
-func (c *respawnTestCaps) clearPathfinderGoal()                       {}
-func (c *respawnTestCaps) pathfinderEvents() scenarioPathfinderEvents { return scenarioPathfinderEvents{} }
-func (c *respawnTestCaps) entities() []scenarioEntity                 { return nil }
-func (c *respawnTestCaps) attack(int32) bool                          { return false }
-func (c *respawnTestCaps) isDead() bool                               { return c.dead }
+func (c *respawnTestCaps) clearPathfinderGoal() {}
+func (c *respawnTestCaps) pathfinderEvents() scenarioPathfinderEvents {
+	return scenarioPathfinderEvents{}
+}
+func (c *respawnTestCaps) entities() []scenarioEntity { return nil }
+func (c *respawnTestCaps) attack(int32) bool          { return false }
+func (c *respawnTestCaps) isDead() bool               { return c.dead }
 func (c *respawnTestCaps) respawn() {
 	c.respawns++
 	if c.ignoreRespawn {

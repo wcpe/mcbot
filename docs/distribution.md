@@ -1,0 +1,89 @@
+# 发行文件与离线校验
+
+带版本化清单的发行包在同一目录提供五个原生程序和两个元数据文件。v0.18.0 及更早版本仍以各自的 GitHub Release 为准，不会补写旧资产。
+
+| Go 目标 | npm os / cpu | 固定文件名 |
+| --- | --- | --- |
+| linux/amd64 | linux / x64 | `mcbot-linux-amd64` |
+| linux/arm64 | linux / arm64 | `mcbot-linux-arm64` |
+| windows/amd64 | win32 / x64 | `mcbot-windows-amd64.exe` |
+| darwin/amd64 | darwin / x64 | `mcbot-darwin-amd64` |
+| darwin/arm64 | darwin / arm64 | `mcbot-darwin-arm64` |
+
+包的目标标记依据 [npm 的 os 和 cpu 字段](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#os)。表中列出的是文件映射，不能据此推断某个注册表中已有对应的包。
+
+## 从源码构建
+
+在有完整 Go 工具链和 Git 的干净检出目录下执行。以下示例使用 Bash，PowerShell 可先设置 `$env:GOWORK = 'off'`。`v0.0.0` 仅用作本地演练版本。
+
+```bash
+export GOWORK=off
+go build -mod=readonly -o bin/release ./internal/release
+bin/release build -dir dist -version v0.0.0 -revision "$(git rev-parse HEAD)"
+bin/release verify -dir dist -version v0.0.0 -revision "$(git rev-parse HEAD)"
+```
+
+`build` 在无远端的临时 Git 仓库检出目标提交，并仅在副本中建立标签来生成模块版本。每个目标编译一次，关闭 CGO 和工作区，使用 `-trimpath` 和只读模块模式。读取五份二进制的 Go 构建信息并核验全部文件，再一次性交付新目录。拒绝覆盖已有目录。分发渠道须复用这些文件。
+
+若同一提交打标签前已经在本地构建过，强制 `GOPROXY=off` 可能复用旧的伪版本。版本不符会阻断构建。使用独立模块缓存或指向已准备好的本地文件代理，保留校验。离线核验成品无需 Go 模块缓存。
+
+## PR 检查与原生运行
+
+[CI](../.github/workflows/ci.yml) 使用 `go.mod` 指定的 Go 版本和 `GOWORK=off`。PR 使用临时版本 `v0.0.0`，只读检出源码，禁用凭据持久化。检查不需要生产凭据、包写入权限或受控服务器。
+
+1. 在 Linux amd64 检查受控 Go 文件的 `gofmt`、`go vet`、[独立构建与全量测试](../README.md#独立构建检查)，再执行 `go test -mod=readonly -race -count=1 ./...`。本地复现格式检查时使用 LF 检出。
+2. 生成五个平台的候选文件，核对清单与 `sha256sum`，在副本中损坏一个程序并确认校验失败。该任务只报告交叉编译与静态校验。
+3. 五个[托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)按本次运行的产物 ID 下载同一批文件，分别校验本机程序，运行 `version --json`，向 `-ipc` 发送 `ping`、`quit`，核对 `ready`、`pong` 和正常退出。平台不匹配或超时均失败。Linux amd64 在第一步执行[竞态检测](https://go.dev/doc/articles/race_detector)，其余四个平台分别在本机执行同一条竞态检测命令。
+
+仅在可信的候选文件上使用 `smoke`。例如在 Linux amd64 上执行以下命令。
+
+```bash
+bin/release smoke -dir dist -target linux/amd64 -version v0.0.0 -revision "$(git rev-parse HEAD)"
+```
+
+上述检查不连接真实游戏服务器。涉及游戏行为的验收另行在受控 Paper / Folia 环境执行，以服务端 harness 的结果文件为准。
+
+## 校验下载结果
+
+预先从可信源码构建上述工具，复制到离线机器。将下载的 `manifest.json`、`checksums.txt` 和目标平台程序保留原名放在同一目录。校验时不会运行待检查的程序，也不会访问网络。
+
+```bash
+bin/release verify -dir downloads -target linux/arm64
+```
+
+可以增加 `-version` 和 `-revision`，与独立获取的版本及完整提交号比较。省略 `-target` 时校验整套目录，缺失文件、多余文件、符号链接、错误平台、错误依赖或摘要不一致均导致非零退出。单平台模式仍校验整份清单与校验文件，只检查所选目标的实际二进制。
+
+完整下载后也可以在目录内运行 `sha256sum -c checksums.txt`。摘要用于发现文件损坏，来源须另外核对。由同一不可信来源提供的文件及其摘要不能独立证明来源。
+
+## 清单约定
+
+- `manifest.json` 使用 UTF-8、两空格缩进、LF 行尾与固定字段顺序。`schemaVersion` 为整数 1，`version` 带 v 前缀，`revision` 是完整 Git 提交号，`goVersion` 与 `mcprotoVersion` 取自实际构建信息。
+- `assets` 的顺序与上表一致。每项记录 `goos`、`goarch`、`npmOS`、`npmCPU`、`file`、字节数 `size`、小写十六进制 `sha256` 和该程序实际链接的 `dependencies`。模块按 `path` 排序，每项记录 `path` 与 `version`。
+- `checksums.txt` 依次包含五个程序和 `manifest.json` 的 SHA-256，每行以两个空格分隔摘要与文件名。校验器拒绝非规范编码、重复键、未知字段及多余的校验行。
+- 核对目标平台与构建信息属于静态检查。只有在目标环境启动程序并执行版本查询与 IPC 冒烟后，才记录相应平台的运行结果。
+
+## 手动发布与恢复
+
+从 `main` 手动运行 [release](../.github/workflows/release.yml)。同一时间只运行一条发布工作流，不取消正在执行的发布。规划时固定触发提交和目标提交。若写入前远端 `main` 已推进，请从新主线重新运行。
+
+| 模式 | version 输入 | 行为 |
+| --- | --- | --- |
+| `preview`（默认） | 留空，或指定已有标签 | 推导或定位目标版本，执行全部检查，只读核对可见的远端资产。只读身份可能看不到草稿 |
+| `publish` | 留空 | 按[版本规则](dependency-upgrades.md#发布决策)决定是否发布。已有同提交标签时按该版本补齐，已完整时零写入 |
+| `resume` | 原标签 `vX.Y.Z` | 解析已存在的主线标签，重新校验该提交并补齐缺项。历史版本恢复时保留最新版本指向 |
+
+用完整历史、完整标签的本地检出预览版本选择，无须工作流身份。
+
+```bash
+GOWORK=off go run -mod=readonly ./internal/release plan -mode preview
+```
+
+1. 只扫描主线正式版本及其后的提交。无交付项时记录跳过原因。只有 `build(deps)` 时递增补丁号，只有 `chore(deps)` 时跳过。首次发布从 `v0.1.0` 起，破坏性改动从 `v1.0.0` 起。已有同提交的多个稳定标签时需明确指定恢复对象。
+2. 共用只读 CI 的测试、构建和五平台原生验证。版本只推导一次。校验完成后按本次工作流的产物 ID 取回文件，使用触发提交上的维护工具复核完整目录、目标提交和版本。上游任务失败时没有写入任务。
+3. 只给正式发布和恢复任务 `contents: write`。核对远端主线与轻量标签，逐项确认已有 Release、草稿及资产。新版本先创建 Go 模块标签，再创建带目标提交和清单 SHA-256 的草稿。此时 Go 标签已可见，中断时保留原标签。
+4. 先上传清单与校验文件，再上传程序。每次上传都核对返回的长度与摘要。重新读取全部七个文件，确认无误后才公开草稿，最后再次读取公开结果。工作流摘要列出目标提交、版本映射、待补文件、上传进度与各阶段状态。
+5. 失败后先查工作流摘要。尚无标签时使用 `publish`。已有标签时使用 `resume`，包括只创建标签、草稿部分上传、文件已齐但尚未公开、公开后缺少个别资产等情形。对同名文件只允许摘要与长度完全一致。重建内容变化、来源不明、标签移动、缺少服务端摘要、未完成的上传和不可变版本缺失文件都会停止。保留现状调查，不自动删除、移动或覆盖。
+
+Go 模块和 GitHub Release 使用 `vX.Y.Z`。npm、GitHub Packages 和 GHCR 约定使用 `X.Y.Z`，目前只在测试中模拟包渠道，工作流不申请相应发布权限。后续渠道须先检查同版的提交和摘要，仅补缺项并重新读取结果。
+
+恢复面向采用本清单、草稿标记和验证工具的版本。旧版已发布资产保持原样。GitHub 侧的行为见[发布记录](https://docs.github.com/en/rest/releases/releases)、[发行资产](https://docs.github.com/en/rest/releases/assets)与[标签引用](https://docs.github.com/en/rest/git/refs)。
