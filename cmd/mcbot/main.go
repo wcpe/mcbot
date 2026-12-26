@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +28,15 @@ func main() {
 }
 
 func runCLI(args []string) int {
+	// 版本查询必须先于 Worker 探测、凭据读取和网络初始化。
+	if len(args) > 0 && isVersionArg(args[0]) {
+		return runVersion(args[1:], os.Stdout, os.Stderr)
+	}
 	flags := flag.NewFlagSet("mcbot", flag.ContinueOnError)
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "用法：mcbot [参数] 或 mcbot version [--json] 或 mcbot --version [--json]")
+		flags.PrintDefaults()
+	}
 	cpuprofile := flags.String("cpuprofile", "", "CPU profile 输出文件")
 	addr := flags.String("addr", "127.0.0.1:25565", "服务器地址")
 	count := flags.Int("count", 1, "机器人数量")
@@ -68,6 +77,21 @@ func runCLI(args []string) int {
 			grpcSocket = strings.TrimPrefix(arg, "--grpc-socket=")
 		}
 	}
+	// 普通模式先解析选项，避免把 -prefix version 等选项值当成子命令。
+	// Worker 使用独立参数契约，必须在启动前直接检查原始参数。
+	if grpcSocket == "" && !hasGen {
+		if err := flags.Parse(args); err != nil {
+			if err == flag.ErrHelp {
+				return 0
+			}
+			return 2
+		}
+		args = flags.Args()
+	}
+	if slices.ContainsFunc(args, isVersionArg) {
+		fmt.Fprintln(os.Stderr, "版本查询需作为首个参数单独使用")
+		return 2
+	}
 	// gRPC 轨优先：携带 --grpc-socket 即为一等契约模式（ADR-077）
 	if grpcSocket != "" {
 		runJMGRPC(gen, grpcSocket)
@@ -76,12 +100,6 @@ func runCLI(args []string) int {
 	if hasGen {
 		runJMIPC(gen)
 		return 0
-	}
-	if err := flags.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return 0
-		}
-		return 2
 	}
 	protocol, ok := version.Resolve(*protocolArg)
 	if !ok {

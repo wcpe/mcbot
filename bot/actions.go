@@ -146,10 +146,10 @@ func (b *Bot) handleModPayload(channel string, data []byte) bool {
 		if reply == nil {
 			return true // 消费但无应答
 		}
-		b.conn.SendPlay("custom_payload", map[string]any{
-			"channel": modproto.ForgeHandshakeChannel,
-			"data":    reply,
-		})
+		// 必要的握手确认无法入队时结束本连接，避免服务端一直等待确认。
+		if err := b.SendPayload(modproto.ForgeHandshakeChannel, reply); err != nil {
+			b.Close()
+		}
 		return true
 	}
 	return false
@@ -165,17 +165,6 @@ func (b *Bot) nextSeq() int32 {
 
 // ValidateModProfile 在 CLI 和库入口统一校验。普通服务端的品牌和通道宣告不依赖配置阶段。
 func ValidateModProfile(profile modproto.SimProfile) error {
-	// 兼容已发布的协议库：旧版 Validate 只检查模组标识。
-	switch profile.Loader {
-	case "", modproto.LoaderFabric, modproto.LoaderForge, modproto.LoaderNeoForge:
-	default:
-		return fmt.Errorf("不支持的 mod 加载器 %q（可选 forge/fabric/neoforge）", profile.Loader)
-	}
-	for _, ch := range profile.Channels {
-		if strings.ContainsRune(ch, '\x00') {
-			return fmt.Errorf("通道名不能包含注册列表分隔符")
-		}
-	}
 	return profile.Validate()
 }
 

@@ -1,7 +1,7 @@
 # 发布工作流：手动触发的自推导版本体系。
 # 机制：在 Actions 中手动运行 release（默认 main），扫描上一 tag 以来的提交，
 # 按 Conventional Commits 推导版本级别（breaking/!→major、feat→minor、
-# fix/perf→patch，无功能提交不发声），打 tag 并创建 GitHub Release。
+# fix/perf 或明确要求发布的 build(deps)→patch，维护性升级用 chore(deps) 跳过）。
 # Go modules 原生以 git tag 为版本——tag 落地即发布完成，
 # 消费方 go get github.com/wcpe/mcbot@vX.Y.Z 直接可用。
 name: release
@@ -61,13 +61,13 @@ jobs:
             fi
             if [ "$level" = "none" ]; then
               case "$subject" in
-                fix*|perf*|Fix*) level="patch" ;;
+                fix*|perf*|Fix*|"build(deps):"*) level="patch" ;;
               esac
             fi
           done < <(git log --format='%s' "$range" 2>/dev/null)
 
           if [ "$level" = "none" ]; then
-            echo "无功能性提交（feat/fix/perf/breaking），不发版"
+            echo "无发布项（feat/fix/perf/breaking/build(deps)），不发版"
             exit 0
           fi
 
@@ -101,6 +101,7 @@ jobs:
             os="${target%/*}"; arch="${target#*/}"
             out="dist/mcbot-${os}-${arch}"
             [ "$os" = "windows" ] && out="${out}.exe"
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$out" ./cmd/mcbot
+            GOWORK=off CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -mod=readonly -buildvcs=true -trimpath \
+              -ldflags="-s -w -X main.releaseVersion=$next" -o "$out" ./cmd/mcbot
           done
           gh release create "$next" --generate-notes --title "$next" dist/*

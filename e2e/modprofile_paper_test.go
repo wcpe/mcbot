@@ -17,7 +17,7 @@ import (
 	"github.com/wcpe/mcproto/modproto"
 )
 
-// 测试对端只实现用到的未压缩帧，不依赖客户端的 schema、宣告编码或未发布的 testkit。
+// 测试对端只实现用到的未压缩帧，独立于客户端的 schema、宣告编码和协议库的模拟服务器。
 type profilePeer struct {
 	t *testing.T
 	net.Conn

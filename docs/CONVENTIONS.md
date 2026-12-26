@@ -12,6 +12,7 @@
 - `metrics`：指标采集与 jsonl 输出，零依赖叶子包；bot 保留兼容别名
 - `cmd/mcbot`：入口与编排层（CLI / legacy IPC / JianManager runtime / scenario engine）；`package main` 内按文件分组
 - `ipcclient`：legacy IPC 客户端
+- `internal/standalone` 仅包含显式启用的独立构建、安装与消费测试，生产代码不依赖该包
 - `behavior` / `orchestrate` / `ipc` / `modsim` 暂不拆为独立 Go 包：behavior 方法与 `Bot` 状态强绑定，orchestrate/ipc 与运行时私有状态耦合；后续若拆需先抽接口并单独立项
 - 依赖方向单向：entity/metrics ← bot ← cmd/mcbot（以及 e2e/ipcclient 测试入口）；禁止反向与环
 - Go 包边界即目录，同包内多文件平铺是惯例；拆包按独立类型/可复用边界，不按文件名机械拆分
@@ -33,4 +34,5 @@
 
 ## 入库禁令与 PR 工作流
 
+- 纯依赖更新的提交范围例外使用 `deps`。需要向用户交付兼容修订时用 `build(deps)`，内部维护用 `chore(deps)`。详见[依赖升级与回退](dependency-upgrades.md)
 - 同 mcproto：过程材料/密钥/绝对路径禁入库；一律 PR + squash + 中文纯文本正文；审查三轮
