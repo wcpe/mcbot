@@ -1,0 +1,85 @@
+# mcproto 依赖升级与回退
+
+mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库版本，交付 CLI、Go SDK 和 Worker。两仓库独立手动发布。上游推出新标签后，已安装的 mcbot 二进制保持原样。
+
+## 兼容矩阵
+
+| mcbot | 实际 mcproto | 普通 IPC / Worker | 验证范围 |
+| --- | --- | --- | --- |
+| [v0.17.0](https://github.com/wcpe/mcbot/releases/tag/v0.17.0) | v0.12.0 | 逐行 JSON，无版本协商 / 0.2.0 | Windows amd64 发布产物，嵌入依赖、IPC、JSON Worker、Forge 游戏阶段对照和回退 |
+| Unreleased 独立构建 | [v0.13.0](https://github.com/wcpe/mcproto/releases/tag/v0.13.0) | 逐行 JSON，无版本协商 / 0.2.0 | Windows amd64，Go SDK、CLI、临时模块安装、JSON 与 gRPC Worker。Linux amd64、macOS amd64 和 arm64 验证交叉编译 |
+
+候选 SDK 在 Folia 1.20.1（协议 763）与 Paper 1.21.1（协议 767）上覆盖原版、Fabric、Forge、NeoForge。服务端检查登录、品牌、通道、持续在线和两轮双向插件消息。原版用例通过公开 API 声明 vanilla 品牌和测试通道。此矩阵只覆盖普通服务端上的客户端画像，未验证完整模组服务端或图形界面。
+
+### 如何确认一项修复已经进入 mcbot
+
+以 Forge 游戏阶段的 `fml:handshake` 为例。先看实际二进制，再检查该路径的回包。旧版没有版本子命令，对它只用 Go 工具读取清单。
+
+```bash
+go version -m ./mcbot-old
+go version -m ./mcbot-candidate
+./mcbot-candidate version --json
+```
+
+1. 对照 `mod github.com/wcpe/mcbot`、`dep github.com/wcpe/mcproto`、`vcs.revision` 和目标平台。v0.17.0 的 Windows amd64 发布产物依赖 v0.12.0。候选构建应显示 v0.13.0，且没有 `=>` 替换。候选 JSON 的 `mcprotoVersion` 与内嵌清单应一致。
+2. 在 mcbot 仓库执行 `GOWORK=off go test -count=1 -run '^TestForgePlayAcknowledgement$' ./e2e`。独立对端依次发送注册表、配置和模组数据消息，用后续心跳确定响应边界。v0.12.0 的实现静默消费。v0.13.0 对前两条各返回一次确认 99，第三条没有确认。
+3. SDK 消费者还要在自己的模块内执行 `go list -m github.com/wcpe/mcbot github.com/wcpe/mcproto`，并核对最终程序的 `go version -m`。其他依赖可能使 Go 选中更高版本。
+
+## 升级清单
+
+- 先确认上游标签已发布，阅读变更记录。核对受影响的游戏版本、阶段、公开 API、错误语义、资源开销以及是否改变 IPC 或 Worker 契约。
+- 按需单独提出依赖升级 PR，写明原组合、候选组合、可用回退标签或摘要、行为差异及迁移措施。依赖变更只包含目标模块和确有必要的传递依赖，解释每项额外差异。保留开发用 `go.work`，独立验证时禁用它。
+- 下面用 v0.13.0 示范。命令使用 Bash，PowerShell 会话应先设置 `$env:GOWORK = 'off'`，完成后还原原值。
+
+```bash
+export GOWORK=off
+go mod edit -require=github.com/wcpe/mcproto@v0.13.0
+go mod tidy
+git diff -- go.mod go.sum
+go list -mod=readonly -m github.com/wcpe/mcproto
+go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
+```
+
+- 执行[独立构建检查](../README.md#独立构建检查)的冷、热缓存两轮。核对外部 SDK、实际安装、IPC 和 Worker。按变更范围补充独立协议对端、真实服务端与资源基准。真服只使用本次服务端 Harness 写出的 `build/mc-testkit/results/*.properties` 判定。缺少结果、错误场景或过期结果均不能验收。
+- 更新本表和 [CHANGELOG](../CHANGELOG.md) 的 Unreleased 段。PR 给出脱敏结论与复现方法。原始日志、结果和产物留在 `.tmp/`。合并后由维护者按需手动发布，下游按需切换。
+
+## 发布决策
+
+`release` 只有手动入口。工作流扫描上个标签以来的提交标题，使用最高级别。采用 squash 时以最终标题为准。
+
+| 变更 | 标题示例 | 单独出现时 |
+| --- | --- | --- |
+| 内部维护、测试依赖、暂不交付的更新 | `chore(deps): 更新测试依赖` | 跳过 |
+| 只有生产依赖变化，需要分发兼容修订 | `build(deps): 升级协议库以交付握手修订` | patch |
+| 应用层兼容修复或性能改进 | `fix(bot): 修正登录失败退出码`、`perf(bot): 减少状态分配` | patch |
+| 新增兼容能力 | `feat(bot): 增加版本查询` | minor |
+| 破坏现有 API、参数、事件或行为语义 | `feat(ipc)!: 调整事件结构` | major，必须列出迁移步骤和回退限制 |
+
+纯依赖更新按实际影响选择。若改变已有契约，使用破坏性变更标记并提供迁移说明。`docs`、`test` 和 `chore` 单独出现时不触发发布。开发期不预定下一版本号。
+
+发布时将 Unreleased 条目归入实际标签和日期，记录 mcproto 版本、控制接口、平台、验证范围、迁移说明、产物摘要链接及上一可用版本。发布后再核对下载产物与固定版本安装结果，更新矩阵并保留旧行。下游按需固定新版本并独立验收。
+
+## 固定版本切换与回退
+
+1. 使用独立目录保存旧版与候选版，记录平台、校验和、启动配置及工作目录。用发布清单核对下载摘要。本地候选以本次构建的 SHA-256 固定，勿用 `latest`。在隔离目录演练时，可将两个文件分别命名为 `mcbot-old` 和 `mcbot-candidate`，Windows 另加 `.exe`。例如在仓库根执行 `GOWORK=off go build -mod=readonly -trimpath -o .tmp/mcbot-candidate ./cmd/mcbot`。
+2. 暂停新任务，等待现有 bot 退出。记录旧版 `go version -m`。普通 `-ipc` 输入 `{"cmd":"ping"}` 和 `{"cmd":"quit"}` 两行，依次核对 `ready`、`pong` 与退出码 0。Worker 核对 `worker-ready` 中的版本、代次和能力。
+3. 将启动路径切到已核对摘要的候选文件，重启并核对版本、依赖和握手。按目标场景验证协议及真服结果。出现依赖不符、接口不兼容、服务端断言失败或进程无法收尾时停止推广。
+4. 回退时停止新进程，恢复原路径、原配置和固定的旧文件。再次核对摘要、实际依赖、握手、服务端结果和进程退出。若发生不可逆数据变更，先按迁移说明恢复相容数据。不要移动或覆盖已发布标签。
+5. 本次参照组合是 `v0.17.0 / v0.12.0 → 本地候选 / v0.13.0 → v0.17.0 / v0.12.0`。回退后应恢复原摘要及原有的静默行为。分别记录三个阶段的控制接口与协议观察结果。
+
+若旧文件丢失，可按原平台重新下载相同的发布产物。下面的 PowerShell 示例只在新建的临时目录中保存和校验文件。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$dir = New-Item -ItemType Directory -Path (Join-Path '.tmp' ([guid]::NewGuid().ToString())) -Force
+$file = Join-Path $dir.FullName 'mcbot-windows-amd64.exe'
+$release = gh api repos/wcpe/mcbot/releases/tags/v0.17.0 | ConvertFrom-Json
+$asset = $release.assets | Where-Object { $_.name -eq 'mcbot-windows-amd64.exe' }
+if ($LASTEXITCODE -ne 0 -or $release.tag_name -ne 'v0.17.0' -or !$asset.digest) { throw '无法取得对应发布记录' }
+gh release download v0.17.0 --repo wcpe/mcbot --pattern $asset.name --output $file
+if ($LASTEXITCODE -ne 0) { throw '无法取得产物' }
+if ("sha256:$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)" -ne $asset.digest) { throw '摘要不符' }
+go version -m $file
+```
+
+通过 Go 安装的 CLI 可在独立 `GOBIN` 中执行 `go install github.com/wcpe/mcbot/cmd/mcbot@v0.17.0`。本地重新编译的文件应核对模块版本、依赖和平台，字节摘要可能与 Release 不同。SDK 消费者恢复升级前的 `go.mod` 与 `go.sum`，重建应用并核对实际选中版本。

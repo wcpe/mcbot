@@ -25,6 +25,30 @@
 go install github.com/wcpe/mcbot/cmd/mcbot@latest
 ```
 
+## 查询版本
+
+下列命令适用于包含版本查询功能的构建。已发布的 v0.17.0 请直接用 `go version -m <可执行文件>` 核对协议库，旧版会将位置参数当作普通启动参数。
+
+```bash
+mcbot version
+mcbot --version
+mcbot version --json
+mcbot --version --json
+```
+
+查询在创建机器人、启动 Worker 和读取认证配置前完成，可离线执行。成功返回 0，JSON 模式只向标准输出写一个对象。与运行参数混用返回 2。
+
+| 字段 | 含义 |
+| --- | --- |
+| `version`、`build` | 源码构建为 `dev`、`development`。固定版本模块安装为模块版本、`module`。发布构建的注入标签与主模块版本一致时为标签、`release` |
+| `moduleVersion` | Go 嵌入的主模块版本，可能是含 `+dirty` 的伪版本。不得据此推算下一次发版 |
+| `mcprotoVersion`、`mcprotoReplaced` | 实际协议库版本和是否使用显式替换。本地源码显示 `local`，只通过工作区引入时替换标记可以为 false |
+| `revision`、`modified` | Git 修订、构建时工作树是否有改动。未嵌入时分别为 `unknown`、`null` |
+| `goos`、`goarch` | 二进制目标系统与架构 |
+| `ipc` | 普通 IPC 的 `transport` 与 `version`（目前 `unversioned`），以及 `workerVersion`、`workerTransports`、`workerFeatures` |
+
+未识别的版本字符串显示 `unknown`。版本输出用于核对构建内容，产物来源还需核对发布清单和摘要。连接游戏的协议号仍通过 `-protocol` 指定。
+
 ## 使用
 
 ```bash
@@ -79,9 +103,25 @@ online-mode 使用 `MCBOT_ONLINE_ACCESS_TOKEN` 与 `MCBOT_ONLINE_SELECTED_PROFIL
 
 `attack_until` 优先使用客户端实体快照中的生命值下降、受击动画和死亡状态作为可信证据。外部 `damage`、`kill`、探针信号仍可作为服务端权威增强证据。
 
+## 独立构建检查
+
+在仓库根目录用 Go 自带的测试工具执行，开发机可保留联调用的 `go.work`。
+
+```bash
+GOWORK=off go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
+```
+
+PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `go test` 命令。恢复联调时还原原来的环境变量。
+
+检查会拒绝本地路径替换，核对模块清单、校验和、实际选中的 mcproto 和 CLI 内嵌依赖。它还会核对版本查询与 Worker 握手，启动普通 IPC，执行外部 SDK 消费测试、临时 `go install`、全量 Go 测试（含 gRPC Worker 握手）及 `go vet`。消费测试通过临时文件代理装载当前平台的候选源码和已校验的依赖，使用隔离的安装目录，保留开发机上的 mcbot。
+
+要验证冷缓存，将 `GOMODCACHE` 和 `GOCACHE` 分别指向两个空的绝对目录，再运行检查。首次运行需能访问已声明的依赖。复用这两个目录再次执行可验证已有缓存路径。
+
 ## 版本与发布
 
-手动发布（Actions 运行 `release` 工作流；同 mcproto）。合并 PR 不再自动发版；Release 附 linux/amd64 预编译二进制。
+在 Actions 中手动运行 `release`。合并 PR 和上游 mcproto 发版都不会触发 mcbot 发布。GitHub Release 提供 Linux amd64、Windows amd64、macOS amd64 和 macOS arm64 二进制。
+
+查看[兼容矩阵、依赖升级与回退](docs/dependency-upgrades.md)及[变更记录](CHANGELOG.md)。需要复现某个组合时请固定 mcbot 标签或二进制摘要。
 
 ## License
 
