@@ -27,6 +27,65 @@ bin/release verify -dir dist -version v0.0.0 -revision "$(git rev-parse HEAD)"
 
 若同一提交打标签前已经在本地构建过，强制 `GOPROXY=off` 可能复用旧的伪版本。版本不符会阻断构建。使用独立模块缓存或指向已准备好的本地文件代理，保留校验。离线核验成品无需 Go 模块缓存。
 
+## npm CLI
+
+`@wcpe/mcbot` 是原生 CLI 的启动器。主包通过 `optionalDependencies` 精确依赖五个同版本平台包。包名由上表的 npm os 和 cpu 组成，例如 `@wcpe/mcbot-win32-x64`。npm 仅安装与 Node.js 架构匹配的程序。安装时没有生命周期脚本，不需要本地 Go 工具链。
+
+### 维护者本地验证
+
+在仓库根目录准备已校验的完整 `dist`，使用 Go、Node.js 24、npm 11 和 tar。工具没有第三方 Node.js 依赖。下面的命令生成本地压缩包，测试时在回环地址启动只读临时注册表，不发布到任何外部渠道。
+
+```sh
+npm --prefix npm run pack:cli -- --dir dist --registry npm --out .tmp/packages/npm
+npm --prefix npm run pack:cli -- --dir dist --registry github --out .tmp/packages/github
+npm --prefix npm test -- --dir dist --packs .tmp/packages/npm --github .tmp/packages/github
+```
+
+打包调用 `internal/release verify`，可附加 `--version vX.Y.Z --revision <完整提交号>` 绑定目标。不覆盖已有输出目录。检查全部五个平台的文件、摘要和依赖后才调用 `npm pack --offline --ignore-scripts`。生成的主包版本为 `X.Y.Z`，与原生程序返回的 `vX.Y.Z` 对应。
+
+`--registry` 只接受 `npm`（默认）或 `github`。前者在包内声明公共 npm 源和公开访问级别，后者声明 `https://npm.pkg.github.com/`，包关联 `wcpe/mcbot`。两套包的注册表元数据不同，应分别计算包摘要。内部原生文件必须与同一份清单逐字节一致。只验公共源时可省略第二条命令和测试参数 `--github`。
+
+### 安装与运行
+
+以下命令要求目标注册表已提供主包和对应平台包。公共 npm 渠道尚未启用，`X.Y.Z` 应替换为所选注册表实际可用的版本。
+
+```sh
+npm install -g @wcpe/mcbot@X.Y.Z
+mcbot version --json
+
+npm install --save-exact @wcpe/mcbot@X.Y.Z
+npx --no mcbot -ipc
+
+npx --yes @wcpe/mcbot@X.Y.Z version --json
+```
+
+入口透传参数和标准流，支持带空格的参数。`-ipc` 的标准输入使用逐行 JSON，可发送 `{"cmd":"ping"}` 和 `{"cmd":"quit"}`。POSIX 支持直接替换进程时保留 PID，其余环境通过子进程转发信号和退出状态。Windows 需要有序收尾时请发送 `quit`，强制终止进程不等同于控制台 Ctrl+C。
+
+如果安装时省略了可选依赖，请使用 `--include=optional` 重新安装并核对包源、读取权限及 Node.js 架构。缺少本机程序、版本或提交不符、长度或 SHA-256 错误都会阻断启动，不会从网络补下载或改用 PATH 中的程序。
+
+### GitHub Packages
+
+当前只提供打包与隔离安装验证。下面的真实源命令用于正式发布后，先确认主包和五个平台包均可从该源读取。
+
+在独立消费项目中，将[配置模板](../npm/github.npmrc)的两行合并到项目根目录的 `.npmrc`。保留环境变量占位符，不要将真实凭据写进文件。此映射影响项目内所有 `@wcpe` 包，其余作用域继续使用原来的源。请在项目内安装，`npm install -g` 不读取[项目级配置](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc/#per-project-config-file)，可能从其他源安装同名包。无需修改用户全局设置。
+
+```ini
+@wcpe:registry=https://npm.pkg.github.com/
+//npm.pkg.github.com/:_authToken=${GITHUB_PACKAGES_TOKEN}
+```
+
+本机通过环境变量 `GITHUB_PACKAGES_TOKEN` 提供具有 `read:packages` 和目标包读取权限的 GitHub PAT（classic）。即使是公开 npm 包，GitHub 源也要求认证。Actions 消费任务可将有权读取该包的 `GITHUB_TOKEN` 映射到此变量，授予 `packages: read`。其他仓库需先获得对这些包的 Actions 访问权限。详见 [GitHub npm 注册表](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry)。
+
+```sh
+npm config get @wcpe:registry
+npm install --save-exact --include=optional @wcpe/mcbot@X.Y.Z
+npm exec --offline --no -- mcbot version --json
+```
+
+核对第一条命令输出为 `https://npm.pkg.github.com/`，再安装。切换源时使用独立项目和缓存，检查锁文件中主包与平台包的 `resolved`，避免复用另一注册表的地址。若遇到 401/403，先核对读权限和包可见性。npm 可能跳过不可用的可选依赖，必须运行最后一条版本查询，并核对修订和平台。启动器拒绝目标注册表不同的依赖，实际来源还需用锁文件或请求记录确认。
+
+GitHub Packages 发布任务应使用关联仓库的工作流身份，单独授予 `packages: write`。当前只读 CI 没有该权限，也不会尝试发布。公共 npm 源的 OIDC 绑定只适用于公共源。
+
 ## PR 检查与原生运行
 
 [CI](../.github/workflows/ci.yml) 使用 `go.mod` 指定的 Go 版本和 `GOWORK=off`。PR 使用临时版本 `v0.0.0`，只读检出源码，禁用凭据持久化。检查不需要生产凭据、包写入权限或受控服务器。
@@ -34,6 +93,7 @@ bin/release verify -dir dist -version v0.0.0 -revision "$(git rev-parse HEAD)"
 1. 在 Linux amd64 检查受控 Go 文件的 `gofmt`、`go vet`、[独立构建与全量测试](../README.md#独立构建检查)，再执行 `go test -mod=readonly -race -count=1 ./...`。本地复现格式检查时使用 LF 检出。
 2. 生成五个平台的候选文件，核对清单与 `sha256sum`，在副本中损坏一个程序并确认校验失败。该任务只报告交叉编译与静态校验。
 3. 五个[托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)按本次运行的产物 ID 下载同一批文件，分别校验本机程序，运行 `version --json`，向 `-ipc` 发送 `ping`、`quit`，核对 `ready`、`pong` 和正常退出。平台不匹配或超时均失败。Linux amd64 在第一步执行[竞态检测](https://go.dev/doc/articles/race_detector)，其余四个平台分别在本机执行同一条竞态检测命令。
+4. Linux 打包任务复用同一份发行目录，另存 npm 压缩包。五个平台按独立的产物 ID 下载这些包，在本地只读注册表验证全局安装、项目内安装、npx、进程退出和缺失依赖。测试不需要 npm 账号或发布权限。
 
 仅在可信的候选文件上使用 `smoke`。例如在 Linux amd64 上执行以下命令。
 
@@ -84,6 +144,6 @@ GOWORK=off go run -mod=readonly ./internal/release plan -mode preview
 4. 先上传清单与校验文件，再上传程序。每次上传都核对返回的长度与摘要。重新读取全部七个文件，确认无误后才公开草稿，最后再次读取公开结果。工作流摘要列出目标提交、版本映射、待补文件、上传进度与各阶段状态。
 5. 失败后先查工作流摘要。尚无标签时使用 `publish`。已有标签时使用 `resume`，包括只创建标签、草稿部分上传、文件已齐但尚未公开、公开后缺少个别资产等情形。对同名文件只允许摘要与长度完全一致。重建内容变化、来源不明、标签移动、缺少服务端摘要、未完成的上传和不可变版本缺失文件都会停止。保留现状调查，不自动删除、移动或覆盖。
 
-Go 模块和 GitHub Release 使用 `vX.Y.Z`。npm、GitHub Packages 和 GHCR 约定使用 `X.Y.Z`，目前只在测试中模拟包渠道，工作流不申请相应发布权限。后续渠道须先检查同版的提交和摘要，仅补缺项并重新读取结果。
+Go 模块和 GitHub Release 使用 `vX.Y.Z`。npm、GitHub Packages 和 GHCR 约定使用 `X.Y.Z`。CI 生成的 npm 包只用于隔离安装测试，工作流不申请包发布权限。后续渠道须先检查同版的提交和摘要，仅补缺项并重新读取结果。
 
 恢复面向采用本清单、草稿标记和验证工具的版本。旧版已发布资产保持原样。GitHub 侧的行为见[发布记录](https://docs.github.com/en/rest/releases/releases)、[发行资产](https://docs.github.com/en/rest/releases/assets)与[标签引用](https://docs.github.com/en/rest/git/refs)。

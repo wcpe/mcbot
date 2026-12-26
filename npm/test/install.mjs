@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import test from 'node:test';
+import { parseArgs, promisify } from 'node:util';
+import { archives, registry } from './registry.mjs';
+
+const exec = promisify(execFile);
+const { values } = parseArgs({ options: {
+  dir: { type: 'string', default: 'dist' },
+  packs: { type: 'string', default: '.tmp/npm' },
+  github: { type: 'string' },
+} });
+const base = process.env.INIT_CWD || process.cwd();
+const manifest = JSON.parse(readFileSync(resolve(base, values.dir, 'manifest.json')));
+const version = manifest.version.slice(1);
+const name = '@wcpe/mcbot';
+const spec = `${name}@${version}`;
+const platform = `${name}-${process.platform}-${process.arch}`;
+const npm = process.env.npm_execpath;
+const npx = join(dirname(npm), 'npx-cli.js');
+const win = process.platform === 'win32';
+const packages = archives(resolve(base, values.packs), manifest);
+
+// 单独的 HOME、全局前缀、缓存和配置，不继承开发机的注册表、凭据或已安装的包。
+function sandbox(t, registryURL) {
+  const parent = resolve(base, '.tmp');
+  mkdirSync(parent, { recursive: true });
+  const cwd = mkdtempSync(join(parent, 'npm test '));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 4 }));
+  writeFileSync(join(cwd, 'package.json'), '{"private":true}');
+  const prefix = join(cwd, 'prefix');
+  const env = {
+    PATH: process.env.PATH, HOME: cwd, USERPROFILE: cwd, TEMP: cwd, TMP: cwd, TMPDIR: cwd,
+    npm_config_cache: join(cwd, 'cache'), npm_config_prefix: prefix,
+    npm_config_userconfig: join(cwd, 'user.npmrc'), npm_config_globalconfig: join(cwd, 'global.npmrc'),
+    npm_config_registry: registryURL, npm_config_audit: 'false', npm_config_fund: 'false',
+    npm_config_update_notifier: 'false', npm_config_fetch_retries: '0', npm_config_ignore_scripts: 'true',
+  };
+  if (win) Object.assign(env, {
+    SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, PATHEXT: process.env.PATHEXT,
+    APPDATA: cwd, LOCALAPPDATA: cwd,
+  });
+  const options = { cwd, env, timeout: 60000, windowsHide: true };
+  const node = (...args) => exec(process.execPath, args, options);
+  return { cwd, prefix, options, node };
+}
+
+function checkVersion({ stdout, stderr }) {
+  assert.equal(stderr, '');
+  const info = JSON.parse(stdout);
+  assert.equal(info.version, manifest.version);
+  assert.equal(info.revision, manifest.revision);
+  assert.equal(info.mcprotoVersion, manifest.mcprotoVersion);
+  assert.equal(info.build, 'release');
+  const asset = manifest.assets.find(a => a.goos === info.goos && a.goarch === info.goarch);
+  assert.equal(asset.npmOS, process.platform);
+  assert.equal(asset.npmCPU, process.arch);
+}
+
+async function interactive(cli, options, signal) {
+  const child = spawn(process.execPath, [cli, '-ipc', '-metrics', '带 空格.jsonl'], options);
+  const closed = once(child, 'close');
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const event = async () => {
+    const { value, done } = await lines.next();
+    assert.ok(!done, '未收到预期的 IPC 事件，输出流已关闭');
+    return JSON.parse(value).event;
+  };
+  try {
+    assert.equal(await event(), 'ready');
+    assert.ok(existsSync(join(options.cwd, '带 空格.jsonl')));
+    child.stdin.write('{"cmd":"ping"}\n');
+    assert.equal(await event(), 'pong');
+    if (signal) child.kill(signal);
+    else child.stdin.end('{"cmd":"quit"}\n');
+    assert.deepEqual(await closed, signal ? [null, signal] : [0, null]);
+  } finally {
+    child.stdin.destroy();
+    if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
+  }
+}
+
+test('固定版本全局安装、项目内安装和 npx 从三个冷缓存启动', async t => {
+  const reg = await registry(t, packages);
+  for (const mode of ['global', 'local', 'npx']) {
+    await t.test(mode, async t => {
+      const { node, prefix, options, cwd } = sandbox(t, reg.url);
+      reg.tarballs.length = 0;
+      if (mode === 'npx') {
+        checkVersion(await node(npx, '--yes', spec, 'version', '--json'));
+      } else {
+        const global = mode === 'global';
+        await node(npm, 'install', global ? '--global' : '--save-exact', spec);
+        const bin = global ? (win ? prefix : join(prefix, 'bin')) : join(cwd, 'node_modules', '.bin');
+        const cmd = join(bin, win ? 'mcbot.cmd' : 'mcbot');
+        assert.ok(existsSync(cmd));
+        checkVersion(win
+          ? await exec(process.env.ComSpec, ['/d', '/c', 'mcbot.cmd version --json'],
+            { ...options, env: { ...options.env, PATH: [bin, dirname(process.execPath)].join(';') } })
+          : await exec(cmd, ['version', '--json'], options));
+      }
+      assert.deepEqual(reg.tarballs.sort(), [name, platform].sort());
+    });
+  }
+});
+
+test('交互式 IPC、参数、错误退出及异常依赖', async t => {
+  const reg = await registry(t, packages);
+  const { cwd, node, options } = sandbox(t, reg.url);
+  await node(npm, 'install', spec);
+  const cli = join(cwd, 'node_modules', name, 'cli.cjs');
+  await interactive(cli, options);
+  // Windows 的 TerminateProcess 没有 POSIX 信号语义，控制台中断另行验证。
+  if (!win) {
+    for (const sig of ['SIGINT', 'SIGTERM']) await interactive(cli, options, sig);
+  }
+  await assert.rejects(node(cli, '-protocol', 'bad protocol'), e =>
+    e.code === 2 && e.stderr.includes('bad protocol') && !e.stdout);
+  await assert.rejects(node('-e', "Object.defineProperty(process,'arch',{value:'unknown'});require(process.argv[1])", cli),
+    e => e.code === 1 && e.stderr.includes('不支持平台'));
+
+  const dir = join(cwd, 'node_modules', platform);
+  const metadata = join(dir, 'package.json');
+  const pkg = JSON.parse(readFileSync(metadata));
+  writeFileSync(metadata, JSON.stringify({ ...pkg, version: '0.0.1-invalid' }));
+  await assert.rejects(node(cli, '--version'), /版本或修订不匹配/);
+  writeFileSync(metadata, JSON.stringify({ ...pkg, mcbot: { revision: 'other' } }));
+  await assert.rejects(node(cli, '--version'), /版本或修订不匹配/);
+  writeFileSync(metadata, JSON.stringify(pkg));
+  const file = join(dir, pkg.files[0]);
+  const data = readFileSync(file);
+  data[data.length - 1] ^= 1;
+  writeFileSync(file, data);
+  await assert.rejects(node(cli, '--version'), /文件校验失败/);
+
+  // 原生文件遗失或包元数据损坏时，诊断不能带出本机路径或文件内容。
+  rmSync(file);
+  const safeFailure = e => e.code === 1 && !e.stdout && e.stderr.includes(platform) &&
+    e.stderr.includes('--include=optional') && !e.stderr.includes(cwd) && !e.stderr.includes('broken-metadata');
+  await assert.rejects(node(cli, '--version'), e => safeFailure(e) && e.stderr.includes('ENOENT'));
+  writeFileSync(metadata, 'broken-metadata');
+  await assert.rejects(node(cli, '--version'), safeFailure);
+});
+
+test('禁用可选依赖时明确报错', async t => {
+  const reg = await registry(t, packages);
+  const { cwd, node } = sandbox(t, reg.url);
+  await node(npm, 'install', '--omit=optional', spec);
+  await assert.rejects(node(join(cwd, 'node_modules', name, 'cli.cjs'), '--version'), e =>
+    e.code === 1 && e.stderr.includes(platform) && e.stderr.includes('--include=optional') && !e.stdout);
+});
+
+if (values.github) {
+  const github = archives(resolve(base, values.github), manifest, 'github');
+  const template = readFileSync(new URL('../github.npmrc', import.meta.url), 'utf8');
+  // 默认源也提供同名同版本的全部包。只要请求落到默认源，哪怕安装成功也不通过。
+  for (const mode of ['正常安装', '没有读取权限', '缺少平台包']) {
+    test(`GitHub Packages 独立源：${mode}`, async t => {
+      const fallback = await registry(t, packages);
+      const token = randomUUID();
+      const visible = new Map(github);
+      if (mode === '缺少平台包') visible.delete(platform);
+      const selected = await registry(t, visible, token);
+      const { cwd, node, options } = sandbox(t, fallback.url);
+      const config = template.replace('https://npm.pkg.github.com/', selected.url)
+        .replace('//npm.pkg.github.com/', selected.url.slice('http:'.length));
+      assert.equal(config.split(/\r?\n/)[0], `@wcpe:registry=${selected.url}`);
+      writeFileSync(join(cwd, '.npmrc'), config);
+      if (mode !== '没有读取权限') options.env.GITHUB_PACKAGES_TOKEN = token;
+      const install = node(npm, 'install', '--save-exact', spec);
+      if (mode === '没有读取权限') {
+        await assert.rejects(install, e => e.stderr.includes('E403'));
+        assert.ok(selected.requests.includes(name));
+        assert.deepEqual(selected.tarballs, []);
+      } else {
+        await install;
+        const cli = join(cwd, 'node_modules', name, 'cli.cjs');
+        if (mode === '缺少平台包') {
+          // npm 允许丢弃安装失败的可选依赖，启动器必须明确拒绝。
+          assert.ok(selected.requests.includes(platform));
+          await assert.rejects(node(cli, '--version'), e =>
+            e.code === 1 && e.stderr.includes(platform) && e.stderr.includes('read:packages'));
+        } else {
+          checkVersion(await node(npm, 'exec', '--offline', '--no', '--', 'mcbot', 'version', '--json'));
+          assert.deepEqual(selected.tarballs.sort(), [name, platform].sort());
+          const lock = JSON.parse(readFileSync(join(cwd, 'package-lock.json')));
+          for (const [key, entry] of Object.entries(lock.packages)) {
+            if (key) assert.equal(new URL(entry.resolved).origin, new URL(selected.url).origin);
+          }
+          // 同版同摘要也不能混用不同源的包元数据。
+          writeFileSync(join(cwd, 'node_modules', platform, 'package.json'),
+            JSON.stringify(packages.get(platform).pkg));
+          await assert.rejects(node(cli, '--version'), /目标注册表不一致/);
+        }
+      }
+      assert.deepEqual(fallback.requests, []);
+    });
+  }
+}

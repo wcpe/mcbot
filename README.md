@@ -25,6 +25,8 @@
 go install github.com/wcpe/mcbot/cmd/mcbot@latest
 ```
 
+仓库支持把同一批原生程序打成 npm CLI 包，支持全局安装、项目内安装和 npx。公共 npm 源与 GitHub Packages 尚未正式发布。现阶段可按[本地打包与安装验证](docs/distribution.md#npm-cli)使用隔离注册表验收，GitHub 源另见[项目级配置与读取权限](docs/distribution.md#github-packages)。
+
 ## 查询版本
 
 下列命令适用于包含版本查询功能的构建。已发布的 v0.17.0 请直接用 `go version -m <可执行文件>` 核对协议库，旧版会将位置参数当作普通启动参数。

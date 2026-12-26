@@ -63,6 +63,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      npm-artifact-id: ${{ steps.npm-upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +93,25 @@ jobs:
         with:
           name: mcbot-${{ env.REVISION }}-${{ github.run_attempt }}
           path: dist/
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: 用同一份原生文件离线打包 npm 和 GitHub Packages
+        shell: bash
+        run: |
+          for registry in npm github; do
+            npm --prefix npm run pack:cli -- --dir dist --out "$RUNNER_TEMP/mcbot-packages/$registry" \
+              --registry "$registry" --version "$VERSION" --revision "$REVISION"
+          done
+      - name: 保存供原生安装测试使用的 npm 包
+        id: npm-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ env.REVISION }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mcbot-packages/
           retention-days: 7
           if-no-files-found: error
 
@@ -129,6 +149,19 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: go run -mod=readonly ./internal/release smoke -dir dist -target "$TARGET" -version "$VERSION" -revision "$REVISION"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.bundle.outputs.npm-artifact-id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: .tmp/packages
+      - name: 在隔离注册表验证双源安装与 CLI 行为
+        shell: bash
+        run: npm --prefix npm test -- --dir dist --packs .tmp/packages/npm --github .tmp/packages/github
       # Linux amd64 已在 quality 完成全量竞态检测。
       - name: 本机全量竞态检测
         if: matrix.target != 'linux/amd64'
