@@ -1,107 +1,150 @@
-# 发布工作流：手动触发的自推导版本体系。
-# 机制：在 Actions 中手动运行 release（默认 main），扫描上一 tag 以来的提交，
-# 按 Conventional Commits 推导版本级别（breaking/!→major、feat→minor、
-# fix/perf 或明确要求发布的 build(deps)→patch，维护性升级用 chore(deps) 跳过）。
-# Go modules 原生以 git tag 为版本——tag 落地即发布完成，
-# 消费方 go get github.com/wcpe/mcbot@vX.Y.Z 直接可用。
 name: release
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 预演、正式发布或恢复已有标签
+        type: choice
+        options: [preview, publish, resume]
+        default: preview
+        required: true
+      version:
+        description: 恢复时填写已有标签 vX.Y.Z，预演可选，首次发布留空
+        type: string
+        required: false
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: mcbot-release
+  cancel-in-progress: false
+
+env:
+  GOWORK: 'off'
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  plan:
+    name: 锁定主线提交与版本
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      revision: ${{ steps.plan.outputs.revision }}
+      existing: ${{ steps.plan.outputs.existing }}
     steps:
-      - uses: actions/checkout@v4
+      - name: 仅允许从 main 手动触发
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ]]; then
+            echo '请从 main 手动运行 release'
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
-
-      - uses: actions/setup-go@v5
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-
-      - name: 推导版本并发布
+          cache: false
+      - name: 推导一次版本并记录原因
+        id: plan
+        shell: bash
         env:
+          MODE: ${{ inputs.mode }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          go run -mod=readonly ./internal/release plan -mode "$MODE" -version "$REQUESTED" -revision "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  validate:
+    name: 候选版本校验
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      revision: ${{ needs.plan.outputs.revision }}
+
+  preview:
+    name: 只读核对已有渠道
+    needs: [plan, validate]
+    if: inputs.mode == 'preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # 预演与写入共用同一套步骤，只有正式发布和恢复任务有写权限。
+    steps: &delivery
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: 编译当前主线的发布工具并锁定产物 ID
+        env:
+          ARTIFACT_ID: ${{ needs.validate.outputs.artifact-id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          go build -mod=readonly -o "$RUNNER_TEMP/deliver" ./internal/release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact-id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: dist
+      - name: 复核所有文件，再按模式处理缺项
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+          EXISTING: ${{ needs.plan.outputs.existing }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          "$RUNNER_TEMP/deliver" deliver -dir dist -mode "$MODE" -version "$VERSION" -revision "$REVISION" -existing="$EXISTING" | tee -a "$GITHUB_STEP_SUMMARY"
 
-          # 上一 tag（无则全量扫描，从 v0.1.0 起步）
-          last_tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-          if [ -z "$last_tag" ]; then
-            range="HEAD"
-            base="v0.0.0"
-          else
-            range="${last_tag}..HEAD"
-            base="$last_tag"
-          fi
+  publish:
+    name: 手动发布或补齐缺项
+    needs: [plan, validate]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.mode == 'publish' || inputs.mode == 'resume')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps: *delivery
 
-          # 无新提交不发声
-          if [ -n "$last_tag" ] && [ -z "$(git log --format='%s' "$range" 2>/dev/null)" ]; then
-            echo "无新提交，跳过"
-            exit 0
-          fi
-
-          # 版本级别推导
-          level="none"
-          while IFS= read -r subject; do
-            case "$subject" in
-              *"!:"*|BREAKING*|"breaking"*) level="major" ;;
-            esac
-            if [ "$level" != "major" ]; then
-              case "$subject" in
-                feat*|Feat*) [ "$level" = "none" ] || [ "$level" = "patch" ] && level="minor" ;;
-              esac
-            fi
-            if [ "$level" = "none" ]; then
-              case "$subject" in
-                fix*|perf*|Fix*|"build(deps):"*) level="patch" ;;
-              esac
-            fi
-          done < <(git log --format='%s' "$range" 2>/dev/null)
-
-          if [ "$level" = "none" ]; then
-            echo "无发布项（feat/fix/perf/breaking/build(deps)），不发版"
-            exit 0
-          fi
-
-          # 计算下一版本
-          ver="${base#v}"
-          major="${ver%%.*}"; rest="${ver#*.}"
-          minor="${rest%%.*}"; patch="${rest#*.}"
-          case "$level" in
-            major) major=$((major+1)); minor=0; patch=0 ;;
-            minor) minor=$((minor+1)); patch=0 ;;
-            patch) patch=$((patch+1)) ;;
-          esac
-          if [ "$base" = "v0.0.0" ] && [ "$major" = "0" ]; then
-            minor=1; patch=0
-          fi
-          next="v${major}.${minor}.${patch}"
-
-          if git rev-parse "$next" >/dev/null 2>&1; then
-            echo "$next 已存在，跳过"
-            exit 0
-          fi
-
-          echo "发布 $next（级别 $level，基线 $base）"
-          git tag "$next"
-          git push origin "$next"
-
-          # 预编译二进制：linux/windows/darwin 三平台——
-          # 用户免 Go 环境直接下载即用
-          mkdir -p dist
-          for target in linux/amd64 windows/amd64 darwin/amd64 darwin/arm64; do
-            os="${target%/*}"; arch="${target#*/}"
-            out="dist/mcbot-${os}-${arch}"
-            [ "$os" = "windows" ] && out="${out}.exe"
-            GOWORK=off CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -mod=readonly -buildvcs=true -trimpath \
-              -ldflags="-s -w -X main.releaseVersion=$next" -o "$out" ./cmd/mcbot
-          done
-          gh release create "$next" --generate-notes --title "$next" dist/*
+  summary:
+    name: 汇总本次执行
+    if: always()
+    needs: [plan, validate, preview, publish]
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: 记录各阶段结果
+        env:
+          PLAN: ${{ needs.plan.result }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+          VALIDATE: ${{ needs.validate.result }}
+          PREVIEW: ${{ needs.preview.result }}
+          PUBLISH: ${{ needs.publish.result }}
+        run: |
+          {
+            echo "### mcbot $VERSION"
+            echo "- 目标提交 $REVISION"
+            echo "- 版本规划 $PLAN"
+            echo "- 测试、编译和五平台原生运行 $VALIDATE"
+            echo "- 只读预演 $PREVIEW"
+            echo "- Go 标签和 GitHub Release $PUBLISH"
+            echo "- npm、GitHub Packages 和 GHCR 尚未启用"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -121,7 +121,7 @@ PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `
 
 ## 版本与发布
 
-在 Actions 中手动运行 `release`。合并 PR 和上游 mcproto 发版都不会触发 mcbot 发布。
+在 Actions 中从 `main` 手动运行 `release`。默认 `preview` 只预演，`publish` 通过全部检查后发布，`resume` 需要指定已有标签。合并 PR 和上游 mcproto 发版都不会触发 mcbot 发布。详见[发布决策与中断恢复](docs/distribution.md#手动发布与恢复)。
 
 v0.18.0 提供 Linux amd64、Windows amd64 和 macOS 双架构。带 `manifest.json` 与 `checksums.txt` 的新版发布还提供 Linux arm64，详见[平台映射与离线校验](docs/distribution.md)。
 

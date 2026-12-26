@@ -1,4 +1,4 @@
-// 命令 release 用于构建和离线核验 mcbot 发行文件，仅依赖 Go 标准库。
+// 命令 release 用于构建、离线核验和手动发布 mcbot 发行文件，仅依赖 Go 标准库。
 package main
 
 import (
@@ -21,12 +21,20 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：release build|verify|smoke [参数]")
+		return fmt.Errorf("用法：release plan|build|verify|smoke|deliver [参数]")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	dir := fs.String("dir", "dist", "发行目录")
 	version := fs.String("version", "", "应用版本 vX.Y.Z")
 	revision := fs.String("revision", "", "完整提交号")
+	var mode string
+	if args[0] == "plan" || args[0] == "deliver" {
+		fs.StringVar(&mode, "mode", "preview", "preview 预演、publish 发布或 resume 恢复")
+	}
+	var existing bool
+	if args[0] == "deliver" {
+		fs.BoolVar(&existing, "existing", false, "规划时已存在该标签")
+	}
 	var target string
 	if args[0] == "verify" || args[0] == "smoke" {
 		fs.StringVar(&target, "target", "", "仅校验指定的 GOOS/GOARCH，默认校验全部文件")
@@ -40,6 +48,14 @@ func run(ctx context.Context, args []string) error {
 	var m manifest
 	var err error
 	switch args[0] {
+	case "plan":
+		p, err := plan(ctx, ".", mode, *version, *revision)
+		if err != nil {
+			return err
+		}
+		return p.report(mode)
+	case "deliver":
+		return deliver(ctx, *dir, mode, releasePlan{Version: *version, Revision: *revision, Existing: existing})
 	case "build":
 		m, err = build(ctx, *dir, *version, *revision)
 	case "verify":
