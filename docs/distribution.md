@@ -101,6 +101,23 @@ npm exec --offline --no -- mcbot version --json
 
 GitHub Packages 发布任务应使用关联仓库的工作流身份，单独授予 `packages: write`。当前只读 CI 没有该权限，也不会尝试发布。公共 npm 源的 OIDC 绑定只适用于公共源。
 
+## 真实渠道消费验证
+
+发布后使用维护工具的 `consume` 命令从真实渠道安装固定版本。它在独立工作目录中运行，不读取本地 Go 工作区、npm 用户配置或 Docker 默认凭据，也不会发布、覆盖或删除任何渠道内容。默认验证 GitHub Release、Go 模块和公共 npm。每个渠道单独记录 `passed` 或 `failed`，一个渠道失败时仍继续验证其他渠道，并以非零退出码结束。
+
+```bash
+GOWORK=off go run -mod=readonly ./internal/release consume \
+  -version v0.23.0 \
+  -revision "$(git rev-parse HEAD)" \
+  -previous v0.22.0 \
+  -channels release,go,npm \
+  -report .tmp/consumer-v0.23.0.json
+```
+
+验证内容包括公开 Release 的七项资产、清单依赖和 SHA-256、本机程序版本与 IPC，Go 模块的冷缓存 `go install` 和固定旧版本回退，以及 npm 的项目安装、离线锁文件重装、npx、全局安装、平台归档摘要和 IPC。`-previous` 是可选的旧版本回退检查。报告只保存渠道、来源、版本、检查项和错误摘要，不保存消费目录或凭据。短暂的网络错误、传播中的缺失资产和可恢复的注册表状态最多重查一次，权限错误、配置缺失和校验不符会直接归为永久失败。
+
+GitHub Packages 需要在命令启动前设置具有读取权限的 `GITHUB_PACKAGES_TOKEN`，GHCR 需要显式传入已核对的多架构索引摘要。例如 `-channels github,ghcr -ghcr-digest <64位摘要>`。缺少令牌、摘要或未发布的渠道会单独失败，不会被报告为成功。`all` 会依次验证五个渠道，适合所有渠道已经实际发布的版本。
+
 ## PR 检查与原生运行
 
 [CI](../.github/workflows/ci.yml) 使用 `go.mod` 指定的 Go 版本和 `GOWORK=off`。PR 使用临时版本 `v0.0.0`，只读检出源码，禁用凭据持久化。检查不需要生产凭据、包写入权限或受控服务器。
