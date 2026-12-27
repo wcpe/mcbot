@@ -8,6 +8,16 @@ function load(name) {
   return JSON.parse(execFileSync('yq', ['-o=json', 'explode(.)', file]));
 }
 
+test('Linux 构建所有发行文件，仅 Windows 和 Linux 需要对应系统的运行器', () => {
+  const ci = load('ci');
+  assert.match(ci.jobs.bundle['runs-on'], /^ubuntu-/);
+  const matrix = ci.jobs.native.strategy.matrix.include;
+  assert.deepEqual(matrix.map(p => p.target).sort(), ['linux/amd64', 'linux/arm64', 'windows/amd64']);
+  for (const { runner, target } of matrix) {
+    assert.match(runner, target.startsWith('linux/') ? /^ubuntu-/ : /^windows-/);
+  }
+});
+
 test('所有 PR 和可复用检查保持只读，发布权限按任务白名单逐项核对', () => {
   const ci = load('ci');
   const release = load('release');

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
@@ -156,6 +156,31 @@ test('验签安装保留同名的全部平台版本，逐个核对归档与锁�
   assert.deepEqual([...new Set(reg.requests)], [name]);
 });
 
+// 在隔离注册表按 macOS 目标安装。只核对实际下载、锁文件及程序字节，不启动异平台程序。
+function checkMacPackages(channel, entries) {
+  for (const cpu of ['x64', 'arm64']) {
+    test(`${channel} 选择并校验 macOS ${cpu} 交叉编译版本`, async t => {
+      const reg = await registry(t, entries);
+      const { node, cwd } = sandbox(t, reg.url);
+      await node(npm, 'install', '--save-exact', '--include=optional', '--os=darwin', '--cpu=' + cpu, spec);
+      const alias = `${name}-darwin-${cpu}`;
+      const asset = manifest.assets.find(a => a.goos === 'darwin' && a.goarch === (cpu === 'x64' ? 'amd64' : 'arm64'));
+      assert.ok(asset, '清单缺少 macOS 程序');
+      assert.deepEqual(reg.tarballs.sort(), [version, `${version}-darwin-${cpu}`].sort());
+      assert.deepEqual([...new Set(reg.requests)], [name]);
+      const lock = JSON.parse(readFileSync(join(cwd, 'package-lock.json'))).packages;
+      checkLock(lock, [entries.get(name), entries.get(alias)], reg.url);
+      const file = join(cwd, 'node_modules', alias, asset.file);
+      const data = readFileSync(file);
+      assert.equal(data.length, asset.size);
+      assert.equal(createHash('sha256').update(data).digest('hex'), asset.sha256);
+      if (!win) assert.ok(statSync(file).mode & 0o111, 'macOS 文件缺少执行权限');
+    });
+  }
+}
+
+checkMacPackages('npm', packages);
+
 test('交互式 IPC、参数、错误退出及异常依赖', async t => {
   const reg = await registry(t, packages);
   const { cwd, node, options } = sandbox(t, reg.url);
@@ -209,6 +234,7 @@ test('禁用可选依赖时明确报错', async t => {
 
 if (values.github) {
   const github = archives(resolve(base, values.github), manifest, 'github');
+  checkMacPackages('GitHub Packages', github);
   const template = readFileSync(new URL('../github.npmrc', import.meta.url), 'utf8');
   // 默认源也提供同名同版本的全部包。只要请求落到默认源，哪怕安装成功也不通过。
   for (const mode of ['正常安装', '没有读取权限', '缺少平台包']) {
