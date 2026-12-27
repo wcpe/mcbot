@@ -21,7 +21,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：release plan|build|verify|smoke|deliver [参数]")
+		return fmt.Errorf("用法：release plan|build|verify|smoke|deliver|consume [参数]")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	dir := fs.String("dir", "dist", "发行目录")
@@ -38,6 +38,16 @@ func run(ctx context.Context, args []string) error {
 	var target string
 	if args[0] == "verify" || args[0] == "smoke" {
 		fs.StringVar(&target, "target", "", "仅校验指定的 GOOS/GOARCH，默认校验全部文件")
+	}
+	var channels, repository, previous, report, workDir, npmRegistry, ghcrDigest string
+	if args[0] == "consume" {
+		fs.StringVar(&channels, "channels", "release,go,npm", "要验证的渠道，支持 release,go,npm,github,ghcr,all")
+		fs.StringVar(&repository, "repository", githubRepository, "GitHub 仓库 owner/name")
+		fs.StringVar(&previous, "previous", "", "用于回退验收的旧版本 vX.Y.Z")
+		fs.StringVar(&report, "report", "", "结构化结果文件路径")
+		fs.StringVar(&workDir, "work-dir", "", "独立消费工作目录，省略时使用临时目录")
+		fs.StringVar(&npmRegistry, "npm-registry", "https://registry.npmjs.org/", "npm 注册表地址")
+		fs.StringVar(&ghcrDigest, "ghcr-digest", "", "GHCR 多架构索引的完整 sha256 摘要")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -62,6 +72,12 @@ func run(ctx context.Context, args []string) error {
 		m, err = verify(*dir, target, *version, *revision)
 	case "smoke":
 		return smoke(ctx, *dir, target, *version, *revision)
+	case "consume":
+		return consume(ctx, consumerOptions{
+			Version: *version, Revision: *revision, Channels: channels, Repository: repository,
+			Previous: previous, Report: report, WorkDir: workDir, NPMRegistry: npmRegistry,
+			GHCRDigest: ghcrDigest,
+		})
 	default:
 		return fmt.Errorf("未知命令 %q", args[0])
 	}
