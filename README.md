@@ -25,7 +25,7 @@
 go install github.com/wcpe/mcbot/cmd/mcbot@v0.20.0
 ```
 
-在 Go 应用中调用机器人请看 [Go SDK](docs/installation.md#go-sdk)。[安装指南](docs/installation.md)还提供渠道选择、PATH 排查、升级、回退和卸载步骤。公共 npm、GitHub Packages 和 GHCR 可按[可信发布指南](docs/trusted-publishing.md)分别手动启用。选择包源或[双架构镜像](container/README.md)前先核对该渠道的已发布版本与摘要。
+在 Go 应用中调用机器人请看 [Go SDK](docs/installation.md#go-sdk)。[安装指南](docs/installation.md)还提供渠道选择、PATH 排查、升级、回退和卸载步骤。公共 npm 与 GitHub Packages 统一使用 [`@wcpe/mcbot` 一个包名](docs/distribution.md#npm-cli)，入口自动选择系统对应的版本。两个 npm 源和 GHCR 可按[可信发布指南](docs/trusted-publishing.md)分别手动启用。选择包源或[双架构镜像](container/README.md)前先核对该渠道的已发布版本与摘要。
 
 ## 查询版本
 
@@ -119,7 +119,7 @@ PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `
 
 要验证冷缓存，将 `GOMODCACHE` 和 `GOCACHE` 分别指向两个空的绝对目录，再运行检查。首次运行需能访问已声明的依赖。复用这两个目录再次执行可验证已有缓存路径。
 
-[PR 工作流](.github/workflows/ci.yml)使用只读仓库权限，依次检查格式、静态分析、独立消费、全量和竞态测试，再生成五个平台的候选文件。各平台在对应系统中运行同一批文件，分别报告[编译和运行结果](docs/distribution.md#pr-检查与原生运行)。
+[PR 工作流](.github/workflows/ci.yml)使用只读仓库权限，依次检查格式、静态分析、独立消费、全量和竞态测试，再生成五个平台的候选文件。Windows x64、Linux x64 和 Linux arm64 在对应系统上运行验收。两个 macOS 版本由 Linux 交叉编译，保留下载和包管理器分发，CI 只做[文件与安装选择校验](docs/distribution.md#pr-检查与原生运行)。
 
 ## 版本与发布
 

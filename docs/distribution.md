@@ -31,7 +31,20 @@ bin/release verify -dir dist -version v0.0.0 -revision "$(git rev-parse HEAD)"
 
 ## npm CLI
 
-`@wcpe/mcbot` 是原生 CLI 的启动器。主包通过 `optionalDependencies` 精确依赖五个同版本平台包。包名由上表的 npm os 和 cpu 组成，例如 `@wcpe/mcbot-win32-x64`。npm 仅安装与 Node.js 架构匹配的程序。安装时没有生命周期脚本，不需要本地 Go 工具链。
+公共 npm 和 GitHub Packages 均使用一个包名 `@wcpe/mcbot`。每次发行生成六份归档。用户只安装正式版入口，npm 按当前 Node.js 的系统和架构下载一个原生版本。无需 Go 工具链、安装脚本或额外下载命令。
+
+| 用途 | `@wcpe/mcbot` 的版本 | 发布标签 |
+|---|---|---|
+| 入口 | `X.Y.Z` | `latest` |
+| Linux x64 | `X.Y.Z-linux-x64` | `platform-linux-x64` |
+| Linux arm64 | `X.Y.Z-linux-arm64` | `platform-linux-arm64` |
+| Windows x64 | `X.Y.Z-win32-x64` | `platform-win32-x64` |
+| macOS x64 | `X.Y.Z-darwin-x64` | `platform-darwin-x64` |
+| macOS arm64 | `X.Y.Z-darwin-arm64` | `platform-darwin-arm64` |
+
+入口的 `optionalDependencies` 使用 [npm 别名](https://docs.npmjs.com/cli/v11/using-npm/package-spec/#aliases)。例如 Windows x64 的本地依赖键 `@wcpe/mcbot-win32-x64` 指向 `npm:@wcpe/mcbot@X.Y.Z-win32-x64`。依赖键只决定安装目录。注册表查询、信任配置和来源证明都使用 `@wcpe/mcbot`。入口精确锁定平台版本，避免浮动标签引入其他发行版的文件。
+
+使用旧布局的用户请改装新版入口。项目升级后核对锁文件中别名的 `name` 为 `@wcpe/mcbot`、`version` 含平台后缀，`resolved` 来自目标源。启动器会核对版本、架构、提交、源与程序摘要，并拒绝旧的独立平台包。
 
 ### 维护者本地验证
 
@@ -43,13 +56,13 @@ npm --prefix npm run pack:cli -- --dir dist --registry github --out .tmp/package
 npm --prefix npm test -- --dir dist --packs .tmp/packages/npm --github .tmp/packages/github
 ```
 
-打包调用 `internal/release verify`，可附加 `--version vX.Y.Z --revision <完整提交号>` 绑定目标。不覆盖已有输出目录。检查全部五个平台的文件、摘要和依赖后才调用 `npm pack --offline --ignore-scripts`。生成的主包版本为 `X.Y.Z`，与原生程序返回的 `vX.Y.Z` 对应。
+打包调用 `internal/release verify`，可附加 `--version vX.Y.Z --revision <完整提交号>` 绑定目标。不覆盖已有输出目录。检查全部五个平台的文件、摘要和依赖后才调用 `npm pack --offline --ignore-scripts`。入口文件为 `wcpe-mcbot-X.Y.Z.tgz`，平台文件为 `wcpe-mcbot-X.Y.Z-<os>-<cpu>.tgz`，原生程序返回 `vX.Y.Z`。
 
 `--registry` 只接受 `npm`（默认）或 `github`。前者在包内声明公共 npm 源和公开访问级别，后者声明 `https://npm.pkg.github.com/`，包关联 `wcpe/mcbot`。两套包的注册表元数据不同，应分别计算包摘要。内部原生文件必须与同一份清单逐字节一致。只验公共源时可省略第二条命令和测试参数 `--github`。
 
 ### 安装与运行
 
-以下命令要求目标注册表已提供主包和对应平台包。公共源发布需先完成[逐包绑定和预演](trusted-publishing.md)，`X.Y.Z` 应替换为所选注册表实际可用的版本。
+以下命令要求目标注册表已提供正式入口和对应平台版本。公共源发布需先完成[单包绑定和预演](trusted-publishing.md)，`X.Y.Z` 应替换为所选注册表实际可用的版本。
 
 ```sh
 npm install -g @wcpe/mcbot@X.Y.Z
@@ -67,7 +80,7 @@ npx --yes @wcpe/mcbot@X.Y.Z version --json
 
 ### GitHub Packages
 
-手动工作流支持独立启用[GitHub Packages 发布](trusted-publishing.md#github-发布身份与可见性)。运行真实源命令前，先确认主包和五个平台包均可从该源读取。
+手动工作流支持独立启用[GitHub Packages 发布](trusted-publishing.md#github-发布身份与可见性)。运行真实源命令前，先确认入口和五个平台版本均可从该源读取。
 
 在独立消费项目中，将[配置模板](../npm/github.npmrc)的两行合并到项目根目录的 `.npmrc`。保留环境变量占位符，不要将真实凭据写进文件。此映射影响项目内所有 `@wcpe` 包，其余作用域继续使用原来的源。请在项目内安装，`npm install -g` 不读取[项目级配置](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc/#per-project-config-file)，可能从其他源安装同名包。无需修改用户全局设置。
 
@@ -84,7 +97,7 @@ npm install --save-exact --include=optional @wcpe/mcbot@X.Y.Z
 npm exec --offline --no -- mcbot version --json
 ```
 
-核对第一条命令输出为 `https://npm.pkg.github.com/`，再安装。切换源时使用独立项目和缓存，检查锁文件中主包与平台包的 `resolved`，避免复用另一注册表的地址。若遇到 401/403，先核对读权限和包可见性。npm 可能跳过不可用的可选依赖，必须运行最后一条版本查询，并核对修订和平台。启动器拒绝目标注册表不同的依赖，实际来源还需用锁文件或请求记录确认。
+核对第一条命令输出为 `https://npm.pkg.github.com/`，再安装。切换源时使用独立项目和缓存，检查锁文件中入口与平台版本的 `resolved`，避免复用另一注册表的地址。若遇到 401/403，先核对读权限和包可见性。npm 可能跳过不可用的可选依赖，必须运行最后一条版本查询，并核对修订和平台。启动器拒绝目标注册表不同的依赖，实际来源还需用锁文件或请求记录确认。
 
 GitHub Packages 发布任务应使用关联仓库的工作流身份，单独授予 `packages: write`。当前只读 CI 没有该权限，也不会尝试发布。公共 npm 源的 OIDC 绑定只适用于公共源。
 
@@ -93,9 +106,9 @@ GitHub Packages 发布任务应使用关联仓库的工作流身份，单独授�
 [CI](../.github/workflows/ci.yml) 使用 `go.mod` 指定的 Go 版本和 `GOWORK=off`。PR 使用临时版本 `v0.0.0`，只读检出源码，禁用凭据持久化。检查不需要生产凭据、包写入权限或受控服务器。
 
 1. 在 Linux amd64 检查受控 Go 文件的 `gofmt`、`go vet`、[独立构建与全量测试](../README.md#独立构建检查)，再执行 `go test -mod=readonly -race -count=1 ./...`。本地复现格式检查时使用 LF 检出。
-2. 生成五个平台的候选文件，核对清单与 `sha256sum`，在副本中损坏一个程序并确认校验失败。该任务只报告交叉编译与静态校验。
-3. 五个[托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)按本次运行的产物 ID 下载同一批文件，分别校验本机程序，运行 `version --json`，向 `-ipc` 发送 `ping`、`quit`，核对 `ready`、`pong` 和正常退出。平台不匹配或超时均失败。Linux amd64 在第一步执行[竞态检测](https://go.dev/doc/articles/race_detector)，其余四个平台分别在本机执行同一条竞态检测命令。
-4. Linux 打包任务复用同一份发行目录，另存 npm 压缩包。五个平台按独立的产物 ID 下载这些包，在本地只读注册表验证全局安装、项目内安装、npx、进程退出和缺失依赖。测试不需要 npm 账号或发布权限。
+2. 由 Linux amd64 生成五个平台的候选文件，核对清单、目标架构、嵌入的 Go 构建信息与 `sha256sum`。在副本中损坏一个程序并确认校验失败。macOS x64 和 arm64 保留交叉编译文件，CI 不申请 macOS 运行器。
+3. Windows amd64、Linux amd64 和 Linux arm64 三个[托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)按本次运行的产物 ID 下载同一批文件，分别校验本机程序，运行 `version --json`，向 `-ipc` 发送 `ping`、`quit`，核对 `ready`、`pong` 和正常退出。平台不匹配或超时均失败。Linux amd64 在第一步执行[竞态检测](https://go.dev/doc/articles/race_detector)，另两个平台分别在本机执行同一条竞态检测命令。
+4. Linux 打包任务复用同一份发行目录，另存 npm 压缩包。三个运行器按本次产物 ID 下载这些包，在本地只读注册表验证全局安装、项目内安装、锁文件重装、npx、进程退出和缺失依赖，同时检查验签安装能保留全部六个版本。两个源还用 npm 的 `--os=darwin` 和 `--cpu` 指定架构，核对实际下载的入口与平台归档、锁文件、文件大小和 SHA-256。Linux 上同时检查执行位。这些静态检查不覆盖 macOS 上的启动、IPC 或竞态行为。测试不需要 npm 账号或发布权限。
 5. 从同一份发行目录生成[多架构 OCI 归档](../container/README.md)，由两台 Linux 运行器按产物 ID 获取。各自按同一个索引摘要启动本机架构，核对文件、进程退出和标准流。验证使用本地镜像，发布后拉取需另行记录。
 
 仅在可信的候选文件上使用 `smoke`。例如在 Linux amd64 上执行以下命令。
@@ -142,7 +155,7 @@ GOWORK=off go run -mod=readonly ./internal/release plan -mode preview
 ```
 
 1. 只扫描主线正式版本及其后的提交。无交付项时记录跳过原因。只有 `build(deps)` 时递增补丁号，只有 `chore(deps)` 时跳过。首次发布从 `v0.1.0` 起，破坏性改动从 `v1.0.0` 起。已有同提交的多个稳定标签时需明确指定恢复对象。
-2. 共用只读 CI 的测试、构建和五平台原生验证。版本只推导一次。校验完成后按本次工作流的产物 ID 取回文件，使用触发提交上的维护工具复核完整目录、目标提交和版本。上游任务失败时没有写入任务。
+2. 共用只读 CI 的五平台构建与校验、Windows 和 Linux 的运行验收。版本只推导一次。校验完成后按本次工作流的产物 ID 取回文件，使用触发提交上的维护工具复核完整目录、目标提交和版本。上游任务失败时没有写入任务。
 3. 只给 GitHub Release 发布和恢复任务 `contents: write`。核对远端主线与轻量标签，逐项确认已有 Release、草稿及资产。新版本先创建 Go 模块标签，再创建带目标提交和清单 SHA-256 的草稿。此时 Go 标签已可见，中断时保留原标签。
 4. 先上传清单与校验文件，再上传程序。每次上传都核对返回的长度与摘要。重新读取全部七个文件，确认无误后才公开草稿，最后再次读取公开结果。工作流摘要列出目标提交、版本映射、待补文件、上传进度与各阶段状态。
 5. 失败后先查工作流摘要。尚无标签时使用 `publish`。已有标签时使用 `resume`，包括只创建标签、草稿部分上传、文件已齐但尚未公开、公开后缺少个别资产等情形。对同名文件只允许摘要与长度完全一致。重建内容变化、来源不明、标签移动、缺少服务端摘要、未完成的上传和不可变版本缺失文件都会停止。保留现状调查，不自动删除、移动或覆盖。

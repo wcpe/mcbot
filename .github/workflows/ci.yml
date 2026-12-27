@@ -14,7 +14,7 @@ on:
         type: string
     outputs:
       artifact-id:
-        description: 同一运行内已通过验证的五平台文件
+        description: 经清单校验的五平台文件，macOS 仅交叉编译
         value: ${{ jobs.bundle.outputs.artifact-id }}
       npm-artifact-id:
         description: 与原生文件对应且经过安装测试的双源包
@@ -185,6 +185,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # 两个 macOS 目标由 Linux 交叉编译并核对归档，发布不依赖 macOS 托管运行器。
   native:
     name: 原生执行 ${{ matrix.target }}
     needs: bundle
@@ -197,8 +198,6 @@ jobs:
           - { runner: ubuntu-24.04, target: linux/amd64 }
           - { runner: ubuntu-24.04-arm, target: linux/arm64 }
           - { runner: windows-2025, target: windows/amd64 }
-          - { runner: macos-15-intel, target: darwin/amd64 }
-          - { runner: macos-15, target: darwin/arm64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -230,7 +229,7 @@ jobs:
           digest-mismatch: error
           path: .tmp/packages
       - *channel-tools
-      - name: 在隔离注册表验证双源安装与 CLI 行为
+      - name: 验证双源的本机安装与 CLI 行为，静态核对 macOS 包
         shell: bash
         run: npm --prefix "$CHANNEL_ROOT/npm" test -- --dir dist --packs .tmp/packages/npm --github .tmp/packages/github
       - if: runner.os == 'Linux'

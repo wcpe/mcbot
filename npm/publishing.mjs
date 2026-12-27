@@ -1,6 +1,8 @@
 import { createHash, X509Certificate } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { aliasSpec, layout, main } from './layout.mjs';
 
-export const main = '@wcpe/mcbot';
+export { main };
 export const source = 'https://github.com/wcpe/mcbot';
 export const registry = 'https://registry.npmjs.org/';
 export const githubRegistry = 'https://npm.pkg.github.com/';
@@ -10,6 +12,7 @@ const predicate = 'https://slsa.dev/provenance/v1';
 
 // 只将固定诊断和本地已验证的对象名称写入日志，避免透传 npm 错误和服务端响应。
 export class ChannelError extends Error {}
+export class RegistryPending extends ChannelError {}
 
 export function requireMatch(value, message) {
   if (!value) throw new ChannelError(message);
@@ -35,6 +38,8 @@ export function checkVersion(entry, remote, url = registry) {
   const spec = `${pkg.name}@${pkg.version}`;
   requireMatch(remote?.name === pkg.name && remote.version === pkg.version &&
     remote.mcbot?.revision === pkg.mcbot.revision && remote.repository?.url === pkg.repository.url &&
+    isDeepStrictEqual(remote.os, pkg.os) && isDeepStrictEqual(remote.cpu, pkg.cpu) &&
+    isDeepStrictEqual(remote.optionalDependencies, pkg.optionalDependencies) &&
     remote.dist?.integrity === integrity && remote.dist.tarball?.startsWith(url),
   `${spec} 注册表版本、仓库、修订或归档摘要冲突`);
   // GitHub npm 源的归档由 GitHub Artifact Attestations 覆盖，不能假定它提供 npmjs 证明。
@@ -72,7 +77,8 @@ export function checkAudit(entries, audit) {
     Array.isArray(audit.verified), 'npm 签名校验未通过');
   for (const entry of entries) {
     const { name, version } = entry.pkg;
-    const result = audit.verified.find(v => v.name === name && v.version === version && v.registry === registry);
+    const matches = audit.verified.filter(v => v.name === name && v.version === version && v.registry === registry);
+    const result = matches.length === 1 && matches[0].location === `node_modules/${entry.alias}` ? matches[0] : null;
     const proofs = result?.attestationBundles?.filter(b => b.predicateType === predicate);
     requireMatch(proofs?.length === 1, `${name}@${version} 缺少唯一的已验证来源证明`);
     const { verificationMaterial: material, dsseEnvelope } = proofs[0].bundle;
@@ -85,67 +91,119 @@ export function checkAudit(entries, audit) {
   }
 }
 
-function checkLatest(name, latest, version) {
+function checkLatest(name, latest, version, tag = 'latest') {
   if (latest === undefined) return;
   // 候选版本始终是正式版。同一核心版本的预发布版更低，构建元数据不改变优先级。
   const match = typeof latest === 'string' &&
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(latest);
-  requireMatch(match, `${name} 无法确认 latest 的版本，停止发布`);
+  requireMatch(match, `${name} 无法确认 ${tag} 的版本，停止发布`);
   const candidate = version.split('.').map(BigInt);
   for (const [i, value] of candidate.entries()) {
     const current = BigInt(match[i + 1]);
-    requireMatch(current <= value, `${name} 不能回退 latest`);
+    requireMatch(current <= value, `${name} 不能回退 ${tag}`);
     if (current < value) return;
   }
 }
 
-// 先读全套，再按清单顺序补缺。即使上次中断在主包之前，也须重新核验五个真实的下载结果。
+// 归档版本不可变，标签可以被单独移动。恢复时不能仅凭归档存在就继续更新入口。
+function checkPlatformTag(entry, metadata) {
+  requireMatch(metadata['dist-tags']?.[entry.tag] === entry.pkg.version,
+    `${main} 标签 ${entry.tag} 缺失或发生变化，请核对后恢复`);
+}
+
+// 注册表中只有一份版本表。按别名索引本地文件，按真实版本查远端，禁止只按包名去重。
 export async function reconcile(entries, mode, client) {
-  const packages = [...entries.values()];
   const wrapper = entries.get(main);
-  const platforms = packages.filter(e => e !== wrapper);
-  requireMatch(wrapper && platforms.length === 5 && ['preview', 'publish', 'verify'].includes(mode),
-    '要求完整的五个平台包、主包和有效执行模式');
+  const platforms = [...entries.values()].filter(e => e !== wrapper);
+  const release = wrapper?.pkg?.version;
+  requireMatch(/^\d+\.\d+\.\d+$/.test(release) && platforms.length === 5 &&
+    ['preview', 'publish', 'verify'].includes(mode), '要求完整的五个平台版本、入口和有效执行模式');
   const ordered = [...platforms, wrapper];
-  const missing = new Set();
-  const unseen = [];
   for (const entry of ordered) {
-    const { name, version } = entry.pkg;
-    const metadata = await client.read(name);
-    const remote = metadata?.versions?.[version];
+    const { alias, tag, pkg } = entry;
+    const target = entry === wrapper ? '' : `${pkg.os?.[0]}-${pkg.cpu?.[0]}`;
+    const expected = layout(release, target);
+    requireMatch(entries.get(alias) === entry && alias === expected.alias && tag === expected.tag &&
+      pkg.name === main && pkg.version === expected.version &&
+      (entry === wrapper || wrapper.pkg.optionalDependencies?.[alias] === aliasSpec(pkg.version)),
+    `${main} 的入口、平台版本或发布标签不匹配`);
+  }
+
+  const metadata = await client.read(main);
+  requireMatch(metadata || client.allowNew, `${main} 尚不可见，请核对作用域和首次建包`);
+  const repo = metadata?.repository?.url;
+  requireMatch(!repo || repo === wrapper.pkg.repository.url, `${main} 已关联其他仓库`);
+  const latest = metadata?.['dist-tags']?.latest;
+  const missing = new Set();
+  for (const entry of ordered) {
+    const { version } = entry.pkg;
+    const remote = metadata?.versions[version];
     if (remote) {
       client.validate(entry, remote);
     } else {
-      if (!metadata && !client.allowNew) unseen.push(name);
-      const existing = metadata?.repository?.url;
-      requireMatch(!existing || existing === entry.pkg.repository.url, `${name} 已关联其他仓库`);
-      requireMatch(mode !== 'verify', `${name}@${version} 尚未发布`);
-      checkLatest(name, metadata?.['dist-tags']?.latest, version);
+      requireMatch(mode !== 'verify', `${main}@${version} 尚未发布`);
       missing.add(entry);
     }
-    console.log(`- ${name}@${version} ${remote ? '已有相同内容' : '待补'} ${entry.integrity}`);
+    console.log(`- ${main}@${version} ${remote ? '已有相同内容' : '待补'} ${entry.integrity}`);
   }
-  requireMatch(!unseen.length, unseen.join('、') + ' 尚不可见，请核对作用域和首次建包');
-  requireMatch(!missing.size || missing.has(wrapper), '主包已存在但平台包不完整，停止发布');
+  if (missing.size) {
+    requireMatch(missing.has(wrapper), '入口已存在但平台版本不完整，停止发布');
+    checkLatest(main, latest, release);
+    for (const entry of platforms) {
+      if (missing.has(entry)) checkLatest(main, metadata?.['dist-tags']?.[entry.tag], release, entry.tag);
+    }
+  } else if (mode !== 'preview') {
+    requireMatch(latest === release, `${main} 入口已存在但 latest 不符，请核对后手动处理`);
+  }
+  // 历史版本预演允许当前标签已前移。补发或验收当前版本则必须核对所有已存在的平台标签。
+  if (mode !== 'preview' || missing.size || latest === release) {
+    for (const entry of platforms) {
+      if (!missing.has(entry)) checkPlatformTag(entry, metadata);
+    }
+  }
+  async function verify(list) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await client.verify(list);
+      } catch (error) {
+        if (!(error instanceof RegistryPending) || mode !== 'publish' || attempt >= 11) throw error;
+        await client.wait(attempt + 1);
+      }
+    }
+  }
   const existing = ordered.filter(e => !missing.has(e));
-  if (existing.length) await client.verify(existing);
+  if (existing.length) await verify(existing);
   if (mode !== 'publish' || !missing.size) return;
 
   async function publish(entry) {
-    const { name, version } = entry.pkg;
+    const { version } = entry.pkg;
     await client.publish(entry);
-    // 写请求只执行一次。传播延迟只重读，不能把网络中断当成未发布。
-    for (let i = 0; i < 6; i++) {
+    // 写入只做一次。等待版本表与标签同步时，只重复读操作。
+    for (let i = 0; i < 10; i++) {
       if (i) await client.wait(i);
-      const remote = (await client.read(name))?.versions?.[version];
+      const current = await client.read(main);
+      if (!current) continue;
+      const tags = current['dist-tags'] ?? {};
+      if (entry !== wrapper) {
+        requireMatch(tags.latest === latest, '发布平台版本期间 latest 变化，停止发布入口');
+      }
+      const remote = current.versions[version];
       if (!remote) continue;
       client.validate(entry, remote);
-      return;
+      if (tags[entry.tag] === version) return;
     }
-    throw new ChannelError(`${name}@${version} 尚不可见，请检查后恢复`);
+    throw new ChannelError(`${main}@${version} 或标签 ${entry.tag} 尚不可见，请检查后恢复`);
   }
-  for (const item of platforms) if (missing.has(item)) await publish(item);
-  await client.verify(platforms);
+  for (const entry of platforms) if (missing.has(entry)) await publish(entry);
+  // 恢复期间还可能有新的发布，不能凭之前的快照覆盖更新的入口。
+  await verify(platforms);
+  const current = await client.read(main);
+  requireMatch(current && current['dist-tags']?.latest === latest && !current.versions[release],
+    '发布入口前版本或 latest 变化，请重新预检');
+  for (const entry of platforms) {
+    client.validate(entry, current.versions[entry.pkg.version]);
+    checkPlatformTag(entry, current);
+  }
   await publish(wrapper);
-  await client.verify([wrapper]);
+  await verify([wrapper]);
 }

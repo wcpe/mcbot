@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { parseArgs, promisify } from 'node:util';
-import { checkInstallation } from '../client.mjs';
+import { checkInstallation, checkLock, installArgs } from '../client.mjs';
 import { archives } from '../archives.mjs';
 import { registry } from './registry.mjs';
 
@@ -22,7 +22,9 @@ const manifest = JSON.parse(readFileSync(resolve(base, values.dir, 'manifest.jso
 const version = manifest.version.slice(1);
 const name = '@wcpe/mcbot';
 const spec = `${name}@${version}`;
-const platform = `${name}-${process.platform}-${process.arch}`;
+const target = `${process.platform}-${process.arch}`;
+const platform = `${name}-${target}`;
+const nativeVersion = `${version}-${target}`;
 const npm = process.env.npm_execpath;
 const npx = join(dirname(npm), 'npx-cli.js');
 const win = process.platform === 'win32';
@@ -107,10 +109,77 @@ test('固定版本全局安装、项目内安装和 npx 从三个冷缓存启动
             { ...options, env: { ...options.env, PATH: [bin, dirname(process.execPath)].join(';') } })
           : await exec(cmd, ['version', '--json'], options));
       }
-      assert.deepEqual(reg.tarballs.sort(), [name, platform].sort());
+      assert.deepEqual(reg.tarballs.sort(), [version, nativeVersion].sort());
+      assert.deepEqual([...new Set(reg.requests)], [name]);
+      if (mode === 'local') {
+        reg.tarballs.length = 0;
+        await node(npm, 'ci', '--cache', join(cwd, 'ci-cache'));
+        checkInstallation(cwd, packages, manifest, reg.url);
+        assert.deepEqual(reg.tarballs.sort(), [version, nativeVersion].sort());
+      }
     });
   }
 });
+
+test('默认入口与别名锁定同源完整版本，升级不会把平台版本当作入口', async t => {
+  const reg = await registry(t, packages);
+  const { node, cwd } = sandbox(t, reg.url);
+  await node(npm, 'install', '--save-exact', name);
+  await node(npm, 'update', name, '--prefer-online');
+  checkInstallation(cwd, packages, manifest, reg.url);
+  assert.deepEqual([...new Set(reg.requests)], [name]);
+  const lock = JSON.parse(readFileSync(join(cwd, 'package-lock.json'))).packages;
+  for (const [alias, { pkg }] of packages) {
+    const item = lock['node_modules/' + alias];
+    assert.equal(pkg.name, name);
+    assert.equal(item.name ?? alias, name);
+    assert.equal(item.version, alias === name ? version : version + alias.slice(name.length));
+  }
+});
+
+test('验签安装保留同名的全部平台版本，逐个核对归档与锁记录', async t => {
+  const reg = await registry(t, packages);
+  const list = [...packages.values()];
+  for (const entries of [list.slice(0, -1), list]) {
+    reg.tarballs.length = 0;
+    const { cwd, node } = sandbox(t, reg.url);
+    await node(npm, ...installArgs(entries, true));
+    const lock = JSON.parse(readFileSync(join(cwd, 'package-lock.json'))).packages;
+    checkLock(lock, entries, reg.url);
+    assert.deepEqual(reg.tarballs.sort(), entries.map(e => e.pkg.version).sort());
+    for (const { alias, pkg } of entries) {
+      const installed = JSON.parse(readFileSync(join(cwd, 'node_modules', alias, 'package.json')));
+      assert.equal(installed.name, name);
+      assert.equal(installed.version, pkg.version);
+    }
+  }
+  assert.deepEqual([...new Set(reg.requests)], [name]);
+});
+
+// 在隔离注册表按 macOS 目标安装。只核对实际下载、锁文件及程序字节，不启动异平台程序。
+function checkMacPackages(channel, entries) {
+  for (const cpu of ['x64', 'arm64']) {
+    test(`${channel} 选择并校验 macOS ${cpu} 交叉编译版本`, async t => {
+      const reg = await registry(t, entries);
+      const { node, cwd } = sandbox(t, reg.url);
+      await node(npm, 'install', '--save-exact', '--include=optional', '--os=darwin', '--cpu=' + cpu, spec);
+      const alias = `${name}-darwin-${cpu}`;
+      const asset = manifest.assets.find(a => a.goos === 'darwin' && a.goarch === (cpu === 'x64' ? 'amd64' : 'arm64'));
+      assert.ok(asset, '清单缺少 macOS 程序');
+      assert.deepEqual(reg.tarballs.sort(), [version, `${version}-darwin-${cpu}`].sort());
+      assert.deepEqual([...new Set(reg.requests)], [name]);
+      const lock = JSON.parse(readFileSync(join(cwd, 'package-lock.json'))).packages;
+      checkLock(lock, [entries.get(name), entries.get(alias)], reg.url);
+      const file = join(cwd, 'node_modules', alias, asset.file);
+      const data = readFileSync(file);
+      assert.equal(data.length, asset.size);
+      assert.equal(createHash('sha256').update(data).digest('hex'), asset.sha256);
+      if (!win) assert.ok(statSync(file).mode & 0o111, 'macOS 文件缺少执行权限');
+    });
+  }
+}
+
+checkMacPackages('npm', packages);
 
 test('交互式 IPC、参数、错误退出及异常依赖', async t => {
   const reg = await registry(t, packages);
@@ -130,10 +199,15 @@ test('交互式 IPC、参数、错误退出及异常依赖', async t => {
   const dir = join(cwd, 'node_modules', platform);
   const metadata = join(dir, 'package.json');
   const pkg = JSON.parse(readFileSync(metadata));
-  writeFileSync(metadata, JSON.stringify({ ...pkg, version: '0.0.1-invalid' }));
-  await assert.rejects(node(cli, '--version'), /版本或修订不匹配/);
-  writeFileSync(metadata, JSON.stringify({ ...pkg, mcbot: { revision: 'other' } }));
-  await assert.rejects(node(cli, '--version'), /版本或修订不匹配/);
+  assert.equal(pkg.name, name);
+  assert.equal(pkg.version, nativeVersion);
+  for (const change of [
+    { name: platform }, { name: platform, version }, { version }, { version: version + '-wrong-cpu' },
+    { os: ['other'] }, { cpu: ['other'] }, { mcbot: { revision: 'other' } },
+  ]) {
+    writeFileSync(metadata, JSON.stringify({ ...pkg, ...change }));
+    await assert.rejects(node(cli, '--version'), /版本或修订不匹配/);
+  }
   writeFileSync(metadata, JSON.stringify(pkg));
   const file = join(dir, pkg.files[0]);
   const data = readFileSync(file);
@@ -160,6 +234,7 @@ test('禁用可选依赖时明确报错', async t => {
 
 if (values.github) {
   const github = archives(resolve(base, values.github), manifest, 'github');
+  checkMacPackages('GitHub Packages', github);
   const template = readFileSync(new URL('../github.npmrc', import.meta.url), 'utf8');
   // 默认源也提供同名同版本的全部包。只要请求落到默认源，哪怕安装成功也不通过。
   for (const mode of ['正常安装', '没有读取权限', '缺少平台包']) {
@@ -185,12 +260,14 @@ if (values.github) {
         const cli = join(cwd, 'node_modules', name, 'cli.cjs');
         if (mode === '缺少平台包') {
           // npm 允许丢弃安装失败的可选依赖，启动器必须明确拒绝。
-          assert.ok(selected.requests.includes(platform));
+          assert.deepEqual([...new Set(selected.requests)], [name]);
+          assert.ok(!selected.tarballs.includes(nativeVersion));
           await assert.rejects(node(cli, '--version'), e =>
             e.code === 1 && e.stderr.includes(platform) && e.stderr.includes('read:packages'));
         } else {
           checkVersion(await node(npm, 'exec', '--offline', '--no', '--', 'mcbot', 'version', '--json'));
-          assert.deepEqual(selected.tarballs.sort(), [name, platform].sort());
+          assert.deepEqual(selected.tarballs.sort(), [version, nativeVersion].sort());
+          assert.deepEqual([...new Set(selected.requests)], [name]);
           checkInstallation(cwd, github, manifest, selected.url);
           const lock = JSON.parse(readFileSync(join(cwd, 'package-lock.json')));
           for (const [key, entry] of Object.entries(lock.packages)) {

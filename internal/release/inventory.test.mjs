@@ -18,14 +18,18 @@ const manifest = {
 const files = new Map(manifest.assets.map(a => [a.file, a.sha256]));
 for (const name of ['checksums.txt', 'manifest.json']) files.set(name, sha256(name));
 const packages = new Map();
-function add(name, extra) {
-  packages.set(name, {
-    file: name.replace('@wcpe/', 'wcpe-') + '-1.2.3.tgz', data: Buffer.from(name),
-    pkg: { name, version: '1.2.3', publishConfig: { registry: githubRegistry }, ...extra },
+function add(target, extra) {
+  const suffix = target ? '-' + target : '';
+  const version = '1.2.3' + suffix;
+  packages.set(main + suffix, {
+    file: 'wcpe-mcbot-' + version + '.tgz', data: Buffer.from(version),
+    pkg: { name: main, version, publishConfig: { registry: githubRegistry }, ...extra },
   });
 }
-for (const { file } of manifest.assets) add('@wcpe/' + file, { files: [file] });
-add(main, { optionalDependencies: Object.fromEntries([...packages.keys()].map(k => [k, '1.2.3'])) });
+const targets = ['linux-x64', 'linux-arm64', 'win32-x64', 'darwin-x64', 'darwin-arm64'];
+for (const [i, { file }] of manifest.assets.entries()) add(targets[i], { files: [file] });
+add('', { optionalDependencies: Object.fromEntries(targets.map(target =>
+  [main + '-' + target, 'npm:' + main + '@1.2.3-' + target])) });
 const digest = 'sha256:' + sha256('OCI');
 const data = inventory(manifest, files, packages, digest);
 
@@ -63,10 +67,15 @@ test('物料清单覆盖发行文件、平台包与多架构索引，精确列�
     for (const id of links.get(name)) assert.ok(components.has(id));
   }
   assert.deepEqual(links.get(imageName), ['mcbot-linux-amd64', 'mcbot-linux-arm64']);
-  for (const a of manifest.assets) {
+  const entry = packages.get(main).file;
+  assert.deepEqual(links.get(entry), targets.map(t => 'wcpe-mcbot-1.2.3-' + t + '.tgz'));
+  assert.equal(components.get(entry).purl, 'pkg:npm/%40wcpe/mcbot@1.2.3');
+  for (const [i, a] of manifest.assets.entries()) {
     const dep = links.get(a.file).map(id => components.get(id)).find(c => c.name === module);
     assert.equal(dep.version, protocol);
-    assert.deepEqual(links.get('wcpe-' + a.file + '-1.2.3.tgz'), [a.file]);
+    const file = 'wcpe-mcbot-1.2.3-' + targets[i] + '.tgz';
+    assert.deepEqual(links.get(file), [a.file]);
+    assert.equal(components.get(file).purl, 'pkg:npm/%40wcpe/mcbot@1.2.3-' + targets[i]);
   }
   assert.deepEqual(inventory(manifest, files, packages, digest), data);
   assert.throws(() => inventory({ ...manifest, mcprotoVersion: 'v0.1.0' }, files, packages, digest), /mcproto/);
