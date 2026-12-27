@@ -25,6 +25,8 @@ env:
   # PR 使用临时版本，手动发布复用同一套检查和产物。
   VERSION: ${{ inputs.version || 'v0.0.0' }}
   REVISION: ${{ inputs.revision || github.sha }}
+  # 旧标签可能早于打包脚本。恢复时只从触发提交取渠道工具，发行文件仍由目标提交生成。
+  CHANNEL_ROOT: ${{ inputs.revision && inputs.revision != github.sha && '.tmp/channel-tools' || '.' }}
 
 jobs:
   quality:
@@ -64,6 +66,7 @@ jobs:
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       npm-artifact-id: ${{ steps.npm-upload.outputs.artifact-id }}
+      image-artifact-id: ${{ steps.image-upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,11 +102,23 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - &channel-tools
+        name: 恢复旧版时取本次工作流对应的渠道工具
+        if: env.CHANNEL_ROOT != '.'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: ${{ env.CHANNEL_ROOT }}
+          persist-credentials: false
+          sparse-checkout: |
+            container
+            internal/release
+            npm
       - name: 用同一份原生文件离线打包 npm 和 GitHub Packages
         shell: bash
         run: |
           for registry in npm github; do
-            npm --prefix npm run pack:cli -- --dir dist --out "$RUNNER_TEMP/mcbot-packages/$registry" \
+            npm --prefix "$CHANNEL_ROOT/npm" run pack:cli -- --dir dist --out "$RUNNER_TEMP/mcbot-packages/$registry" \
               --registry "$registry" --version "$VERSION" --revision "$REVISION"
           done
       - name: 保存供原生安装测试使用的 npm 包
@@ -112,6 +127,23 @@ jobs:
         with:
           name: packages-${{ env.REVISION }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mcbot-packages/
+          retention-days: 7
+          if-no-files-found: error
+      # 两台 Linux 运行器需要能导入同一份多架构索引，不能分别重建镜像。
+      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with: &docker
+          version: v29.7.2
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+      - name: 复用发行程序生成本地双架构 OCI 归档
+        shell: bash
+        working-directory: ${{ env.CHANNEL_ROOT }}
+        run: bash container/build.sh "$GITHUB_WORKSPACE/dist" "$RUNNER_TEMP/mcbot-image" "$VERSION" "$REVISION"
+      - name: 保存供原生容器测试使用的归档和摘要
+        id: image-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ env.REVISION }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mcbot-image/
           retention-days: 7
           if-no-files-found: error
 
@@ -159,9 +191,27 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
           path: .tmp/packages
+      - *channel-tools
       - name: 在隔离注册表验证双源安装与 CLI 行为
         shell: bash
-        run: npm --prefix npm test -- --dir dist --packs .tmp/packages/npm --github .tmp/packages/github
+        run: npm --prefix "$CHANNEL_ROOT/npm" test -- --dir dist --packs .tmp/packages/npm --github .tmp/packages/github
+      - if: runner.os == 'Linux'
+        uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with: *docker
+      - if: runner.os == 'Linux'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.bundle.outputs.image-artifact-id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: .tmp/image
+      - name: 按镜像摘要验证原生文件、IPC 和终止信号
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: ${{ env.CHANNEL_ROOT }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash container/smoke.sh "$GITHUB_WORKSPACE/dist" "$GITHUB_WORKSPACE/.tmp/image" "$TARGET"
       # Linux amd64 已在 quality 完成全量竞态检测。
       - name: 本机全量竞态检测
         if: matrix.target != 'linux/amd64'
