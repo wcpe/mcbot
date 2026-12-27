@@ -198,6 +198,6 @@ export function checkInstallation(cwd, packages, manifest, url) {
     info.revision === manifest.revision && info.mcprotoVersion === manifest.mcprotoVersion &&
     info.build === 'release', '主包安装后的版本或依赖不符');
   const events = run(['-ipc'], '{"cmd":"ping"}\n{"cmd":"quit"}\n').trim().split(/\r?\n/);
-  requireMatch(events.map(line => JSON.parse(line).event).join(',') === 'ready,pong', '主包 IPC 未通过');
+  requireMatch(events.map(line => JSON.parse(line).event).join(',') === 'ready,pong,exiting', '主包 IPC 未通过');
   console.log(`- ${url} ${main}@${wrapper.pkg.version} ${native.alias} 全新安装和 IPC 通过`);
 }
