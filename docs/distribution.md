@@ -1,5 +1,7 @@
 # 发行文件与离线校验
 
+只安装一个平台时，直接按[安装与回退指南](installation.md)核对三份文件。下文面向需要构建、打包或验证整套发行资产的维护者。
+
 带版本化清单的发行包在同一目录提供五个原生程序和两个元数据文件。v0.18.0 及更早版本仍以各自的 GitHub Release 为准，不会补写旧资产。
 
 | Go 目标 | npm os / cpu | 固定文件名 |
@@ -94,6 +96,7 @@ GitHub Packages 发布任务应使用关联仓库的工作流身份，单独授�
 2. 生成五个平台的候选文件，核对清单与 `sha256sum`，在副本中损坏一个程序并确认校验失败。该任务只报告交叉编译与静态校验。
 3. 五个[托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)按本次运行的产物 ID 下载同一批文件，分别校验本机程序，运行 `version --json`，向 `-ipc` 发送 `ping`、`quit`，核对 `ready`、`pong` 和正常退出。平台不匹配或超时均失败。Linux amd64 在第一步执行[竞态检测](https://go.dev/doc/articles/race_detector)，其余四个平台分别在本机执行同一条竞态检测命令。
 4. Linux 打包任务复用同一份发行目录，另存 npm 压缩包。五个平台按独立的产物 ID 下载这些包，在本地只读注册表验证全局安装、项目内安装、npx、进程退出和缺失依赖。测试不需要 npm 账号或发布权限。
+5. 从同一份发行目录生成[多架构 OCI 归档](../container/README.md)，由两台 Linux 运行器按产物 ID 获取。各自按同一个索引摘要启动本机架构，核对文件、进程退出和标准流。验证使用本地镜像，发布后拉取需另行记录。
 
 仅在可信的候选文件上使用 `smoke`。例如在 Linux amd64 上执行以下命令。
 
@@ -144,6 +147,6 @@ GOWORK=off go run -mod=readonly ./internal/release plan -mode preview
 4. 先上传清单与校验文件，再上传程序。每次上传都核对返回的长度与摘要。重新读取全部七个文件，确认无误后才公开草稿，最后再次读取公开结果。工作流摘要列出目标提交、版本映射、待补文件、上传进度与各阶段状态。
 5. 失败后先查工作流摘要。尚无标签时使用 `publish`。已有标签时使用 `resume`，包括只创建标签、草稿部分上传、文件已齐但尚未公开、公开后缺少个别资产等情形。对同名文件只允许摘要与长度完全一致。重建内容变化、来源不明、标签移动、缺少服务端摘要、未完成的上传和不可变版本缺失文件都会停止。保留现状调查，不自动删除、移动或覆盖。
 
-Go 模块和 GitHub Release 使用 `vX.Y.Z`。npm、GitHub Packages 和 GHCR 约定使用 `X.Y.Z`。CI 生成的 npm 包只用于隔离安装测试，工作流不申请包发布权限。后续渠道须先检查同版的提交和摘要，仅补缺项并重新读取结果。
+Go 模块和 GitHub Release 使用 `vX.Y.Z`。npm、GitHub Packages 和 GHCR 约定使用 `X.Y.Z`。CI 生成的包和镜像只用于验证，工作流不申请包发布权限。恢复历史版本时，使用触发提交的渠道工具校验旧版原生文件，保留原版本号与修订。后续渠道须先检查同版的提交和摘要，仅补缺项并重新读取结果。
 
 恢复面向采用本清单、草稿标记和验证工具的版本。旧版已发布资产保持原样。GitHub 侧的行为见[发布记录](https://docs.github.com/en/rest/releases/releases)、[发行资产](https://docs.github.com/en/rest/releases/assets)与[标签引用](https://docs.github.com/en/rest/git/refs)。

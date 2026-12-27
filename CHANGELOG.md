@@ -2,8 +2,15 @@
 
 ## Unreleased（未发布）
 
+- 复用发行清单中的 Linux amd64 和 arm64 程序生成多架构 OCI 归档。CI 按摘要核对程序、版本、IPC、只读挂载和终止信号。GHCR 尚未发布。
+- 补充[安装指南](docs/installation.md)，涵盖五个平台的离线校验、固定版本 CLI、Go SDK、PATH 排查、升级、回退与卸载。
+
+## [v0.20.0](https://github.com/wcpe/mcbot/releases/tag/v0.20.0)（2026-12-27）
+
 - 增加 `@wcpe/mcbot` 命令行主包及五个平台可选依赖的离线打包和隔离安装测试。复用发行清单中的二进制，启动前校验本机版本和文件摘要。
 - 增加 GitHub Packages 专用 npm 打包目标和项目级注册表模板。双源安装测试覆盖读取权限不足、平台包缺失和混用不同渠道的包。
+- 本版发布 Go 模块和五平台原生 CLI。npm 与 GitHub Packages 仅做隔离安装验证，尚未向注册表发布。
+- 继续使用 mcproto v0.13.0，普通 IPC 与 Worker 0.2.0 保持兼容，无需迁移。可按[校验和](https://github.com/wcpe/mcbot/releases/download/v0.20.0/checksums.txt)核验文件，回退时固定到 [v0.19.0](https://github.com/wcpe/mcbot/releases/tag/v0.19.0)。
 
 ## [v0.19.0](https://github.com/wcpe/mcbot/releases/tag/v0.19.0)（2026-12-26）
 

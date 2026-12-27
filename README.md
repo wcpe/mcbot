@@ -17,15 +17,15 @@
 
 ## 安装
 
-预编译二进制（推荐）：从 [Releases](https://github.com/wcpe/mcbot/releases) 下载对应平台产物。
+推荐从 [v0.20.0 Release](https://github.com/wcpe/mcbot/releases/tag/v0.20.0) 下载本机程序、`manifest.json` 和 `checksums.txt`，按 [Windows](docs/installation.md#windows) 或 [Linux 与 macOS](docs/installation.md#linux-与-macos) 的步骤校验后运行。下载版无需 Go 或 Node.js，三个文件即可带到离线机器。
 
-或 Go 源码：
+已有 Go 1.26.2 或更高版本时，可固定 CLI 版本安装到 Go 的默认命令目录。若需保留旧版，请先按[分目录安装](docs/installation.md#用-go-安装-cli)指定 `GOBIN`。
 
 ```bash
-go install github.com/wcpe/mcbot/cmd/mcbot@latest
+go install github.com/wcpe/mcbot/cmd/mcbot@v0.20.0
 ```
 
-仓库支持把同一批原生程序打成 npm CLI 包，支持全局安装、项目内安装和 npx。公共 npm 源与 GitHub Packages 尚未正式发布。现阶段可按[本地打包与安装验证](docs/distribution.md#npm-cli)使用隔离注册表验收，GitHub 源另见[项目级配置与读取权限](docs/distribution.md#github-packages)。
+在 Go 应用中调用机器人请看 [Go SDK](docs/installation.md#go-sdk)。[安装指南](docs/installation.md)还提供渠道选择、PATH 排查、升级、回退和卸载步骤。公共 npm 与 GitHub Packages 目前仅做[隔离安装验证](docs/distribution.md#npm-cli)。Linux 可用[本地双架构容器](container/README.md)，GHCR 尚未发布。
 
 ## 查询版本
 
@@ -125,7 +125,7 @@ PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `
 
 在 Actions 中从 `main` 手动运行 `release`。默认 `preview` 只预演，`publish` 通过全部检查后发布，`resume` 需要指定已有标签。合并 PR 和上游 mcproto 发版都不会触发 mcbot 发布。详见[发布决策与中断恢复](docs/distribution.md#手动发布与恢复)。
 
-v0.18.0 提供 Linux amd64、Windows amd64 和 macOS 双架构。带 `manifest.json` 与 `checksums.txt` 的新版发布还提供 Linux arm64，详见[平台映射与离线校验](docs/distribution.md)。
+从 v0.19.0 起提供 Windows amd64、Linux 和 macOS 的 amd64 与 arm64 共五个程序，以及 `manifest.json` 和 `checksums.txt`。详见[平台映射与离线校验](docs/distribution.md)。
 
 查看[兼容矩阵、依赖升级与回退](docs/dependency-upgrades.md)及[变更记录](CHANGELOG.md)。需要复现某个组合时请固定 mcbot 标签或二进制摘要。
 

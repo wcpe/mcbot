@@ -8,6 +8,8 @@ mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库�
 | --- | --- | --- | --- |
 | [v0.17.0](https://github.com/wcpe/mcbot/releases/tag/v0.17.0) | v0.12.0 | 逐行 JSON，无版本协商 / 0.2.0 | Windows amd64 发布产物，嵌入依赖、IPC、JSON Worker、Forge 游戏阶段对照和回退 |
 | [v0.18.0](https://github.com/wcpe/mcbot/releases/tag/v0.18.0) | [v0.13.0](https://github.com/wcpe/mcproto/releases/tag/v0.13.0) | 逐行 JSON，无版本协商 / 0.2.0 | Windows amd64 发布包、Go SDK、固定版本安装、JSON 与 gRPC Worker。Linux amd64、macOS amd64 和 arm64 核对嵌入信息和[发布摘要](https://api.github.com/repos/wcpe/mcbot/releases/tags/v0.18.0) |
+| [v0.19.0](https://github.com/wcpe/mcbot/releases/tag/v0.19.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 五平台清单校验。Windows 和 Linux amd64 下载版安装与回退 |
+| [v0.20.0](https://github.com/wcpe/mcbot/releases/tag/v0.20.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 五平台清单校验。Windows 和 Linux amd64 下载版安装。Linux 容器连接 Folia 1.20.1 和 Paper 1.21.1，amd64 原生、arm64 模拟 |
 
 候选 SDK 在 Folia 1.20.1（协议 763）与 Paper 1.21.1（协议 767）上覆盖原版、Fabric、Forge、NeoForge。服务端检查登录、品牌、通道、持续在线和两轮双向插件消息。原版用例通过公开 API 声明 vanilla 品牌和测试通道。此矩阵只覆盖普通服务端上的客户端画像，未验证完整模组服务端或图形界面。
 
@@ -60,6 +62,8 @@ go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
 发布时将 Unreleased 条目归入实际标签和日期，记录 mcproto 版本、控制接口、平台、验证范围、迁移说明、产物摘要链接及上一可用版本。发布后再核对下载产物与固定版本安装结果，更新矩阵并保留旧行。下游按需固定新版本并独立验收。
 
 ## 固定版本切换与回退
+
+带清单的发行版本请先按[安装指南](installation.md)准备独立目录。下文也覆盖没有版本子命令的旧版。
 
 1. 使用独立目录保存旧版与候选版，记录平台、校验和、启动配置及工作目录。用发布清单核对下载摘要。本地候选以本次构建的 SHA-256 固定，勿用 `latest`。在隔离目录演练时，可将两个文件分别命名为 `mcbot-old` 和 `mcbot-candidate`，Windows 另加 `.exe`。例如在仓库根执行 `GOWORK=off go build -mod=readonly -trimpath -o .tmp/mcbot-candidate ./cmd/mcbot`。
 2. 暂停新任务，等待现有 bot 退出。记录旧版 `go version -m`。普通 `-ipc` 输入 `{"cmd":"ping"}` 和 `{"cmd":"quit"}` 两行，依次核对 `ready`、`pong` 与退出码 0。Worker 核对 `worker-ready` 中的版本、代次和能力。
