@@ -50,7 +50,7 @@
 
 ## 命令与事件
 
-现有命令包括 `ping`、`spawn`、`chat`、`command`、`move`、`look_move`、`use_item`、`attack`、`dig`、`switch_item`、`behave`、`disconnect` 和 `quit`。旧字段和原有动作语义保持兼容。
+现有命令包括 `ping`、`spawn`、`chat`、`command`、`move`、`move_to`、`look_move`、`use_item`、`attack`、`dig`、`switch_item`、`behave`、`disconnect` 和 `quit`。动作字段、参数范围和执行错误见[动作执行语义](action-contract.md)。旧字段和原有动作语义保持兼容。
 
 协商后的探测命令可以关联请求：
 
@@ -74,7 +74,7 @@
 
 ## 错误与退出
 
-协议错误使用 `protocol_error`。当前稳定错误码包括 `ipc_version_unsupported`、`ipc_negotiation_required`、`ipc_version_mismatch` 和 `invalid_json`。旧动作失败仍使用 `action_error`，因此旧客户端可以继续按事件名称处理。
+协议错误使用 `protocol_error`。当前稳定错误码包括 `ipc_version_unsupported`、`ipc_negotiation_required`、`ipc_version_mismatch` 和 `invalid_json`。动作失败使用 `action_error`，其中 `error_code` 可为 `ACTION_UNSUPPORTED`、`ACTION_INVALID_ARGUMENT`、`ACTION_NOT_CONNECTED` 或 `ACTION_EXECUTION_FAILED`。旧客户端可以继续按事件名称处理。
 
 `quit` 会在关闭前输出 `exiting`，其中 `reason` 为 `quit`。输入管道正常结束时输出 `exiting`，其中 `reason` 为 `eof`。发生输入读取失败时输出 `action_error` 和 `input_error`，然后结束进程。请求标识只表示控制请求的关联关系，不代表服务端业务动作已经成功。
 

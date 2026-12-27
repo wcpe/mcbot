@@ -2,29 +2,27 @@ package main
 
 import (
 	"bufio"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/wcpe/mcbot/ipcclient"
 	"github.com/wcpe/mcproto/testkit"
+	"github.com/wcpe/mcproto/version"
 )
 
 func runIPCTranscript(t *testing.T, input string) []ipcclient.Event {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "mcbot-ipc")
-	if os.PathSeparator == '\\' {
-		bin += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("构建 IPC 测试程序失败: %v %s", err, output)
-	}
+	bin := buildIPCTestBinary(t)
 	cmd := exec.Command(bin, "-ipc")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -64,6 +62,19 @@ func runIPCTranscript(t *testing.T, input string) []ipcclient.Event {
 		t.Fatalf("扫描 IPC 输出失败: %v", err)
 	}
 	return events
+}
+
+func buildIPCTestBinary(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "mcbot-ipc")
+	if os.PathSeparator == '\\' {
+		bin += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", bin, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("构建 IPC 测试程序失败: %v %s", err, output)
+	}
+	return bin
 }
 
 func eventNames(events []ipcclient.Event) string {
@@ -154,5 +165,160 @@ func TestIPCInvalidJSONKeepsProtocolErrorMachineReadable(t *testing.T) {
 	}
 	if events[1].ErrorCode != "invalid_json" || events[1].Error == "" {
 		t.Fatalf("非法 JSON 缺少机器可读错误: %+v", events[1])
+	}
+}
+
+func TestIPCInvalidActionsUseSharedErrorsAndWriteNoActionPacket(t *testing.T) {
+	reg, err := version.NewRegistry().Load(763)
+	if err != nil {
+		t.Fatalf("装载协议失败: %v", err)
+	}
+	var actionPackets atomic.Int32
+	server := &testkit.MockServer{
+		Addr: "127.0.0.1:0",
+		OnServerboundFrame: func(_ net.Conn, frame []byte) {
+			id, n := binary.Uvarint(frame)
+			if n <= 0 {
+				return
+			}
+			name, ok := reg.PacketName("play", "toServer", int32(id))
+			if ok && (name == "held_item_change" || name == "block_dig") {
+				actionPackets.Add(1)
+			}
+		},
+	}
+	if err := server.Listen(); err != nil {
+		t.Fatalf("mock 服务器启动失败: %v", err)
+	}
+	defer server.Close()
+
+	input := fmt.Sprintf(
+		"{\"cmd\":\"spawn\",\"id\":\"b1\",\"addr\":%q,\"protocol\":763,\"username\":\"contract\"}\n"+
+			"{\"cmd\":\"switch_item\",\"id\":\"b1\",\"slot\":9}\n"+
+			"{\"cmd\":\"dig\",\"id\":\"b1\",\"x\":0.5,\"y\":64,\"z\":0,\"face\":1}\n"+
+			"{\"cmd\":\"quit\"}\n", server.BoundAddr().String())
+	events := runIPCTranscript(t, input)
+	var codes []string
+	for _, event := range events {
+		if event.Event == "action_error" {
+			codes = append(codes, event.ErrorCode)
+		}
+	}
+	if strings.Join(codes, ",") != "ACTION_INVALID_ARGUMENT,ACTION_INVALID_ARGUMENT" {
+		t.Fatalf("动作错误码不一致: %v, 事件=%+v", codes, events)
+	}
+	if got := actionPackets.Load(); got != 0 {
+		t.Fatalf("参数拒绝后服务端仍收到动作包: %d", got)
+	}
+}
+
+func TestIPCValidMoveAndInteractionReachServer(t *testing.T) {
+	reg, err := version.NewRegistry().Load(763)
+	if err != nil {
+		t.Fatalf("装载协议失败: %v", err)
+	}
+	var movePackets, usePackets atomic.Int32
+	packetNames := make(chan string, 128)
+	server := &testkit.MockServer{
+		Addr: "127.0.0.1:0",
+		OnServerboundFrame: func(_ net.Conn, frame []byte) {
+			id, n := binary.Uvarint(frame)
+			if n <= 0 {
+				return
+			}
+			name, ok := reg.PacketName("play", "toServer", int32(id))
+			if !ok {
+				return
+			}
+			select {
+			case packetNames <- name:
+			default:
+			}
+			switch name {
+			case "position", "position_look":
+				movePackets.Add(1)
+			case "use_item":
+				usePackets.Add(1)
+			}
+		},
+	}
+	if err := server.Listen(); err != nil {
+		t.Fatalf("mock 服务器启动失败: %v", err)
+	}
+	defer server.Close()
+
+	bin := buildIPCTestBinary(t)
+	cmd := exec.Command(bin, "-ipc")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("创建 stdin 失败: %v", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("创建 stdout 失败: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("启动 IPC 测试程序失败: %v", err)
+	}
+	events := make(chan ipcclient.Event, 32)
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			var event ipcclient.Event
+			if json.Unmarshal(scanner.Bytes(), &event) == nil {
+				events <- event
+			}
+		}
+		close(events)
+	}()
+	write := func(line string) {
+		t.Helper()
+		if _, err := io.WriteString(stdin, line+"\n"); err != nil {
+			t.Fatalf("写入 IPC 命令失败: %v", err)
+		}
+	}
+	write(fmt.Sprintf("{\"cmd\":\"spawn\",\"id\":\"b1\",\"addr\":%q,\"protocol\":763,\"username\":\"contract\"}", server.BoundAddr().String()))
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	connected := false
+	for !connected {
+		select {
+		case event := <-events:
+			if event.Event == "action_error" {
+				t.Fatalf("spawn 失败: %+v", event)
+			}
+			connected = event.Event == "connected"
+		case <-deadline.C:
+			t.Fatal("IPC 未进入 connected")
+		}
+	}
+	moveBefore := movePackets.Load()
+	write(`{"cmd":"move","id":"b1","x":1,"y":64,"z":-2}`)
+	write(`{"cmd":"use_item","id":"b1","hand":0}`)
+	seenMove, seenUse := false, false
+	deadline.Reset(10 * time.Second)
+	for !seenMove || !seenUse {
+		select {
+		case name := <-packetNames:
+			if name == "use_item" {
+				seenUse = true
+			}
+			if (name == "position" || name == "position_look") && movePackets.Load() > moveBefore {
+				seenMove = true
+			}
+		case event := <-events:
+			if event.Event == "action_error" {
+				t.Fatalf("合法动作被拒绝: %+v", event)
+			}
+		case <-deadline.C:
+			t.Fatalf("服务端未观察到合法动作: move=%d use_item=%d", movePackets.Load(), usePackets.Load())
+		}
+	}
+	write(`{"cmd":"quit"}`)
+	if err := stdin.Close(); err != nil {
+		t.Fatalf("关闭 IPC 输入失败: %v", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("IPC 正常退出失败: %v", err)
 	}
 }

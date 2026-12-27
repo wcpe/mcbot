@@ -30,6 +30,7 @@ type Command struct {
 	X            float64         `json:"x,omitempty"`
 	Y            float64         `json:"y,omitempty"`
 	Z            float64         `json:"z,omitempty"`
+	Radius       float64         `json:"radius,omitempty"`
 	Yaw          float32         `json:"yaw,omitempty"`
 	Pitch        float32         `json:"pitch,omitempty"`
 	Hand         int32           `json:"hand,omitempty"`

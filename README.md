@@ -12,7 +12,7 @@
 - **mod 客户端模拟**：`-modsim forge/fabric/neoforge` 一键画像，自定义 mod 列表与通道宣告，Forge/NeoForge 真机进服验证通过
 - **正版验证**：`-auth online` 接入 session join、RSA/AES 登录加密和本地 mock 验证，令牌只从环境变量读取
 - **压测编排**：ramp 登录速率控制、分批分片（多机分布式）、登录错峰抖动、metrics jsonl 指标流
-- **IPC 模式**：stdin/stdout JSON 行协议，任意语言脚本可远程驱动 bot 群，协议见 [普通 JSON IPC 契约](docs/ipc.md)
+- **IPC 模式**：stdin/stdout JSON 行协议，任意语言脚本可远程驱动 bot 群，协议见 [普通 JSON IPC 契约](docs/ipc.md)，动作参数见 [动作执行语义](docs/action-contract.md)
 - **崩溃隔离**：单 bot panic 不拖垮整群——压测数据始终有效
 
 ## 安装

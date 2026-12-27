@@ -2,6 +2,7 @@ package bot
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -138,6 +139,51 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		return opAck(name, nil), b.SwapHands()
 	case "release_use_item":
 		return opAck(name, nil), b.ReleaseUseItem()
+	case "move":
+		var a struct {
+			X float64 `json:"x"`
+			Y float64 `json:"y"`
+			Z float64 `json:"z"`
+		}
+		if err := decodeOpArgs(args, &a); err != nil {
+			return nil, err
+		}
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionMove, X: a.X, Y: a.Y, Z: a.Z})
+	case "look_move":
+		var a struct {
+			X     float64 `json:"x"`
+			Y     float64 `json:"y"`
+			Z     float64 `json:"z"`
+			Yaw   float32 `json:"yaw"`
+			Pitch float32 `json:"pitch"`
+		}
+		if err := decodeOpArgs(args, &a); err != nil {
+			return nil, err
+		}
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionLookMove, X: a.X, Y: a.Y, Z: a.Z, Yaw: a.Yaw, Pitch: a.Pitch})
+	case "move_to":
+		var a struct {
+			X      float64 `json:"x"`
+			Y      float64 `json:"y"`
+			Z      float64 `json:"z"`
+			Radius float64 `json:"radius"`
+		}
+		if err := decodeOpArgs(args, &a); err != nil {
+			return nil, err
+		}
+		if a.Radius <= 0 {
+			a.Radius = .6
+		}
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionMoveTo, X: a.X, Y: a.Y, Z: a.Z, Radius: a.Radius})
+	case "look":
+		var a struct {
+			Yaw   float32 `json:"yaw"`
+			Pitch float32 `json:"pitch"`
+		}
+		if err := decodeOpArgs(args, &a); err != nil {
+			return nil, err
+		}
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionLook, Yaw: a.Yaw, Pitch: a.Pitch})
 	case "use_item":
 		var a struct {
 			Hand int32 `json:"hand"`
@@ -145,7 +191,7 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err
 		}
-		return opAck(name, nil), b.UseHand(a.Hand)
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionUseItem, Hand: a.Hand})
 	case "held_item":
 		var a struct {
 			Slot int16 `json:"slot"`
@@ -153,7 +199,7 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err
 		}
-		return opAck(name, map[string]any{"slot": a.Slot}), b.SetHeldItem(a.Slot)
+		return opAck(name, map[string]any{"slot": a.Slot}), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionSwitchItem, Slot: a.Slot})
 	case "attack":
 		var a struct {
 			EntityID int32 `json:"entityId"`
@@ -161,7 +207,7 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err
 		}
-		return opAck(name, map[string]any{"entityId": a.EntityID}), b.Attack(a.EntityID)
+		return opAck(name, map[string]any{"entityId": a.EntityID}), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionAttack, EntityID: a.EntityID})
 	case "interact_entity":
 		var a struct {
 			EntityID int32 `json:"entityId"`
@@ -169,7 +215,7 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err
 		}
-		return opAck(name, map[string]any{"entityId": a.EntityID}), b.InteractEntity(a.EntityID)
+		return opAck(name, map[string]any{"entityId": a.EntityID}), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionInteractEntity, EntityID: a.EntityID})
 	case "interact_at":
 		var a struct {
 			EntityID int32   `json:"entityId"`
@@ -181,19 +227,41 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err
 		}
-		return opAck(name, nil), b.InteractAt(a.EntityID, a.X, a.Y, a.Z, a.Hand)
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionInteractAt, EntityID: a.EntityID, X: float64(a.X), Y: float64(a.Y), Z: float64(a.Z), Hand: a.Hand})
+	case "dig", "place", "interact":
+		var a struct {
+			X    int32 `json:"x"`
+			Y    int32 `json:"y"`
+			Z    int32 `json:"z"`
+			Face int32 `json:"face"`
+		}
+		if err := decodeOpArgs(args, &a); err != nil {
+			return nil, err
+		}
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: name, X: float64(a.X), Y: float64(a.Y), Z: float64(a.Z), Face: a.Face})
+	case "respawn":
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionRespawn})
+	case "close_window":
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionCloseWindow, WindowID: uint8(b.WindowID())})
+	case "click_slot":
+		var a struct {
+			Slot   int16 `json:"slot"`
+			Button int8  `json:"button"`
+		}
+		if err := decodeOpArgs(args, &a); err != nil {
+			return nil, err
+		}
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionClickSlot, WindowID: uint8(b.WindowID()), Slot: a.Slot, Button: a.Button})
 	case "attack_nearest":
-		target, ok := b.AttackNearest()
-		if !ok {
-			return nil, fmt.Errorf("未找到可攻击目标")
+		if err := b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionAttack, Nearest: true}); err != nil {
+			return nil, err
 		}
-		return opAck(name, map[string]any{"entityId": target}), nil
+		return opAck(name, nil), nil
 	case "attack_nearest_hostile":
-		target, ok := b.AttackNearestNonPlayer()
-		if !ok {
-			return nil, fmt.Errorf("未找到可攻击的怪物")
+		if err := b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionAttack, Nearest: true, Hostile: true}); err != nil {
+			return nil, err
 		}
-		return opAck(name, map[string]any{"entityId": target}), nil
+		return opAck(name, nil), nil
 	case "use_item_on_block":
 		var a struct {
 			Hand        int32   `json:"hand"`
@@ -209,7 +277,10 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err
 		}
-		return opAck(name, nil), b.UseItemOnBlock(a.Hand, a.X, a.Y, a.Z, a.Face, a.CursorX, a.CursorY, a.CursorZ, a.InsideBlock)
+		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{
+			Kind: ActionUseItemOnBlock, Hand: a.Hand, X: float64(a.X), Y: float64(a.Y), Z: float64(a.Z), Face: a.Face,
+			CursorX: a.CursorX, CursorY: a.CursorY, CursorZ: a.CursorZ, InsideBlock: a.InsideBlock,
+		})
 	case "pick_item":
 		var a struct {
 			Slot int32 `json:"slot"`

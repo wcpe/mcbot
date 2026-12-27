@@ -1,12 +1,21 @@
 package bot
 
-import "github.com/wcpe/mcproto/session"
+import (
+	"fmt"
+
+	"github.com/wcpe/mcproto/session"
+)
 
 // 物品/容器/交互行为包装——mcproto 动作原语的 bot 侧薄封装，
 // 统一错误带 bot 名前缀便于压测日志定位。
 
 // InteractEntity 交互实体（右键，如对话/骑乘/交易开口）。
 func (b *Bot) InteractEntity(entityID int32) error {
+	if b.Entities != nil {
+		if _, ok := b.Entities.Get(entityID); !ok {
+			return fmt.Errorf("实体 %d 不可交互或已离开视野", entityID)
+		}
+	}
 	return b.conn.Interact(entityID, 0, false)
 }
 

@@ -22,7 +22,10 @@ type point struct {
 }
 
 func (p point) valid() bool {
-	return math.Abs(p.X) <= 3e7 && math.Abs(p.Z) <= 3e7 && math.Abs(p.Y) <= 2e7
+	return !math.IsNaN(p.X) && !math.IsInf(p.X, 0) &&
+		!math.IsNaN(p.Y) && !math.IsInf(p.Y, 0) &&
+		!math.IsNaN(p.Z) && !math.IsInf(p.Z, 0) &&
+		math.Abs(p.X) <= 3e7 && math.Abs(p.Z) <= 3e7 && math.Abs(p.Y) <= 2e7
 }
 func (p point) distance(s bot.State) float64 {
 	return math.Hypot(math.Hypot(p.X-s.X, p.Z-s.Z), p.Y-s.Y)
@@ -54,15 +57,72 @@ func (o operation) kind() string {
 	}
 	return o.Type
 }
+
+func (o operation) actionRequest() (bot.ActionRequest, bool) {
+	request := bot.ActionRequest{}
+	switch o.kind() {
+	case "move":
+		if o.Pos == nil {
+			return request, false
+		}
+		radius := o.Radius
+		if radius <= 0 {
+			radius = .6
+		}
+		return bot.ActionRequest{Kind: bot.ActionMoveTo, X: o.Pos.X, Y: o.Pos.Y, Z: o.Pos.Z, Radius: radius}, true
+	case "move_to":
+		if o.Pos == nil {
+			return request, false
+		}
+		radius := o.Radius
+		if radius <= 0 {
+			radius = .6
+		}
+		return bot.ActionRequest{Kind: bot.ActionMoveTo, X: o.Pos.X, Y: o.Pos.Y, Z: o.Pos.Z, Radius: radius}, true
+	case "look":
+		return bot.ActionRequest{Kind: bot.ActionLook, Yaw: o.Yaw, Pitch: o.Pitch}, true
+	case "look_move":
+		if o.Pos == nil {
+			return request, false
+		}
+		return bot.ActionRequest{Kind: bot.ActionLookMove, X: o.Pos.X, Y: o.Pos.Y, Z: o.Pos.Z, Yaw: o.Yaw, Pitch: o.Pitch}, true
+	case "switch_item":
+		return bot.ActionRequest{Kind: bot.ActionSwitchItem, Slot: o.Slot}, true
+	case "attack":
+		return bot.ActionRequest{Kind: bot.ActionAttack, EntityID: o.Entity, Nearest: o.Entity == 0, Hostile: true, Engage: o.Entity != 0}, true
+	case "interact_entity":
+		return bot.ActionRequest{Kind: bot.ActionInteractEntity, EntityID: o.Entity}, true
+	case "use_item":
+		return bot.ActionRequest{Kind: bot.ActionUseItem, Hand: o.Hand}, true
+	case "respawn":
+		return bot.ActionRequest{Kind: bot.ActionRespawn}, true
+	case "click_slot":
+		return bot.ActionRequest{Kind: bot.ActionClickSlot, Slot: o.Slot, Button: o.Button}, true
+	case "close_window":
+		return bot.ActionRequest{Kind: bot.ActionCloseWindow}, true
+	case "interact", "place", "dig":
+		if o.Pos == nil {
+			return request, false
+		}
+		face := int32(1)
+		if o.Face != nil {
+			face = *o.Face
+		}
+		return bot.ActionRequest{Kind: o.kind(), X: o.Pos.X, Y: o.Pos.Y, Z: o.Pos.Z, Face: face}, true
+	default:
+		return request, false
+	}
+}
+
 func (o operation) validate() error {
 	if o.Hand < 0 || o.Hand > 1 || o.Pitch < -90 || o.Pitch > 90 {
-		return fmt.Errorf("无效的手或视角")
+		return &bot.ActionError{Code: bot.ActionErrorInvalidArgument, Message: "无效的手或视角"}
 	}
 	if o.DurationMS < 0 || o.DurationMS > 86400000 || o.Duration < 0 || o.Duration > 86400000 || o.Timeout < 0 || o.Timeout > 86400000 || o.Radius < 0 {
-		return fmt.Errorf("动作时长或半径无效")
+		return &bot.ActionError{Code: bot.ActionErrorInvalidArgument, Message: "动作时长或半径无效"}
 	}
 	if o.Face != nil && (*o.Face < 0 || *o.Face > 5) {
-		return fmt.Errorf("方块面应为 0..5")
+		return &bot.ActionError{Code: bot.ActionErrorInvalidArgument, Message: "方块面应为 0..5"}
 	}
 	switch o.kind() {
 	case "chat":
@@ -73,17 +133,17 @@ func (o operation) validate() error {
 		if strings.TrimSpace(o.Command) == "" {
 			return fmt.Errorf("缺少命令")
 		}
-	case "move", "interact", "place", "dig":
-		if o.Pos == nil || !o.Pos.valid() {
-			return fmt.Errorf("%s 需要坐标", o.kind())
+	case "move", "move_to", "look_move", "interact", "place", "dig":
+		if o.Pos == nil {
+			return &bot.ActionError{Code: bot.ActionErrorInvalidArgument, Message: fmt.Sprintf("%s 需要坐标", o.kind())}
 		}
 	case "switch_item":
-		if o.Slot < 0 || o.Slot > 8 {
-			return fmt.Errorf("快捷栏槽位应为 0..8")
-		}
 	case "wait", "log", "attack", "use_item", "jump", "swing", "respawn", "look", "click_slot", "close_window", "wait_window", "interact_entity":
 	default:
-		return fmt.Errorf("未知动作 %q", o.kind())
+		return &bot.ActionError{Code: bot.ActionErrorUnsupported, Message: fmt.Sprintf("未知动作 %q", o.kind())}
+	}
+	if request, ok := o.actionRequest(); ok {
+		return request.Validate()
 	}
 	return nil
 }
@@ -540,10 +600,6 @@ func runOperation(ctx context.Context, b *bot.Bot, op operation) error {
 		return fmt.Errorf("连接已关闭")
 	default:
 	}
-	face := int32(1)
-	if op.Face != nil {
-		face = *op.Face
-	}
 	duration := time.Duration(op.Duration) * time.Millisecond
 	if op.DurationMS > 0 {
 		duration = time.Duration(op.DurationMS) * time.Millisecond
@@ -572,8 +628,12 @@ func runOperation(ctx context.Context, b *bot.Bot, op operation) error {
 		move, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		defer b.StopMoving()
+		request, _ := op.actionRequest()
 		for op.Pos.distance(b.State()) > radius {
-			b.WalkToward(op.Pos.X, op.Pos.Z, radius/2, false)
+			request.Radius = radius / 2
+			if err := b.ExecuteAction(move, request); err != nil {
+				return err
+			}
 			if err := pause(move, b, 50*time.Millisecond); err != nil {
 				return err
 			}
@@ -583,30 +643,37 @@ func runOperation(ctx context.Context, b *bot.Bot, op operation) error {
 		if !b.Jump() {
 			return fmt.Errorf("玩家尚未落地")
 		}
-	case "look":
-		return b.Look(op.Yaw, op.Pitch)
+	case "move_to":
+		request, _ := op.actionRequest()
+		return b.ExecuteAction(ctx, request)
+	case "look", "look_move":
+		request, _ := op.actionRequest()
+		return b.ExecuteAction(ctx, request)
 	case "switch_item":
-		return b.SetHeldItem(op.Slot)
+		request, _ := op.actionRequest()
+		return b.ExecuteAction(ctx, request)
 	case "swing":
 		return b.SwingArm()
 	case "attack":
-		if op.Entity != 0 {
-			if !b.Engage(op.Entity, false) {
-				return fmt.Errorf("目标不可攻击、冷却中或超出射程")
-			}
-		} else if _, ok := b.AttackNearestNonPlayer(); !ok {
-			return fmt.Errorf("没有可命中的怪物")
-		}
+		request, _ := op.actionRequest()
+		return b.ExecuteAction(ctx, request)
 	case "interact_entity":
-		return b.InteractEntity(op.Entity)
+		request, _ := op.actionRequest()
+		return b.ExecuteAction(ctx, request)
 	case "use_item":
-		return b.UseHand(op.Hand)
+		request, _ := op.actionRequest()
+		return b.ExecuteAction(ctx, request)
 	case "respawn":
-		return b.Respawn()
+		request, _ := op.actionRequest()
+		return b.ExecuteAction(ctx, request)
 	case "click_slot":
-		return b.ClickWindowSlot(uint8(b.WindowID()), op.Slot, op.Button)
+		request, _ := op.actionRequest()
+		request.WindowID = uint8(b.WindowID())
+		return b.ExecuteAction(ctx, request)
 	case "close_window":
-		return b.CloseContainer(uint8(b.WindowID()))
+		request, _ := op.actionRequest()
+		request.WindowID = uint8(b.WindowID())
+		return b.ExecuteAction(ctx, request)
 	case "wait_window":
 		timeout := time.Duration(op.Timeout) * time.Millisecond
 		if timeout == 0 {
@@ -623,17 +690,18 @@ func runOperation(ctx context.Context, b *bot.Bot, op operation) error {
 		if op.Pos.distance(b.State()) > 5 {
 			return fmt.Errorf("方块超出操作距离")
 		}
-		x, y, z := int32(math.Floor(op.Pos.X)), int32(math.Floor(op.Pos.Y)), int32(math.Floor(op.Pos.Z))
-		if op.kind() == "interact" {
-			return b.OpenBlock(x, y, z, face)
+		request, _ := op.actionRequest()
+		if op.kind() == "dig" {
+			if duration == 0 {
+				duration = 1100 * time.Millisecond
+			}
+			request.DurationMS = duration.Milliseconds()
+			if err := b.ExecuteAction(ctx, request); err != nil {
+				return err
+			}
+			return nil
 		}
-		if op.kind() == "place" {
-			return b.PlaceBlock(x, y, z, face)
-		}
-		if duration == 0 {
-			duration = 1100 * time.Millisecond
-		}
-		return b.DigContext(ctx, x, y, z, int8(face), duration)
+		return b.ExecuteAction(ctx, request)
 	}
 	return nil
 }

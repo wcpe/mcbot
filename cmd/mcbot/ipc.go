@@ -143,7 +143,7 @@ func runIPC() {
 		}
 		id := c.ID
 		report := func(err error) {
-			ipcEmit(ipcEvent{Event: "action_error", ID: id, RequestID: c.RequestID, Error: err.Error()})
+			ipcEmit(ipcEvent{Event: "action_error", ID: id, RequestID: c.RequestID, ErrorCode: structuredErrorCode(err), Error: err.Error()})
 		}
 		x := bots[id]
 		if x != nil {
@@ -229,21 +229,36 @@ func (x *ipcBot) do(c ipcCommand, report func(error)) error {
 	case "command":
 		return b.Command(c.Text)
 	case "move":
-		return b.SendPosition(c.X, c.Y, c.Z)
-	case "look_move":
-		return b.SendPositionLook(c.X, c.Y, c.Z, c.Yaw, c.Pitch)
-	case "use_item":
-		return b.UseHand(c.Hand)
-	case "attack":
-		return b.Attack(c.Entity)
-	case "dig":
-		if c.Face < 0 || c.Face > 5 || !(point{c.X, c.Y, c.Z}).valid() {
-			return fmt.Errorf("无效的方块面或坐标")
+		return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionMove, X: c.X, Y: c.Y, Z: c.Z})
+	case "move_to":
+		radius := c.Radius
+		if radius <= 0 {
+			radius = .6
 		}
-		return b.DigUntilBreak(c.XI(), c.YI(), c.ZI(), c.Face, 0)
+		return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionMoveTo, X: c.X, Y: c.Y, Z: c.Z, Radius: radius})
+	case "look_move":
+		return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionLookMove, X: c.X, Y: c.Y, Z: c.Z, Yaw: c.Yaw, Pitch: c.Pitch})
+	case "use_item":
+		return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionUseItem, Hand: c.Hand})
+	case "attack":
+		return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionAttack, EntityID: c.Entity})
+	case "dig":
+		return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionDig, X: c.X, Y: c.Y, Z: c.Z, Face: int32(c.Face)})
 	case "switch_item":
-		return b.SetHeldItem(c.Slot)
+		return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionSwitchItem, Slot: c.Slot})
 	case "look", "jump", "swing", "respawn", "close_window", "interact_entity":
+		if c.Cmd == "look" {
+			return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionLook, Yaw: c.Yaw, Pitch: c.Pitch})
+		}
+		if c.Cmd == "respawn" {
+			return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionRespawn})
+		}
+		if c.Cmd == "close_window" {
+			return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionCloseWindow, WindowID: uint8(b.WindowID())})
+		}
+		if c.Cmd == "interact_entity" {
+			return b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionInteractEntity, EntityID: c.Entity})
+		}
 		return runOperation(context.Background(), b, operation{Action: c.Cmd, Entity: c.Entity, Yaw: c.Yaw, Pitch: c.Pitch})
 	}
 	return fmt.Errorf("未知命令 %q", c.Cmd)

@@ -116,6 +116,11 @@ func (rt *jmRuntime) emitBotErrorFor(err error, defaultBotID string) {
 		rt.emitBotErrorDetail(be.BotID, be.ErrorCode, be.Message)
 		return
 	}
+	var coded interface{ ErrorCode() string }
+	if errors.As(err, &coded) {
+		rt.emitBotErrorDetail(defaultBotID, coded.ErrorCode(), err.Error())
+		return
+	}
 	rt.emitBotErrorDetail(defaultBotID, "", err.Error())
 }
 
