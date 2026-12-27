@@ -10,7 +10,7 @@ on:
         default: preview
         required: true
       npm:
-        description: 同时处理公共 npm（先完成六个包的信任绑定）
+        description: 同时处理公共 npm（仅绑定 @wcpe/mcbot）
         type: boolean
         default: false
       github_packages:
@@ -90,7 +90,7 @@ jobs:
       revision: ${{ needs.plan.outputs.revision }}
 
   npm-plan:
-    name: 只读预检公共 npm 的六个包
+    name: 只读预检公共 npm 的入口和五个平台版本
     needs: [plan, validate]
     if: inputs.npm
     runs-on: ubuntu-24.04
@@ -147,7 +147,7 @@ jobs:
           npm --prefix npm run --silent channel -- --mode "$CHANNEL_MODE" --channel "$CHANNEL" | tee -a "$GITHUB_STEP_SUMMARY"
 
   npm-publish:
-    name: 使用 OIDC 先发布平台包再发布主包
+    name: 使用 OIDC 先发布平台版本再发布入口
     needs: [plan, validate, npm-plan, publish]
     if: (!cancelled()) && inputs.npm && needs.publish.result == 'success' && needs.npm-plan.result == 'success'
     runs-on: ubuntu-24.04

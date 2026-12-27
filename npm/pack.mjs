@@ -5,9 +5,10 @@ import {
   chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   renameSync, rmSync, writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { aliasSpec, layout, main } from './layout.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const base = process.env.INIT_CWD || process.cwd();
@@ -44,19 +45,22 @@ function verify() {
 }
 
 function prepare(root, manifest) {
+  const release = manifest.version.slice(1);
   const common = {
-    version: manifest.version.slice(1),
+    name: main,
     repository: { type: 'git', url: 'git+https://github.com/wcpe/mcbot.git' },
     publishConfig,
     mcbot: { revision: manifest.revision },
   };
   const packages = [];
-  function add(name, metadata) {
-    const dir = join(root, name);
+  function add({ alias, file, version, tag }, metadata) {
+    const dir = join(root, alias.split('/')[1]);
     mkdirSync(dir);
-    const pkg = { ...common, name: `@wcpe/${name}`, ...metadata };
+    const pkg = { ...common, version, ...metadata };
+    // 即使手工检查归档，也能看出该平台版本不应更新 latest。
+    if (tag !== 'latest') pkg.publishConfig = { ...publishConfig, tag };
     writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
-    packages.push(dir);
+    packages.push({ dir, file });
     return dir;
   }
 
@@ -64,13 +68,13 @@ function prepare(root, manifest) {
   const platforms = {};
   for (const { npmOS, npmCPU, file, size, sha256 } of manifest.assets) {
     const target = `${npmOS}-${npmCPU}`;
-    const name = `mcbot-${target}`;
-    const dir = add(name, {
+    const platform = layout(release, target);
+    const dir = add(platform, {
       description: `mcbot CLI 原生程序（${target}）`,
       os: [npmOS], cpu: [npmCPU], files: [file],
       // Windows 文件系统不保留 POSIX 执行位。npm 会给 bin 指向的归档项写入 0755。
       // 平台入口使用独立名称，避免与主包的 mcbot 启动器抢占同一个链接。
-      bin: npmOS === 'win32' ? undefined : { [name]: file },
+      bin: npmOS === 'win32' ? undefined : { [`mcbot-${target}`]: file },
     });
     const dest = join(dir, file);
     copyFileSync(join(dist, file), dest);
@@ -79,19 +83,19 @@ function prepare(root, manifest) {
       throw new Error(`${file} 复制后校验失败`);
     }
     chmodSync(dest, npmOS === 'win32' ? 0o644 : 0o755);
-    optionalDependencies[`@wcpe/${name}`] = common.version;
+    optionalDependencies[platform.alias] = aliasSpec(platform.version);
     platforms[target] = { file, size, sha256 };
   }
-  const main = add('mcbot', {
+  const launcher = add(layout(release), {
     description: 'mcbot 原生 Minecraft 机器人命令行工具',
     bin: { mcbot: 'cli.cjs' }, files: ['cli.cjs', 'README.md'],
     optionalDependencies, mcbot: { ...common.mcbot, platforms },
   });
   for (const file of ['cli.cjs', 'README.md']) {
     // 保持 Windows 检出与 Linux 的脚本首行、归档内容一致。
-    writeFileSync(join(main, file), readFileSync(join(here, file), 'utf8').replaceAll('\r\n', '\n'));
+    writeFileSync(join(launcher, file), readFileSync(join(here, file), 'utf8').replaceAll('\r\n', '\n'));
   }
-  chmodSync(join(main, 'cli.cjs'), 0o755);
+  chmodSync(join(launcher, 'cli.cjs'), 0o755);
   return packages;
 }
 
@@ -104,10 +108,9 @@ try {
   const packed = join(tmp, 'packed');
   mkdirSync(packed);
   execFileSync(process.execPath, [npm, 'pack', '--offline', '--ignore-scripts',
-    '--pack-destination', packed, ...packages], { cwd: tmp, stdio: 'inherit' });
+    '--pack-destination', packed, ...packages.map(p => p.dir)], { cwd: tmp, stdio: 'inherit' });
   const files = readdirSync(packed);
-  if (files.length !== packages.length || packages.some(dir =>
-    !files.includes(`wcpe-${basename(dir)}-${manifest.version.slice(1)}.tgz`))) {
+  if (files.length !== packages.length || packages.some(p => !files.includes(p.file))) {
     throw new Error('npm pack 未生成预期的完整包集');
   }
   renameSync(packed, output);

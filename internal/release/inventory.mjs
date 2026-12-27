@@ -41,7 +41,7 @@ export function inventory(manifest, files, packages, digest) {
   for (const name of ['manifest.json', 'checksums.txt']) {
     components.push(component('file', name, name, version, files.get(name)));
   }
-  for (const { file, data, pkg } of packages.values()) {
+  for (const [alias, { file, data, pkg }] of packages) {
     const hash = sha256(data);
     subjects.set(file, hash);
     const item = component('application', file, pkg.name.split('/')[1], pkg.version, hash);
@@ -49,7 +49,7 @@ export function inventory(manifest, files, packages, digest) {
     item.purl = `pkg:npm/${pkg.name.replace('@', '%40')}@${pkg.version}`;
     item.properties = [{ name: 'mcbot:registry', value: pkg.publishConfig.registry }];
     components.push(item);
-    link(file, pkg.name === main
+    link(file, alias === main
       ? Object.keys(pkg.optionalDependencies).map(n => packages.get(n).file)
       : [pkg.files[0]]);
   }

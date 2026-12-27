@@ -2,6 +2,11 @@
 
 ## Unreleased（未发布）
 
+- 公共 npm 与 GitHub Packages 改用 `@wcpe/mcbot` 同名多版本。安装正式版入口即可，五个平台版本使用精确别名与独立标签。此前手工安装独立平台包的用户请改装入口，并按[分发指南](docs/distribution.md#npm-cli)更新锁文件。
+- 可信发布只需绑定入口包名，发布前后核对完整版本、下载摘要、来源证明及 `latest`，恢复时仅补缺失版本。
+
+## [v0.22.0](https://github.com/wcpe/mcbot/releases/tag/v0.22.0)（2026-12-27）
+
 - 发布时校验 GitHub 来源证明和 CycloneDX 物料，按需启用 GitHub Packages 和 GHCR，以只读任务验证安装与镜像拉取。
 - 增加手动公共 npm 可信发布，逐包校验来源、先平台后主包，支持预演、补缺和独立安装验证。
 

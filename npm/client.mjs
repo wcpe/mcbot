@@ -4,8 +4,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { aliasSpec } from './layout.mjs';
 import {
-  ChannelError, checkAudit, checkIdentity, checkVersion, checkWorkflow, githubRegistry, main, registry, requireMatch,
+  ChannelError, RegistryPending, checkAudit, checkIdentity, checkVersion, checkWorkflow,
+  githubRegistry, main, registry, requireMatch,
 } from './publishing.mjs';
 
 function isolated(fn) {
@@ -33,7 +35,12 @@ function npm(cwd, env, args, object) {
     return execFileSync(process.execPath, [process.env.npm_execpath, ...args], {
       env, cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000, maxBuffer: 16 << 20,
     });
-  } catch {
+  } catch (error) {
+    // 公共源可能先同步版本表，稍后才提供下载。只允许对此类只读安装失败重试。
+    if (env.npm_config_registry === registry && args[0] === 'install' &&
+        /\bnpm (?:error|ERR!) code (?:E404|ETARGET)\b/.test(String(error.stderr))) {
+      throw new RegistryPending(`${object} 公共 npm 归档暂不可用，请检查传播状态`);
+    }
     throw new ChannelError(`${object} npm ${args[0]} 失败，请检查源、权限、信任绑定和传播状态`);
   }
 }
@@ -65,43 +72,58 @@ export async function readPackage(url, name, headers = {}) {
   return metadata;
 }
 
-function install(entries, cwd, env, auditOnly) {
-  const objects = entries.map(e => `${e.pkg.name}@${e.pkg.version}`);
+export function installArgs(entries, auditOnly) {
+  // 同一包名的多个版本会相互覆盖。按入口的精确别名安装，保留每个平台的锁记录和验签位置。
+  const objects = entries.map(({ alias, pkg }) => alias === main
+    ? `${main}@${pkg.version}` : `${alias}@${aliasSpec(pkg.version)}`);
   // 仅验签时把跨平台包同时安装为数据，不执行脚本或二进制。实际消费保留 npm 平台选择。
-  npm(cwd, env, ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact',
-    auditOnly ? '--force' : '--include=optional', ...objects], objects.join(' '));
+  return ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact',
+    auditOnly ? '--force' : '--include=optional', ...objects];
+}
+
+function install(entries, cwd, env, auditOnly) {
+  npm(cwd, env, installArgs(entries, auditOnly), entries.map(e => e.pkg.version).join(' '));
   if (auditOnly) return JSON.parse(readFileSync(join(cwd, 'package-lock.json'))).packages;
 }
 
 export function checkLock(lock, entries, url) {
-  for (const { pkg, integrity } of entries) {
-    const item = lock[`node_modules/${pkg.name}`];
-    requireMatch(item?.version === pkg.version && item.integrity === integrity && item.resolved?.startsWith(url),
+  for (const { alias, pkg, integrity } of entries) {
+    const item = lock[`node_modules/${alias}`];
+    requireMatch(item?.version === pkg.version && (item.name ?? alias) === pkg.name &&
+      item.integrity === integrity && item.resolved?.startsWith(url),
       `${pkg.name}@${pkg.version} 安装结果与目标源或归档摘要不符`);
   }
 }
+
+export function publishArgs(entry, url) {
+  // 显式指定 latest 会跳过 npm 自己的防回退检查。入口使用隔离环境的默认标签。
+  const tags = entry.alias === main ? [] : ['--tag=' + entry.tag];
+  const options = url === registry ? ['--access=public', '--provenance'] : [];
+  return ['publish', entry.path, ...tags, ...options, '--ignore-scripts', '--registry=' + url];
+}
+
+const wait = attempt => setTimeout(Math.min(30000, 1000 * 2 ** attempt));
 
 export function publicClient(mode, revision) {
   if (mode === 'publish') checkIdentity(process.env, revision);
   return {
     read: name => readPackage(registry, name),
     validate: checkVersion,
-    wait: attempt => setTimeout(attempt * 2000),
+    wait,
     publish(entry) {
       checkIdentity(process.env, revision);
       requireMatch(mode === 'publish' && readFileSync(entry.path).equals(entry.data),
         `${entry.pkg.name} 发布模式或归档内容变化`);
       isolated((cwd, env) => {
         Object.assign(env, oidcEnvironment(process.env));
-        npm(cwd, env, ['publish', entry.path, '--access=public', '--provenance',
-          '--ignore-scripts', '--registry=' + registry], entry.pkg.name);
+        npm(cwd, env, publishArgs(entry, registry), `${main}@${entry.pkg.version}`);
       });
     },
     verify(entries) {
       isolated((cwd, env) => {
         checkLock(install(entries, cwd, env, true), entries, registry);
         const report = npm(cwd, env, ['audit', 'signatures', '--json', '--include-attestations'],
-          entries.map(e => e.pkg.name).join(' '));
+          entries.map(e => `${main}@${e.pkg.version}`).join(' '));
         checkAudit(entries, JSON.parse(report));
       });
     },
@@ -122,14 +144,14 @@ export function githubClient(mode, revision, token) {
   const validate = (entry, remote) => checkVersion(entry, remote, githubRegistry);
   return {
     read, validate, allowNew: true,
-    wait: attempt => setTimeout(attempt * 2000),
+    wait,
     publish(entry) {
       checkWorkflow(process.env, revision);
       requireMatch(mode === 'publish' && readFileSync(entry.path).equals(entry.data),
         `${entry.pkg.name} 发布模式或归档内容变化`);
       isolated((cwd, env) => {
         githubAuth(env, token);
-        npm(cwd, env, ['publish', entry.path, '--registry=' + githubRegistry, '--ignore-scripts'], entry.pkg.name);
+        npm(cwd, env, publishArgs(entry, githubRegistry), `${main}@${entry.pkg.version}`);
       });
     },
     async verify(entries) {
@@ -140,10 +162,8 @@ export function githubClient(mode, revision, token) {
           checkLock(install(entries, cwd, env, true), entries, githubRegistry);
         });
       } else {
-        for (const entry of entries) {
-          const { name, version } = entry.pkg;
-          validate(entry, (await read(name))?.versions?.[version]);
-        }
+        const metadata = await read(main);
+        for (const entry of entries) validate(entry, metadata?.versions[entry.pkg.version]);
       }
     },
   };
@@ -165,10 +185,10 @@ export function checkInstallation(cwd, packages, manifest, url) {
   checkLock(lock, [wrapper, native], url);
   const dir = join(cwd, 'node_modules', main);
   const entry = join(dir, 'cli.cjs');
-  const file = join(cwd, 'node_modules', native.pkg.name, native.pkg.files[0]);
+  const file = join(cwd, 'node_modules', native.alias, native.pkg.files[0]);
   const target = wrapper.pkg.mcbot.platforms[`${process.platform}-${process.arch}`];
   requireMatch(createHash('sha256').update(readFileSync(file)).digest('hex') === target.sha256,
-    `${native.pkg.name} 安装的程序与发行清单不符`);
+    `${main}@${native.pkg.version} 安装的程序与发行清单不符`);
   const run = (args, input) => execFileSync(process.execPath, [entry, ...args], {
     cwd, env: { PATH: process.env.PATH, HOME: cwd, SystemRoot: process.env.SystemRoot },
     input, timeout: 30000, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
@@ -179,5 +199,5 @@ export function checkInstallation(cwd, packages, manifest, url) {
     info.build === 'release', '主包安装后的版本或依赖不符');
   const events = run(['-ipc'], '{"cmd":"ping"}\n{"cmd":"quit"}\n').trim().split(/\r?\n/);
   requireMatch(events.map(line => JSON.parse(line).event).join(',') === 'ready,pong', '主包 IPC 未通过');
-  console.log(`- ${url} ${main}@${wrapper.pkg.version} ${native.pkg.name} 全新安装和 IPC 通过`);
+  console.log(`- ${url} ${main}@${wrapper.pkg.version} ${native.alias} 全新安装和 IPC 通过`);
 }

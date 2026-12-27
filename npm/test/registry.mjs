@@ -1,10 +1,12 @@
-// 本地只读注册表直接提供 npm pack 生成的字节，不代理公网，不实现发布接口。
+// 只提供真实包名的一份版本表。别名若被当成独立包请求，测试必须失败。
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { main } from '../layout.mjs';
 
 export async function registry(t, packages, token) {
   const tarballs = [];
   const requests = [];
+  const files = new Map([...packages.values()].map(e => [e.file, e]));
   const server = createServer((req, res) => {
     const [name, file] = decodeURIComponent(req.url.slice(1)).split('/-/');
     requests.push(name);
@@ -13,21 +15,26 @@ export async function registry(t, packages, token) {
         .end(JSON.stringify({ error: '需要 read:packages 权限' }));
       return;
     }
-    const entry = packages.get(name);
-    if (req.method !== 'GET' || !entry || (file && file !== entry.file)) {
+    if (req.method !== 'GET' || name !== main || (file && !files.has(file))) {
       res.writeHead(404).end();
       return;
     }
-    const { data, pkg, integrity } = entry;
     if (file) {
-      tarballs.push(name);
+      const { pkg, data } = files.get(file);
+      tarballs.push(pkg.version);
       res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(data);
       return;
     }
-    const dist = { integrity, tarball: `${url}${name}/-/${entry.file}` };
+    const versions = {};
+    const tags = {};
+    for (const entry of files.values()) {
+      const { tag, pkg, integrity } = entry;
+      const dist = { integrity, tarball: `${url}${name}/-/${entry.file}` };
+      versions[pkg.version] = { ...pkg, dist };
+      tags[tag] = pkg.version;
+    }
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
-      name, 'dist-tags': { latest: pkg.version },
-      versions: { [pkg.version]: { ...pkg, dist } },
+      name, 'dist-tags': tags, versions,
     }));
   });
   server.listen(0, '127.0.0.1');
