@@ -20,14 +20,6 @@ type Client struct {
 	events chan Event
 }
 
-// Event IPC 事件。
-type Event struct {
-	Event  string `json:"event"`
-	ID     string `json:"id,omitempty"`
-	Error  string `json:"error,omitempty"`
-	Reason string `json:"reason,omitempty"`
-}
-
 // Spawn 启动 mcbot 二进制进入 IPC 模式。
 func Spawn(binaryPath string) (*Client, error) {
 	cmd := exec.Command(binaryPath, "-ipc")
@@ -70,16 +62,31 @@ func (c *Client) Send(cmd map[string]any) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.stdin.Write(append(data, '\n'))
+	return c.sendLineLocked(data)
+}
+
+func (c *Client) sendLine(data []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sendLineLocked(data)
+}
+
+func (c *Client) sendLineLocked(data []byte) error {
+	_, err := c.stdin.Write(append(data, '\n'))
 	return err
 }
 
 // SpawnBot 便捷：spawn 一个 bot。
 func (c *Client) SpawnBot(id, addr, username string, protocol int32) error {
-	return c.Send(map[string]any{
-		"cmd": "spawn", "id": id, "addr": addr,
-		"username": username, "protocol": protocol,
+	return c.SendCommand(Command{
+		Cmd: "spawn", ID: id, Addr: addr,
+		Username: username, Protocol: protocol,
 	})
+}
+
+// Negotiate 选择普通 IPC 的协议版本。旧客户端可以继续直接发送旧命令。
+func (c *Client) Negotiate(requestID string, versions ...int) error {
+	return c.SendCommand(Command{Cmd: "negotiate", RequestID: requestID, IPCVersions: versions})
 }
 
 // Close 终止子进程。

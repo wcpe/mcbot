@@ -402,7 +402,7 @@ func respawnLoop(b *bot.Bot) {
 					return
 				}
 				if state := b.State(); state.HealthKnown && state.Health <= 0 {
-					_ = b.Respawn()
+					_ = b.ExecuteAction(context.Background(), bot.ActionRequest{Kind: bot.ActionRespawn})
 				}
 			} else if hp > 0 {
 				dead = false
@@ -447,5 +447,7 @@ func digOnce(b *bot.Bot, spec string) {
 			return
 		}
 	}
-	_ = b.DigUntilBreak(x, y, z, 1, 900)
+	_ = b.ExecuteAction(context.Background(), bot.ActionRequest{
+		Kind: bot.ActionDig, X: float64(x), Y: float64(y), Z: float64(z), Face: 1, DurationMS: 900,
+	})
 }

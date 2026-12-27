@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+
+	"github.com/wcpe/mcbot/ipcclient"
 )
 
 // 只有发布构建注入此值。仍需核对主模块版本，不能用它覆盖真实构建信息。
@@ -43,7 +45,7 @@ func describeVersion(info *debug.BuildInfo, release string) cliVersion {
 		MCProtoVersion: unknownVersion, Revision: unknownVersion,
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		IPC: ipcVersion{
-			Version: "unversioned", Transport: "stdio-json", WorkerVersion: botWorkerVersion,
+			Version: ipcclient.ProtocolVersionName, Transport: ipcclient.TransportName, WorkerVersion: botWorkerVersion,
 			WorkerTransports: []string{"stdio-json", "grpc"}, WorkerFeatures: workerFeatures(),
 		},
 	}

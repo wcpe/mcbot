@@ -199,7 +199,7 @@ func (a *botOpAction) tick(ctx *scenarioActionContext, _ int64) scenarioActionRe
 	out, err := operator.vanillaOp(ctx.Step.Op, ctx.Step.Args)
 	a.done = true
 	if err != nil {
-		a.result = actionFailed("ACTION_INTERNAL_ERROR", err.Error(), map[string]any{"op": ctx.Step.Op})
+		a.result = actionFailed(structuredErrorCode(err), err.Error(), map[string]any{"op": ctx.Step.Op})
 		return a.result
 	}
 	a.result = actionSucceeded(map[string]any{"op": ctx.Step.Op, "result": out})

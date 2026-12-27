@@ -98,7 +98,7 @@ for i in 1 2; do
 done
 cmp "$tmp/version-1" "$tmp/version-2"
 printf '%s\n' '{"cmd":"ping"}' '{"cmd":"quit"}' | run "${ipc[@]}" > "$tmp/events"
-jq -se 'map(.event) == ["ready","pong"]' "$tmp/events" >/dev/null || fail "IPC 事件异常"
+jq -se 'map(.event) == ["ready","pong","exiting"]' "$tmp/events" >/dev/null || fail "IPC 事件异常"
 status=0
 run -protocol invalid </dev/null > "$tmp/stdout" 2> "$tmp/stderr" || status=$?
 [[ $status == 2 && ! -s $tmp/stdout && -s $tmp/stderr ]] || fail "参数错误退出码或标准流异常"

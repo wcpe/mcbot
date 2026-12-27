@@ -12,7 +12,7 @@
 - **mod 客户端模拟**：`-modsim forge/fabric/neoforge` 一键画像，自定义 mod 列表与通道宣告，Forge/NeoForge 真机进服验证通过
 - **正版验证**：`-auth online` 接入 session join、RSA/AES 登录加密和本地 mock 验证，令牌只从环境变量读取
 - **压测编排**：ramp 登录速率控制、分批分片（多机分布式）、登录错峰抖动、metrics jsonl 指标流
-- **IPC 模式**：stdin/stdout JSON 行协议，任意语言脚本可远程驱动 bot 群
+- **IPC 模式**：stdin/stdout JSON 行协议，任意语言脚本可远程驱动 bot 群，协议见 [普通 JSON IPC 契约](docs/ipc.md)，动作参数见 [动作执行语义](docs/action-contract.md)
 - **崩溃隔离**：单 bot panic 不拖垮整群——压测数据始终有效
 
 ## 安装
@@ -47,7 +47,7 @@ mcbot --version --json
 | `mcprotoVersion`、`mcprotoReplaced` | 实际协议库版本和是否使用显式替换。本地源码显示 `local`，只通过工作区引入时替换标记可以为 false |
 | `revision`、`modified` | Git 修订、构建时工作树是否有改动。未嵌入时分别为 `unknown`、`null` |
 | `goos`、`goarch` | 二进制目标系统与架构 |
-| `ipc` | 普通 IPC 的 `transport` 与 `version`（目前 `unversioned`），以及 `workerVersion`、`workerTransports`、`workerFeatures` |
+| `ipc` | 普通 IPC 的 `transport` 与版本，以及 `workerVersion`、`workerTransports`、`workerFeatures` |
 
 未识别的版本字符串显示 `unknown`。版本输出用于核对构建内容，产物来源还需核对发布清单和摘要。连接游戏的协议号仍通过 `-protocol` 指定。
 

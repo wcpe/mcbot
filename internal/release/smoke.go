@@ -86,7 +86,7 @@ func probeCLI(ctx context.Context, path string, m manifest) error {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
-	for _, want := range []string{"ready", "pong"} {
+	for _, want := range []string{"ready", "pong", "exiting"} {
 		var msg struct{ Event string }
 		if err = dec.Decode(&msg); err != nil || msg.Event != want {
 			return fmt.Errorf("IPC 缺少预期事件 %s", want)

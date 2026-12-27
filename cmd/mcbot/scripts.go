@@ -235,15 +235,11 @@ func (rt *jmRuntime) executeScriptStep(
 		}
 		return pause(ctx, b, time.Duration(duration)*time.Millisecond)
 	case "move":
-		if op.Pos == nil {
+		request, ok := op.actionRequest()
+		if !ok {
 			return fmt.Errorf("move 缺少坐标")
 		}
-		radius := op.Radius
-		if radius <= 0 {
-			radius = .6
-		}
-		b.WalkToward(op.Pos.X, op.Pos.Z, radius, false)
-		return nil
+		return b.ExecuteAction(ctx, request)
 	case "log":
 		rt.sink.BotEvent(botID, "script-log", map[string]any{
 			"text": op.Text, "scriptId": run.id,

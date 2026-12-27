@@ -25,7 +25,7 @@ func TestDescribeVersion(t *testing.T) {
 	if v.Version != tag || v.Build != "release" || v.Revision != revision || v.Modified == nil || *v.Modified || v.MCProtoVersion != "v0.13.0" || v.MCProtoReplaced {
 		t.Fatalf("发布构建信息不符：%+v", v)
 	}
-	if v.GOOS != runtime.GOOS || v.GOARCH != runtime.GOARCH || v.IPC.Version != "unversioned" || v.IPC.WorkerVersion != botWorkerVersion || !slices.Equal(v.IPC.WorkerFeatures, workerFeatures()) {
+	if v.GOOS != runtime.GOOS || v.GOARCH != runtime.GOARCH || v.IPC.Version != "v1" || v.IPC.WorkerVersion != botWorkerVersion || !slices.Equal(v.IPC.WorkerFeatures, workerFeatures()) {
 		t.Fatalf("平台或控制接口与当前运行时不符：%+v", v)
 	}
 	for _, marker := range []string{"", "v0.0.1"} {
