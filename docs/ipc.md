@@ -72,13 +72,41 @@
 
 连接成功事件包含 `id` 和 `game_protocol`。连接失败事件包含 `error`，可能同时包含 `error_code`。连接断开事件包含 `reason`。
 
+## 异步动作
+
+协商后为动作提供 `request_id` 时，动作会异步执行，旧请求仍保持原来的同步输入和错误事件行为。异步动作支持 `timeout_ms`，范围是 `0..86400000`，零表示不添加 IPC 层截止时间。`dig` 还接受与动作契约一致的 `duration_ms`。
+
+动作会先输出一个非终态的受理事件：
+
+```json
+{"event":"action","id":"b1","request_id":"dig-1","action":"dig","status":"accepted","generation":1}
+```
+
+完成、失败、取消和超时都会输出同一个 `event` 名称，并且只输出一个 `terminal: true` 终态：
+
+```json
+{"event":"action","id":"b1","request_id":"dig-1","action":"dig","status":"completed","terminal":true,"generation":1}
+```
+
+稳定状态包括 `accepted`、`completed`、`failed`、`cancelled` 和 `timeout`。`completed` 只表示 mcbot 已完成本地动作执行或网络写入，不代表 Paper、Folia 或插件已经完成业务处理。服务端业务结果仍由服务端 Harness 判定。
+
+取消请求需要新的 `request_id` 和目标请求标识：
+
+```json
+{"cmd":"cancel","id":"b1","request_id":"cancel-1","target_request_id":"dig-1","ipc_version":1}
+```
+
+目标动作会收到 `status: "cancelled"` 的终态，取消命令本身会收到 `action: "cancel"` 的完成事件，其中也会带回 `target_request_id`。未知或已经结束的目标会让取消命令以 `ACTION_REQUEST_NOT_FOUND` 失败。
+
+同一 Bot 代次内重复使用已经等待或已经结束的 `request_id` 会得到 `DUPLICATE_REQUEST_ID`，不会创建第二个动作。每次 `spawn` 都会产生新的 `generation`。旧连接的迟到完成、取消和超时事件不能完成新连接代次的请求。连接断开会释放该代次的等待者，并以 `ACTION_CONNECTION_ENDED` 终止尚未结束的动作。
+
 ## 错误与退出
 
-协议错误使用 `protocol_error`。当前稳定错误码包括 `ipc_version_unsupported`、`ipc_negotiation_required`、`ipc_version_mismatch` 和 `invalid_json`。动作失败使用 `action_error`，其中 `error_code` 可为 `ACTION_UNSUPPORTED`、`ACTION_INVALID_ARGUMENT`、`ACTION_NOT_CONNECTED` 或 `ACTION_EXECUTION_FAILED`。旧客户端可以继续按事件名称处理。
+协议错误使用 `protocol_error`。当前稳定错误码包括 `ipc_version_unsupported`、`ipc_negotiation_required`、`ipc_version_mismatch` 和 `invalid_json`。动作失败使用 `action_error`，其中 `error_code` 可为 `ACTION_UNSUPPORTED`、`ACTION_INVALID_ARGUMENT`、`ACTION_NOT_CONNECTED`、`ACTION_EXECUTION_FAILED`、`DUPLICATE_REQUEST_ID` 或 `ACTION_REQUEST_ID_REQUIRED`。异步取消还会使用 `ACTION_REQUEST_NOT_FOUND`、`ACTION_CANCELLED`、`ACTION_TIMEOUT` 和 `ACTION_CONNECTION_ENDED`。旧客户端可以继续按事件名称处理。
 
 `quit` 会在关闭前输出 `exiting`，其中 `reason` 为 `quit`。输入管道正常结束时输出 `exiting`，其中 `reason` 为 `eof`。发生输入读取失败时输出 `action_error` 和 `input_error`，然后结束进程。请求标识只表示控制请求的关联关系，不代表服务端业务动作已经成功。
 
-异步动作的请求终态、超时和取消语义由后续控制接口工作定义。当前版本不会把网络写入成功解释为服务端业务成功。
+当前版本不会把网络写入成功解释为服务端业务成功，也不会自动重试带副作用的动作。
 
 ## 最小回放
 
@@ -99,4 +127,12 @@
 输出  {"event":"negotiated","request_id":"hello-1","ipc_version":1,...}
 输入  {"cmd":"ping","request_id":"probe-1","ipc_version":1}
 输出  {"event":"pong","request_id":"probe-1"}
+```
+
+异步动作回放：
+
+```text
+输入  {"cmd":"dig","id":"b1","request_id":"dig-1","ipc_version":1,"duration_ms":100,"timeout_ms":1000}
+输出  {"event":"action","request_id":"dig-1","action":"dig","status":"accepted",...}
+输出  {"event":"action","request_id":"dig-1","action":"dig","status":"completed","terminal":true,...}
 ```

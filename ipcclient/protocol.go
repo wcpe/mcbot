@@ -11,36 +11,55 @@ const ProtocolVersionName = "v1"
 // TransportName 是普通 IPC 的传输名称。
 const TransportName = "stdio-json"
 
+// IPCActionEvent 是异步动作生命周期事件的名称。
+const IPCActionEvent = "action"
+
+const (
+	// IPCActionStatusAccepted 表示请求已经进入当前 Bot 代次的等待队列。
+	IPCActionStatusAccepted = "accepted"
+	// IPCActionStatusCompleted 表示 mcbot 已完成本地动作执行。
+	IPCActionStatusCompleted = "completed"
+	// IPCActionStatusFailed 表示动作执行失败。
+	IPCActionStatusFailed = "failed"
+	// IPCActionStatusCancelled 表示动作在完成前被取消或连接断开。
+	IPCActionStatusCancelled = "cancelled"
+	// IPCActionStatusTimeout 表示动作达到 IPC 截止时间。
+	IPCActionStatusTimeout = "timeout"
+)
+
 // Command 是普通 IPC 的命令结构。
 //
 // Protocol、ID 等字段保留现有客户端使用的名称。新客户端应先使用
 // negotiate 协商，再用 GameProtocol 和 RequestID 等带作用域的字段。
 type Command struct {
-	Cmd          string          `json:"cmd"`
-	ID           string          `json:"id,omitempty"`
-	RequestID    string          `json:"request_id,omitempty"`
-	IPCVersions  []int           `json:"ipc_versions,omitempty"`
-	IPCVersion   int             `json:"ipc_version,omitempty"`
-	Addr         string          `json:"addr,omitempty"`
-	Protocol     int32           `json:"protocol,omitempty"`
-	GameProtocol int32           `json:"game_protocol,omitempty"`
-	Username     string          `json:"username,omitempty"`
-	Message      string          `json:"message,omitempty"`
-	Text         string          `json:"text,omitempty"`
-	X            float64         `json:"x,omitempty"`
-	Y            float64         `json:"y,omitempty"`
-	Z            float64         `json:"z,omitempty"`
-	Radius       float64         `json:"radius,omitempty"`
-	Yaw          float32         `json:"yaw,omitempty"`
-	Pitch        float32         `json:"pitch,omitempty"`
-	Hand         int32           `json:"hand,omitempty"`
-	Entity       int32           `json:"entity,omitempty"`
-	Face         int8            `json:"face,omitempty"`
-	Slot         int16           `json:"slot,omitempty"`
-	Role         string          `json:"role,omitempty"`
-	MoveHz       int             `json:"move_hz,omitempty"`
-	Config       json.RawMessage `json:"config,omitempty"`
-	Target       string          `json:"target,omitempty"`
+	Cmd             string          `json:"cmd"`
+	ID              string          `json:"id,omitempty"`
+	RequestID       string          `json:"request_id,omitempty"`
+	IPCVersions     []int           `json:"ipc_versions,omitempty"`
+	IPCVersion      int             `json:"ipc_version,omitempty"`
+	Addr            string          `json:"addr,omitempty"`
+	Protocol        int32           `json:"protocol,omitempty"`
+	GameProtocol    int32           `json:"game_protocol,omitempty"`
+	Username        string          `json:"username,omitempty"`
+	Message         string          `json:"message,omitempty"`
+	Text            string          `json:"text,omitempty"`
+	X               float64         `json:"x,omitempty"`
+	Y               float64         `json:"y,omitempty"`
+	Z               float64         `json:"z,omitempty"`
+	Radius          float64         `json:"radius,omitempty"`
+	Yaw             float32         `json:"yaw,omitempty"`
+	Pitch           float32         `json:"pitch,omitempty"`
+	Hand            int32           `json:"hand,omitempty"`
+	Entity          int32           `json:"entity,omitempty"`
+	Face            int8            `json:"face,omitempty"`
+	Slot            int16           `json:"slot,omitempty"`
+	Role            string          `json:"role,omitempty"`
+	MoveHz          int             `json:"move_hz,omitempty"`
+	Config          json.RawMessage `json:"config,omitempty"`
+	Target          string          `json:"target,omitempty"`
+	DurationMS      int64           `json:"duration_ms,omitempty"`
+	TimeoutMS       int64           `json:"timeout_ms,omitempty"`
+	TargetRequestID string          `json:"target_request_id,omitempty"`
 }
 
 // EffectiveGameProtocol 返回新字段或旧字段中的游戏协议号。
@@ -73,6 +92,11 @@ type Event struct {
 	IPCVersion           int    `json:"ipc_version,omitempty"`
 	SupportedIPCVersions []int  `json:"supported_ipc_versions,omitempty"`
 	GameProtocol         int32  `json:"game_protocol,omitempty"`
+	Action               string `json:"action,omitempty"`
+	Status               string `json:"status,omitempty"`
+	Terminal             bool   `json:"terminal,omitempty"`
+	Generation           uint64 `json:"generation,omitempty"`
+	TargetRequestID      string `json:"target_request_id,omitempty"`
 }
 
 // SendCommand 使用类型化命令发送一行 JSON。

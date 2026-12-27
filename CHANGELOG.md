@@ -3,6 +3,7 @@
 ## Unreleased（未发布）
 
 - 定义普通 stdin/stdout JSON IPC v1，提供版本协商、请求关联字段、游戏协议字段和明确退出事件，同时保留旧命令兼容。
+- 为协商后的普通 IPC 动作增加 accepted、completed、failed、cancelled 和 timeout 生命周期事件，支持超时、取消、断线释放等待者及 Bot 连接代次隔离。completed 只代表本地动作执行完成，不替代服务端 Harness 判定。
 - 统一普通 IPC、Worker 脚本与场景 `bot_op` 的共用动作校验和错误分类，补充动作入口对照表。
 - macOS x64 和 arm64 保留交叉编译与分发，CI 改为校验架构、包选择和程序摘要，不依赖 macOS 运行器。Windows x64 和 Linux 双架构继续在对应系统验收。
 - 公共 npm 与 GitHub Packages 改用 `@wcpe/mcbot` 同名多版本。安装正式版入口即可，五个平台版本使用精确别名与独立标签。此前手工安装独立平台包的用户请改装入口，并按[分发指南](docs/distribution.md#npm-cli)更新锁文件。

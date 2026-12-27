@@ -158,6 +158,24 @@ func TestIPCNegotiationRejectsUnsupportedVersionAndProtectsNewFields(t *testing.
 	}
 }
 
+func TestIPCAsyncFieldsRequireNegotiation(t *testing.T) {
+	events := runIPCTranscript(t, strings.Join([]string{
+		`{"cmd":"ping","timeout_ms":1}`,
+		`{"cmd":"ping","duration_ms":1}`,
+		`{"cmd":"cancel","target_request_id":"old"}`,
+		`{"cmd":"quit"}`,
+		"",
+	}, "\n"))
+	if got := eventNames(events); got != "ready,protocol_error,protocol_error,protocol_error,exiting" {
+		t.Fatalf("未协商异步字段的事件顺序错误: %s", got)
+	}
+	for i := 1; i <= 3; i++ {
+		if events[i].ErrorCode != "ipc_negotiation_required" {
+			t.Fatalf("第 %d 个异步字段未拒绝: %+v", i, events[i])
+		}
+	}
+}
+
 func TestIPCInvalidJSONKeepsProtocolErrorMachineReadable(t *testing.T) {
 	events := runIPCTranscript(t, "{\"cmd\":\n{\"cmd\":\"quit\"}\n")
 	if got := eventNames(events); got != "ready,action_error,exiting" {
