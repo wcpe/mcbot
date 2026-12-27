@@ -1,0 +1,8 @@
+{
+  "name": "mcbot-distribution-tools",
+  "private": true,
+  "scripts": {
+    "pack:cli": "node pack.mjs",
+    "test": "node test/install.mjs"
+  }
+}
