@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/wcpe/mcbot/ipcclient"
 )
 
 const protocolModule = "github.com/wcpe/mcproto"
@@ -147,7 +149,7 @@ func checkCLI(t *testing.T, bin, wantProto, wantBuild, wantVersion string) {
 	report := command(t, dir, "", bin, "version", "--json")
 	if err := json.Unmarshal(report, &version); err != nil || version.Version != wantVersion || version.Build != wantBuild ||
 		version.MCProtoVersion != wantProto || version.MCProtoReplaced || version.GOOS != runtime.GOOS || version.GOARCH != runtime.GOARCH ||
-		version.IPC.Version != "unversioned" {
+		version.IPC.Version != ipcclient.ProtocolVersionName {
 		t.Fatalf("版本查询与独立构建不符：%s，错误 %v", report, err)
 	}
 	if !bytes.Equal(report, command(t, dir, "", bin, "--version", "--json")) {
