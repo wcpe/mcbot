@@ -5,9 +5,9 @@
 | 运行 CLI、IPC 或 Worker，含离线机器 | [Windows](#windows) 或 [Linux 与 macOS](#linux-与-macos) 的预编译程序 | 固定 GitHub Release 的 `vX.Y.Z` 和校验文件摘要，无需 Go、Node.js |
 | 用本机 Go 工具链安装 CLI | [go install](#用-go-安装-cli) | `cmd/mcbot@vX.Y.Z`，与下载版分目录存放 |
 | 在 Go 代码中使用机器人 | [Go SDK](#go-sdk) | 在应用模块中固定 `github.com/wcpe/mcbot/bot@vX.Y.Z` |
-| Node.js 项目、全局命令或 npx | [公共 npm](distribution.md#npm-cli) | `@wcpe/mcbot@X.Y.Z`，目前仅隔离安装验证 |
-| 需要按仓库管理读取权限 | [GitHub Packages](distribution.md#github-packages) | 同名同版本，项目级源配置，目前仅隔离安装验证 |
-| Linux 容器或流水线 | [多架构 OCI 归档](../container/README.md) | 本地按索引摘要运行，GHCR 尚未发布 |
+| Node.js 项目、全局命令或 npx | [公共 npm](distribution.md#npm-cli) | `@wcpe/mcbot@X.Y.Z`，先核对公共源已发布版本 |
+| 需要按仓库管理读取权限 | [GitHub Packages](distribution.md#github-packages) | 同名同版本，先确认可见性和读取权限，再配置项目级源 |
+| Linux 容器或流水线 | [多架构 OCI 归档](../container/README.md) | 按已核验的索引摘要运行，使用 GHCR 前确认已发布 |
 
 ## 准备下载版
 

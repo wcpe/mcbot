@@ -25,7 +25,7 @@
 go install github.com/wcpe/mcbot/cmd/mcbot@v0.20.0
 ```
 
-在 Go 应用中调用机器人请看 [Go SDK](docs/installation.md#go-sdk)。[安装指南](docs/installation.md)还提供渠道选择、PATH 排查、升级、回退和卸载步骤。公共 npm 与 GitHub Packages 目前仅做[隔离安装验证](docs/distribution.md#npm-cli)。Linux 可用[本地双架构容器](container/README.md)，GHCR 尚未发布。
+在 Go 应用中调用机器人请看 [Go SDK](docs/installation.md#go-sdk)。[安装指南](docs/installation.md)还提供渠道选择、PATH 排查、升级、回退和卸载步骤。公共 npm、GitHub Packages 和 GHCR 可按[可信发布指南](docs/trusted-publishing.md)分别手动启用。选择包源或[双架构镜像](container/README.md)前先核对该渠道的已发布版本与摘要。
 
 ## 查询版本
 

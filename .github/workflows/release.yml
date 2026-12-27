@@ -9,6 +9,18 @@ on:
         options: [preview, publish, resume]
         default: preview
         required: true
+      npm:
+        description: 同时处理公共 npm（先完成六个包的信任绑定）
+        type: boolean
+        default: false
+      github_packages:
+        description: 同时处理 GitHub Packages 的 npm 包
+        type: boolean
+        default: false
+      ghcr:
+        description: 同时处理 GHCR 双架构镜像
+        type: boolean
+        default: false
       version:
         description: 恢复时填写已有标签 vX.Y.Z，预演可选，首次发布留空
         type: string
@@ -47,7 +59,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - &go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -61,6 +74,12 @@ jobs:
           set -euo pipefail
           go run -mod=readonly ./internal/release plan -mode "$MODE" -version "$REQUESTED" -revision "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: 防止将历史目标标记为当前工作流提交
+        if: inputs.mode != 'preview' && (inputs.npm || inputs.github_packages || inputs.ghcr) && steps.plan.outputs.version != '' && steps.plan.outputs.revision != github.sha
+        run: |
+          echo '包和镜像的来源证明只能绑定本次工作流提交，历史版本请单独恢复 Release'
+          exit 1
+
   validate:
     name: 候选版本校验
     needs: plan
@@ -70,6 +89,276 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       revision: ${{ needs.plan.outputs.revision }}
 
+  npm-plan:
+    name: 只读预检公共 npm 的六个包
+    needs: [plan, validate]
+    if: inputs.npm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CHANNEL_MODE: preview
+      CHANNEL: npm
+    steps: &package-steps
+      - &source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - &dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact-id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: dist
+      - &packs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.npm-artifact-id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: .tmp/packages
+      - &check-head
+        name: 写入前再次确认主线和已发布标签
+        if: env.CHANNEL_MODE == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ref in heads/main "tags/$VERSION"; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/$ref" --jq .object.sha)" = "$GITHUB_SHA"
+          done
+      - name: 按固定版本检查、补齐或消费包
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+          MANIFEST_SHA256: ${{ needs.validate.outputs.manifest-sha256 }}
+          GITHUB_PACKAGES_TOKEN: ${{ env.CHANNEL == 'github' && github.token || '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix npm run --silent channel -- --mode "$CHANNEL_MODE" --channel "$CHANNEL" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  npm-publish:
+    name: 使用 OIDC 先发布平台包再发布主包
+    needs: [plan, validate, npm-plan, publish]
+    if: (!cancelled()) && inputs.npm && needs.publish.result == 'success' && needs.npm-plan.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CHANNEL_MODE: publish
+      CHANNEL: npm
+    steps: *package-steps
+
+  npm-check:
+    name: 无发布身份验证 npm 安装和来源
+    needs: [plan, validate, npm-publish]
+    if: (!cancelled()) && needs.npm-publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CHANNEL_MODE: verify
+      CHANNEL: npm
+    steps: *package-steps
+
+  packages-plan:
+    name: 只读预检 GitHub Packages
+    needs: [plan, validate]
+    if: inputs.github_packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: &read-packages
+      contents: read
+      packages: read
+    env:
+      CHANNEL_MODE: preview
+      CHANNEL: github
+    steps: *package-steps
+
+  packages-publish:
+    name: 使用仓库身份发布 GitHub Packages
+    needs: [plan, validate, packages-plan, publish]
+    if: (!cancelled()) && inputs.github_packages && needs.publish.result == 'success' && needs.packages-plan.result == 'success'
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: &write-packages
+      contents: read
+      packages: write
+    env:
+      CHANNEL_MODE: publish
+      CHANNEL: github
+    steps: *package-steps
+
+  packages-check:
+    name: 只读验证 GitHub Packages 归档与主包安装
+    needs: [plan, validate, packages-publish]
+    if: (!cancelled()) && needs.packages-publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: *read-packages
+    env:
+      CHANNEL_MODE: verify
+      CHANNEL: github
+    steps: *package-steps
+
+  ghcr-plan:
+    name: 只读预检 GHCR 标签和摘要
+    needs: [plan, validate]
+    if: inputs.ghcr
+    permissions: *read-packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CHANNEL_MODE: preview
+    steps: &image-steps
+      - *source
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.5.0
+      - &image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.image-artifact-id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: .tmp/image
+      - *check-head
+      - name: 对照 OCI 索引，仅补齐缺失的版本标签
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+          IMAGE_DIGEST: ${{ needs.validate.outputs.image-digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash container/registry.sh "$CHANNEL_MODE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  ghcr-publish:
+    name: 复用 OCI 归档发布 GHCR
+    needs: [plan, validate, ghcr-plan, publish]
+    if: (!cancelled()) && inputs.ghcr && needs.publish.result == 'success' && needs.ghcr-plan.result == 'success'
+    environment: release
+    permissions: *write-packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CHANNEL_MODE: publish
+    steps: *image-steps
+
+  ghcr-check:
+    name: 只读拉取并验证 ${{ matrix.target }}
+    needs: [plan, validate, ghcr-publish]
+    if: (!cancelled()) && needs.ghcr-publish.result == 'success'
+    permissions: *read-packages
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: linux/amd64 }
+          - { runner: ubuntu-24.04-arm, target: linux/arm64 }
+    steps:
+      - *source
+      - *go
+      - *dist
+      - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
+        with:
+          version: v29.7.2
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+      - name: 按摘要拉取及核对容器内程序
+        env:
+          TARGET: ${{ matrix.target }}
+          GHCR_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+          IMAGE_DIGEST: ${{ needs.validate.outputs.image-digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash container/registry.sh verify | tee -a "$GITHUB_STEP_SUMMARY"
+
+  attest:
+    name: 核验并补齐原生程序、包和镜像的证明
+    needs: [plan, validate, npm-plan, packages-plan, ghcr-plan]
+    if: >-
+      (!cancelled()) && github.repository == 'wcpe/mcbot' && inputs.mode != 'preview' &&
+      needs.plan.outputs.revision == github.sha && needs.validate.result == 'success' &&
+      (!inputs.npm || needs.npm-plan.result == 'success') &&
+      (!inputs.github_packages || needs.packages-plan.result == 'success') &&
+      (!inputs.ghcr || needs.ghcr-plan.result == 'success')
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      REVISION: ${{ needs.plan.outputs.revision }}
+      MANIFEST_SHA256: ${{ needs.validate.outputs.manifest-sha256 }}
+      IMAGE_DIGEST: ${{ needs.validate.outputs.image-digest }}
+    steps:
+      - *source
+      - *node
+      - *dist
+      - *packs
+      - *image
+      - name: 签发前确认主线和现有证明
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$REVISION"
+          node internal/release/attest.mjs plan | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 原生文件、清单及 GitHub Packages 归档来源
+        if: steps.evidence.outputs.files-source == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: .tmp/proofs/subjects.txt
+      - name: 原生文件和包的物料清单
+        if: steps.evidence.outputs.files-sbom == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: .tmp/proofs/subjects.txt
+          sbom-path: .tmp/proofs/sbom.json
+      - name: 多架构索引来源
+        if: steps.evidence.outputs.image-source == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/wcpe/mcbot
+          subject-digest: ${{ env.IMAGE_DIGEST }}
+      - name: 多架构索引物料清单
+        if: steps.evidence.outputs.image-sbom == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/wcpe/mcbot
+          subject-digest: ${{ env.IMAGE_DIGEST }}
+          sbom-path: .tmp/proofs/sbom.json
+      - name: 从 GitHub 重读并验签所有对象
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node internal/release/attest.mjs verify | tee -a "$GITHUB_STEP_SUMMARY"
+
   preview:
     name: 只读核对已有渠道
     needs: [plan, validate]
@@ -78,14 +367,8 @@ jobs:
     timeout-minutes: 10
     # 预演与写入共用同一套步骤，只有正式发布和恢复任务有写权限。
     steps: &delivery
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - *source
+      - *go
       - name: 编译当前主线的发布工具并锁定产物 ID
         env:
           ARTIFACT_ID: ${{ needs.validate.outputs.artifact-id }}
@@ -94,12 +377,7 @@ jobs:
           set -euo pipefail
           [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           go build -mod=readonly -o "$RUNNER_TEMP/deliver" ./internal/release
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.validate.outputs.artifact-id }}
-          merge-multiple: true
-          digest-mismatch: error
-          path: dist
+      - *dist
       - name: 复核所有文件，再按模式处理缺项
         shell: bash
         env:
@@ -114,8 +392,14 @@ jobs:
 
   publish:
     name: 手动发布或补齐缺项
-    needs: [plan, validate]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.mode == 'publish' || inputs.mode == 'resume')
+    needs: [plan, validate, attest]
+    if: >-
+      (!cancelled()) && needs.plan.result == 'success' && needs.validate.result == 'success' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      (inputs.mode == 'publish' || inputs.mode == 'resume') &&
+      (needs.attest.result == 'success' ||
+        (inputs.mode == 'resume' && needs.plan.outputs.revision != github.sha &&
+         !inputs.npm && !inputs.github_packages && !inputs.ghcr))
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -125,7 +409,8 @@ jobs:
   summary:
     name: 汇总本次执行
     if: always()
-    needs: [plan, validate, preview, publish]
+    needs: [plan, validate, preview, publish, attest, npm-plan, npm-publish, npm-check,
+            packages-plan, packages-publish, packages-check, ghcr-plan, ghcr-publish, ghcr-check]
     permissions: {}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -138,6 +423,16 @@ jobs:
           VALIDATE: ${{ needs.validate.result }}
           PREVIEW: ${{ needs.preview.result }}
           PUBLISH: ${{ needs.publish.result }}
+          PROOFS: ${{ needs.attest.result }}
+          PKG_PLAN: ${{ needs.packages-plan.result }}
+          PKG_PUBLISH: ${{ needs.packages-publish.result }}
+          PKG_CHECK: ${{ needs.packages-check.result }}
+          GHCR_PLAN: ${{ needs.ghcr-plan.result }}
+          GHCR_PUBLISH: ${{ needs.ghcr-publish.result }}
+          GHCR_CHECK: ${{ needs.ghcr-check.result }}
+          NPM_PLAN: ${{ needs.npm-plan.result }}
+          NPM_PUBLISH: ${{ needs.npm-publish.result }}
+          NPM_CHECK: ${{ needs.npm-check.result }}
         run: |
           {
             echo "### mcbot $VERSION"
@@ -146,5 +441,8 @@ jobs:
             echo "- 测试、编译和五平台原生运行 $VALIDATE"
             echo "- 只读预演 $PREVIEW"
             echo "- Go 标签和 GitHub Release $PUBLISH"
-            echo "- npm、GitHub Packages 和 GHCR 尚未启用"
+            echo "- npm 预检 $NPM_PLAN，发布 $NPM_PUBLISH，验签与安装 $NPM_CHECK"
+            echo "- 来源证明与 CycloneDX $PROOFS"
+            echo "- GitHub Packages 预检 $PKG_PLAN，发布 $PKG_PUBLISH，安装 $PKG_CHECK"
+            echo "- GHCR 预检 $GHCR_PLAN，发布 $GHCR_PUBLISH，按摘要拉取 $GHCR_CHECK"
           } >> "$GITHUB_STEP_SUMMARY"
