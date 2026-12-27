@@ -2,6 +2,7 @@
 
 ## Unreleased（未发布）
 
+- 定义普通 stdin/stdout JSON IPC v1，提供版本协商、请求关联字段、游戏协议字段和明确退出事件，同时保留旧命令兼容。
 - macOS x64 和 arm64 保留交叉编译与分发，CI 改为校验架构、包选择和程序摘要，不依赖 macOS 运行器。Windows x64 和 Linux 双架构继续在对应系统验收。
 - 公共 npm 与 GitHub Packages 改用 `@wcpe/mcbot` 同名多版本。安装正式版入口即可，五个平台版本使用精确别名与独立标签。此前手工安装独立平台包的用户请改装入口，并按[分发指南](docs/distribution.md#npm-cli)更新锁文件。
 - 可信发布只需绑定入口包名，发布前后核对完整版本、下载摘要、来源证明及 `latest`，恢复时仅补缺失版本。

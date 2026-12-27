@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	"github.com/wcpe/mcbot/bot"
+	"github.com/wcpe/mcbot/ipcclient"
 	"github.com/wcpe/mcproto/version"
 )
 
@@ -36,34 +38,60 @@ import (
 //   {"event":"action_error","id":"b1","error":"..."}
 //   {"event":"pong"}（对 {"cmd":"ping"} 的应答——活性探测）
 
-type ipcCommand struct {
-	Cmd      string          `json:"cmd"`
-	ID       string          `json:"id"`
-	Addr     string          `json:"addr"`
-	Protocol int32           `json:"protocol"`
-	Username string          `json:"username"`
-	Message  string          `json:"message"`
-	Text     string          `json:"text"`
-	X        float64         `json:"x"`
-	Y        float64         `json:"y"`
-	Z        float64         `json:"z"`
-	Yaw      float32         `json:"yaw"`
-	Pitch    float32         `json:"pitch"`
-	Hand     int32           `json:"hand"`
-	Entity   int32           `json:"entity"`
-	Face     int8            `json:"face"`
-	Slot     int16           `json:"slot"`
-	Role     string          `json:"role"`
-	MoveHz   int             `json:"move_hz"`
-	Config   json.RawMessage `json:"config"`
-	Target   string          `json:"target"`
+// ipcCommand 和 ipcEvent 复用公开 ipcclient 契约，避免消费端与命令端各自维护字段。
+type ipcCommand = ipcclient.Command
+type ipcEvent = ipcclient.Event
+
+type ipcSession struct {
+	negotiatedVersion int
 }
 
-type ipcEvent struct {
-	Event  string `json:"event"`
-	ID     string `json:"id,omitempty"`
-	Error  string `json:"error,omitempty"`
-	Reason string `json:"reason,omitempty"`
+func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
+	if s.negotiatedVersion == 0 && (c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0) {
+		return &ipcEvent{
+			Event:     "protocol_error",
+			RequestID: c.RequestID,
+			ErrorCode: "ipc_negotiation_required",
+			Error:     "使用 request_id、ipc_version 或 game_protocol 前必须先协商 IPC 版本",
+		}
+	}
+	if c.IPCVersion != 0 && c.IPCVersion != s.negotiatedVersion {
+		return &ipcEvent{
+			Event:     "protocol_error",
+			RequestID: c.RequestID,
+			ErrorCode: "ipc_version_mismatch",
+			Error:     "命令中的 IPC 版本与已协商版本不符",
+		}
+	}
+	return nil
+}
+
+func (s *ipcSession) negotiate(c ipcCommand) ipcEvent {
+	for _, candidate := range c.IPCVersions {
+		if candidate == ipcclient.ProtocolVersion {
+			s.negotiatedVersion = candidate
+			return ipcEvent{
+				Event:                "negotiated",
+				RequestID:            c.RequestID,
+				Transport:            ipcclient.TransportName,
+				ApplicationVersion:   ipcApplicationVersion(),
+				IPCVersion:           candidate,
+				SupportedIPCVersions: []int{ipcclient.ProtocolVersion},
+			}
+		}
+	}
+	return ipcEvent{
+		Event:                "protocol_error",
+		RequestID:            c.RequestID,
+		ErrorCode:            "ipc_version_unsupported",
+		Error:                "没有可用的 IPC 协议版本",
+		SupportedIPCVersions: []int{ipcclient.ProtocolVersion},
+	}
+}
+
+func ipcApplicationVersion() string {
+	info, _ := debug.ReadBuildInfo()
+	return describeVersion(info, releaseVersion).Version
 }
 
 func ipcEmit(ev ipcEvent) {
@@ -81,13 +109,19 @@ func (x *ipcBot) close() { x.b.Close(); x.d.halt(); <-x.done }
 
 func runIPC() {
 	bots := map[string]*ipcBot{}
+	session := &ipcSession{}
 	defer func() {
 		for _, x := range bots {
 			x.close()
 		}
 	}()
 	shared := version.NewRegistry()
-	ipcEmit(ipcEvent{Event: "ready"})
+	ipcEmit(ipcEvent{
+		Event:                "ready",
+		Transport:            ipcclient.TransportName,
+		ApplicationVersion:   ipcApplicationVersion(),
+		SupportedIPCVersions: []int{ipcclient.ProtocolVersion},
+	})
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 65536), 1<<20)
 	for sc.Scan() {
@@ -96,11 +130,21 @@ func runIPC() {
 		}
 		var c ipcCommand
 		if err := json.Unmarshal(sc.Bytes(), &c); err != nil {
-			ipcEmit(ipcEvent{Event: "action_error", Error: err.Error()})
+			ipcEmit(ipcEvent{Event: "action_error", ErrorCode: "invalid_json", Error: err.Error()})
+			continue
+		}
+		if c.Cmd == "negotiate" {
+			ipcEmit(session.negotiate(c))
+			continue
+		}
+		if protocolError := session.validate(c); protocolError != nil {
+			ipcEmit(*protocolError)
 			continue
 		}
 		id := c.ID
-		report := func(err error) { ipcEmit(ipcEvent{Event: "action_error", ID: id, Error: err.Error()}) }
+		report := func(err error) {
+			ipcEmit(ipcEvent{Event: "action_error", ID: id, RequestID: c.RequestID, Error: err.Error()})
+		}
 		x := bots[id]
 		if x != nil {
 			select {
@@ -113,26 +157,31 @@ func runIPC() {
 		}
 		switch c.Cmd {
 		case "ping":
-			ipcEmit(ipcEvent{Event: "pong"})
+			ipcEmit(ipcEvent{Event: "pong", RequestID: c.RequestID})
 		case "quit":
+			ipcEmit(ipcEvent{Event: "exiting", RequestID: c.RequestID, Reason: "quit"})
 			return
 		case "spawn":
-			if c.Protocol == 0 {
+			if c.EffectiveGameProtocol() == 0 {
 				c.Protocol = 763
+			} else if c.GameProtocol != 0 {
+				c.Protocol = c.GameProtocol
 			}
 			if x != nil || id == "" || c.MoveHz < 0 || c.MoveHz > 20 {
-				ipcEmit(ipcEvent{Event: "connect_failed", ID: id, Error: "重复或无效的 ID 或频率"})
+				ipcEmit(ipcEvent{Event: "connect_failed", ID: id, RequestID: c.RequestID, GameProtocol: c.Protocol, Error: "重复或无效的 ID 或频率"})
 				continue
 			}
 			b := newIPCBot(c, shared)
-			b.OnDisconnect = func(reason string) { ipcEmit(ipcEvent{Event: "disconnected", ID: id, Reason: reason}) }
+			b.OnDisconnect = func(reason string) {
+				ipcEmit(ipcEvent{Event: "disconnected", ID: id, RequestID: c.RequestID, GameProtocol: c.Protocol, Reason: reason})
+			}
 			if err := b.Connect(c.Addr); err != nil {
-				ipcEmit(ipcEvent{Event: "connect_failed", ID: id, Error: err.Error()})
+				ipcEmit(ipcEvent{Event: "connect_failed", ID: id, RequestID: c.RequestID, GameProtocol: c.Protocol, Error: err.Error()})
 				continue
 			}
 			x = &ipcBot{b: b, done: make(chan struct{})}
 			bots[id] = x
-			ipcEmit(ipcEvent{Event: "connected", ID: id})
+			ipcEmit(ipcEvent{Event: "connected", ID: id, RequestID: c.RequestID, GameProtocol: c.Protocol})
 			go func(inst *ipcBot) { defer close(inst.done); _ = inst.b.Run() }(x)
 		case "disconnect":
 			if x != nil {
@@ -150,7 +199,9 @@ func runIPC() {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		ipcEmit(ipcEvent{Event: "action_error", Error: err.Error()})
+		ipcEmit(ipcEvent{Event: "action_error", ErrorCode: "input_error", Error: err.Error()})
+	} else {
+		ipcEmit(ipcEvent{Event: "exiting", Reason: "eof"})
 	}
 }
 
@@ -171,7 +222,7 @@ func (x *ipcBot) do(c ipcCommand, report func(error)) error {
 			}
 		}
 		x.d.start(context.Background(), b, plan, report)
-		ipcEmit(ipcEvent{Event: "behavior_changed", ID: c.ID})
+		ipcEmit(ipcEvent{Event: "behavior_changed", ID: c.ID, RequestID: c.RequestID})
 		return nil
 	case "chat":
 		return b.Chat(c.Message)
@@ -209,8 +260,3 @@ func newIPCBot(c ipcCommand, shared *version.Registry) *bot.Bot {
 		World: bot.NewWorldStore(),
 	}
 }
-
-// 坐标整型化辅助（dig 等需要 int32 坐标）。
-func (c ipcCommand) XI() int32 { return int32(c.X) }
-func (c ipcCommand) YI() int32 { return int32(c.Y) }
-func (c ipcCommand) ZI() int32 { return int32(c.Z) }

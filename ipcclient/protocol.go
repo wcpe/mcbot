@@ -1,0 +1,84 @@
+package ipcclient
+
+import "encoding/json"
+
+// ProtocolVersion 是普通 stdin/stdout JSON IPC 的当前版本。
+const ProtocolVersion = 1
+
+// ProtocolVersionName 是面向版本查询和文档的稳定版本名称。
+const ProtocolVersionName = "v1"
+
+// TransportName 是普通 IPC 的传输名称。
+const TransportName = "stdio-json"
+
+// Command 是普通 IPC 的命令结构。
+//
+// Protocol、ID 等字段保留现有客户端使用的名称。新客户端应先使用
+// negotiate 协商，再用 GameProtocol 和 RequestID 等带作用域的字段。
+type Command struct {
+	Cmd          string          `json:"cmd"`
+	ID           string          `json:"id,omitempty"`
+	RequestID    string          `json:"request_id,omitempty"`
+	IPCVersions  []int           `json:"ipc_versions,omitempty"`
+	IPCVersion   int             `json:"ipc_version,omitempty"`
+	Addr         string          `json:"addr,omitempty"`
+	Protocol     int32           `json:"protocol,omitempty"`
+	GameProtocol int32           `json:"game_protocol,omitempty"`
+	Username     string          `json:"username,omitempty"`
+	Message      string          `json:"message,omitempty"`
+	Text         string          `json:"text,omitempty"`
+	X            float64         `json:"x,omitempty"`
+	Y            float64         `json:"y,omitempty"`
+	Z            float64         `json:"z,omitempty"`
+	Yaw          float32         `json:"yaw,omitempty"`
+	Pitch        float32         `json:"pitch,omitempty"`
+	Hand         int32           `json:"hand,omitempty"`
+	Entity       int32           `json:"entity,omitempty"`
+	Face         int8            `json:"face,omitempty"`
+	Slot         int16           `json:"slot,omitempty"`
+	Role         string          `json:"role,omitempty"`
+	MoveHz       int             `json:"move_hz,omitempty"`
+	Config       json.RawMessage `json:"config,omitempty"`
+	Target       string          `json:"target,omitempty"`
+}
+
+// EffectiveGameProtocol 返回新字段或旧字段中的游戏协议号。
+func (c Command) EffectiveGameProtocol() int32 {
+	if c.GameProtocol != 0 {
+		return c.GameProtocol
+	}
+	return c.Protocol
+}
+
+// XI 返回需要整型方块坐标的 X 分量。
+func (c Command) XI() int32 { return int32(c.X) }
+
+// YI 返回需要整型方块坐标的 Y 分量。
+func (c Command) YI() int32 { return int32(c.Y) }
+
+// ZI 返回需要整型方块坐标的 Z 分量。
+func (c Command) ZI() int32 { return int32(c.Z) }
+
+// Event 是普通 IPC 的事件结构。
+type Event struct {
+	Event                string `json:"event"`
+	ID                   string `json:"id,omitempty"`
+	RequestID            string `json:"request_id,omitempty"`
+	Error                string `json:"error,omitempty"`
+	ErrorCode            string `json:"error_code,omitempty"`
+	Reason               string `json:"reason,omitempty"`
+	Transport            string `json:"transport,omitempty"`
+	ApplicationVersion   string `json:"application_version,omitempty"`
+	IPCVersion           int    `json:"ipc_version,omitempty"`
+	SupportedIPCVersions []int  `json:"supported_ipc_versions,omitempty"`
+	GameProtocol         int32  `json:"game_protocol,omitempty"`
+}
+
+// SendCommand 使用类型化命令发送一行 JSON。
+func (c *Client) SendCommand(command Command) error {
+	data, err := json.Marshal(command)
+	if err != nil {
+		return err
+	}
+	return c.sendLine(data)
+}
