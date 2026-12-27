@@ -782,7 +782,7 @@ func checkConsumerVersion(raw []byte, version, revision, build string) error {
 
 func checkConsumerIPC(raw []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	for _, want := range []string{"ready", "pong"} {
+	for _, want := range []string{"ready", "pong", "exiting"} {
 		var event struct {
 			Event string `json:"event"`
 		}

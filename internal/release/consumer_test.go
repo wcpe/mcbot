@@ -102,11 +102,14 @@ func TestConsumerErrorsHidePrivateDetails(t *testing.T) {
 }
 
 func TestCheckConsumerIPC(t *testing.T) {
-	if err := checkConsumerIPC([]byte("{\"event\":\"ready\"}\n{\"event\":\"pong\"}\n")); err != nil {
+	if err := checkConsumerIPC([]byte("{\"event\":\"ready\"}\n{\"event\":\"pong\"}\n{\"event\":\"exiting\"}\n")); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkConsumerIPC([]byte("{\"event\":\"ready\"}\n")); err == nil {
 		t.Fatal("未拒绝缺少 pong 的 IPC 输出")
+	}
+	if err := checkConsumerIPC([]byte("{\"event\":\"ready\"}\n{\"event\":\"pong\"}\n")); err == nil {
+		t.Fatal("未拒绝缺少 exiting 的 IPC 输出")
 	}
 }
 
