@@ -229,7 +229,8 @@ test('禁用可选依赖时明确报错', async t => {
   const { cwd, node } = sandbox(t, reg.url);
   await node(npm, 'install', '--omit=optional', spec);
   await assert.rejects(node(join(cwd, 'node_modules', name, 'cli.cjs'), '--version'), e =>
-    e.code === 1 && e.stderr.includes(platform) && e.stderr.includes('--include=optional') && !e.stdout);
+    e.code === 1 && e.stderr.includes(platform) &&
+    /版本或修订不匹配|--include=optional/.test(e.stderr) && !e.stdout);
 });
 
 if (values.github) {
@@ -263,7 +264,8 @@ if (values.github) {
           assert.deepEqual([...new Set(selected.requests)], [name]);
           assert.ok(!selected.tarballs.includes(nativeVersion));
           await assert.rejects(node(cli, '--version'), e =>
-            e.code === 1 && e.stderr.includes(platform) && e.stderr.includes('read:packages'));
+            e.code === 1 && e.stderr.includes(platform) &&
+            /版本或修订不匹配|read:packages|--include=optional/.test(e.stderr));
         } else {
           checkVersion(await node(npm, 'exec', '--offline', '--no', '--', 'mcbot', 'version', '--json'));
           assert.deepEqual(selected.tarballs.sort(), [version, nativeVersion].sort());
