@@ -7,7 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { parseArgs, promisify } from 'node:util';
-import { archives, registry } from './registry.mjs';
+import { checkInstallation } from '../client.mjs';
+import { archives } from '../archives.mjs';
+import { registry } from './registry.mjs';
 
 const exec = promisify(execFile);
 const { values } = parseArgs({ options: {
@@ -96,6 +98,7 @@ test('固定版本全局安装、项目内安装和 npx 从三个冷缓存启动
       } else {
         const global = mode === 'global';
         await node(npm, 'install', global ? '--global' : '--save-exact', spec);
+        if (!global) checkInstallation(cwd, packages, manifest, reg.url);
         const bin = global ? (win ? prefix : join(prefix, 'bin')) : join(cwd, 'node_modules', '.bin');
         const cmd = join(bin, win ? 'mcbot.cmd' : 'mcbot');
         assert.ok(existsSync(cmd));
@@ -188,6 +191,7 @@ if (values.github) {
         } else {
           checkVersion(await node(npm, 'exec', '--offline', '--no', '--', 'mcbot', 'version', '--json'));
           assert.deepEqual(selected.tarballs.sort(), [name, platform].sort());
+          checkInstallation(cwd, github, manifest, selected.url);
           const lock = JSON.parse(readFileSync(join(cwd, 'package-lock.json')));
           for (const [key, entry] of Object.entries(lock.packages)) {
             if (key) assert.equal(new URL(entry.resolved).origin, new URL(selected.url).origin);

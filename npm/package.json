@@ -2,6 +2,8 @@
   "name": "mcbot-distribution-tools",
   "private": true,
   "scripts": {
+    "channel": "node channel.mjs",
+    "test:publish": "node --test test/publishing.test.mjs test/workflows.test.mjs",
     "pack:cli": "node pack.mjs",
     "test": "node test/install.mjs"
   }

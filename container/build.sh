@@ -38,9 +38,11 @@ cp -- container/Dockerfile "$stage/context/Dockerfile"
 tag="ghcr.io/wcpe/mcbot:${version#v}"
 (
   cd "$stage"
+  # 固定文件时间并关闭构建器随时间变化的内联证明。工作流对最终索引另做签名和物料证明。
   docker buildx build --network=none --platform linux/amd64,linux/arm64 \
+    --build-arg SOURCE_DATE_EPOCH=0 --provenance=false --sbom=false \
     --build-arg "VERSION=$version" --build-arg "REVISION=$revision" --tag "$tag" \
-    --metadata-file metadata.json --output type=oci,dest=result/image.tar context
+    --metadata-file metadata.json --output type=oci,dest=result/image.tar,rewrite-timestamp=true context
   # 归档文件摘要用于传输校验。镜像引用使用多架构索引摘要，两者不可互换。
   digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' metadata.json)
   hash=$(sha256sum < result/image.tar)

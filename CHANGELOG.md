@@ -2,6 +2,11 @@
 
 ## Unreleased（未发布）
 
+- 发布时校验 GitHub 来源证明和 CycloneDX 物料，按需启用 GitHub Packages 和 GHCR，以只读任务验证安装与镜像拉取。
+- 增加手动公共 npm 可信发布，逐包校验来源、先平台后主包，支持预演、补缺和独立安装验证。
+
+## [v0.21.0](https://github.com/wcpe/mcbot/releases/tag/v0.21.0)（2026-12-27）
+
 - 复用发行清单中的 Linux amd64 和 arm64 程序生成多架构 OCI 归档。CI 按摘要核对程序、版本、IPC、只读挂载和终止信号。GHCR 尚未发布。
 - 补充[安装指南](docs/installation.md)，涵盖五个平台的离线校验、固定版本 CLI、Go SDK、PATH 排查、升级、回退与卸载。
 

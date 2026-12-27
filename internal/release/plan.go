@@ -182,7 +182,7 @@ func packageVersion(version string) string { return strings.TrimPrefix(version, 
 func (p releasePlan) report(mode string) error {
 	fmt.Printf("模式 %s，目标 %s，%s\n", mode, p.Revision, p.Reason)
 	if p.Version != "" {
-		fmt.Printf("Go / GitHub Release %s，npm / GitHub Packages / GHCR %s（后三个渠道尚未启用）\n", p.Version, packageVersion(p.Version))
+		fmt.Printf("Go / GitHub Release %s，npm / GitHub Packages / GHCR %s（可选渠道由工作流选择）\n", p.Version, packageVersion(p.Version))
 	}
 	if path := os.Getenv("GITHUB_OUTPUT"); path != "" {
 		out, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0600)

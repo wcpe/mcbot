@@ -49,7 +49,7 @@ npm --prefix npm test -- --dir dist --packs .tmp/packages/npm --github .tmp/pack
 
 ### 安装与运行
 
-以下命令要求目标注册表已提供主包和对应平台包。公共 npm 渠道尚未启用，`X.Y.Z` 应替换为所选注册表实际可用的版本。
+以下命令要求目标注册表已提供主包和对应平台包。公共源发布需先完成[逐包绑定和预演](trusted-publishing.md)，`X.Y.Z` 应替换为所选注册表实际可用的版本。
 
 ```sh
 npm install -g @wcpe/mcbot@X.Y.Z
@@ -67,7 +67,7 @@ npx --yes @wcpe/mcbot@X.Y.Z version --json
 
 ### GitHub Packages
 
-当前只提供打包与隔离安装验证。下面的真实源命令用于正式发布后，先确认主包和五个平台包均可从该源读取。
+手动工作流支持独立启用[GitHub Packages 发布](trusted-publishing.md#github-发布身份与可见性)。运行真实源命令前，先确认主包和五个平台包均可从该源读取。
 
 在独立消费项目中，将[配置模板](../npm/github.npmrc)的两行合并到项目根目录的 `.npmrc`。保留环境变量占位符，不要将真实凭据写进文件。此映射影响项目内所有 `@wcpe` 包，其余作用域继续使用原来的源。请在项目内安装，`npm install -g` 不读取[项目级配置](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc/#per-project-config-file)，可能从其他源安装同名包。无需修改用户全局设置。
 
@@ -116,7 +116,7 @@ bin/release verify -dir downloads -target linux/arm64
 
 可以增加 `-version` 和 `-revision`，与独立获取的版本及完整提交号比较。省略 `-target` 时校验整套目录，缺失文件、多余文件、符号链接、错误平台、错误依赖或摘要不一致均导致非零退出。单平台模式仍校验整份清单与校验文件，只检查所选目标的实际二进制。
 
-完整下载后也可以在目录内运行 `sha256sum -c checksums.txt`。摘要用于发现文件损坏，来源须另外核对。由同一不可信来源提供的文件及其摘要不能独立证明来源。
+完整下载后也可以在目录内运行 `sha256sum -c checksums.txt`。摘要用于发现文件损坏，来源须另外核对。由同一不可信来源提供的文件及其摘要不能独立证明来源。正式程序的签名和物料清单可用[GitHub CLI 验证](trusted-publishing.md#核验-github-来源和物料)。
 
 ## 清单约定
 
@@ -143,10 +143,10 @@ GOWORK=off go run -mod=readonly ./internal/release plan -mode preview
 
 1. 只扫描主线正式版本及其后的提交。无交付项时记录跳过原因。只有 `build(deps)` 时递增补丁号，只有 `chore(deps)` 时跳过。首次发布从 `v0.1.0` 起，破坏性改动从 `v1.0.0` 起。已有同提交的多个稳定标签时需明确指定恢复对象。
 2. 共用只读 CI 的测试、构建和五平台原生验证。版本只推导一次。校验完成后按本次工作流的产物 ID 取回文件，使用触发提交上的维护工具复核完整目录、目标提交和版本。上游任务失败时没有写入任务。
-3. 只给正式发布和恢复任务 `contents: write`。核对远端主线与轻量标签，逐项确认已有 Release、草稿及资产。新版本先创建 Go 模块标签，再创建带目标提交和清单 SHA-256 的草稿。此时 Go 标签已可见，中断时保留原标签。
+3. 只给 GitHub Release 发布和恢复任务 `contents: write`。核对远端主线与轻量标签，逐项确认已有 Release、草稿及资产。新版本先创建 Go 模块标签，再创建带目标提交和清单 SHA-256 的草稿。此时 Go 标签已可见，中断时保留原标签。
 4. 先上传清单与校验文件，再上传程序。每次上传都核对返回的长度与摘要。重新读取全部七个文件，确认无误后才公开草稿，最后再次读取公开结果。工作流摘要列出目标提交、版本映射、待补文件、上传进度与各阶段状态。
 5. 失败后先查工作流摘要。尚无标签时使用 `publish`。已有标签时使用 `resume`，包括只创建标签、草稿部分上传、文件已齐但尚未公开、公开后缺少个别资产等情形。对同名文件只允许摘要与长度完全一致。重建内容变化、来源不明、标签移动、缺少服务端摘要、未完成的上传和不可变版本缺失文件都会停止。保留现状调查，不自动删除、移动或覆盖。
 
-Go 模块和 GitHub Release 使用 `vX.Y.Z`。npm、GitHub Packages 和 GHCR 约定使用 `X.Y.Z`。CI 生成的包和镜像只用于验证，工作流不申请包发布权限。恢复历史版本时，使用触发提交的渠道工具校验旧版原生文件，保留原版本号与修订。后续渠道须先检查同版的提交和摘要，仅补缺项并重新读取结果。
+Go 模块和 GitHub Release 使用 `vX.Y.Z`。npm、GitHub Packages 和 GHCR 约定使用 `X.Y.Z`。三个渠道分别勾选，配置、最小权限和签名验证见[可信发布指南](trusted-publishing.md)。普通 CI 保持只读。恢复历史版本时，使用触发提交的渠道工具校验旧版原生文件，保留原版本号与修订。当前提交先核验来源证明和物料，再写入发布资产。历史提交仅允许恢复已有 GitHub Release，无法用当前身份补签或补发历史包。
 
 恢复面向采用本清单、草稿标记和验证工具的版本。旧版已发布资产保持原样。GitHub 侧的行为见[发布记录](https://docs.github.com/en/rest/releases/releases)、[发行资产](https://docs.github.com/en/rest/releases/assets)与[标签引用](https://docs.github.com/en/rest/git/refs)。
