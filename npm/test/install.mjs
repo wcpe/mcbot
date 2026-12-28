@@ -20,6 +20,9 @@ const { values } = parseArgs({ options: {
 const base = process.env.INIT_CWD || process.cwd();
 const manifest = JSON.parse(readFileSync(resolve(base, values.dir, 'manifest.json')));
 const version = manifest.version.slice(1);
+// 恢复历史发布时，渠道测试使用当前脚本配合旧二进制。0.0.0 是本次 PR 的测试版本。
+const [major, minor, patch] = version.split('.').map(Number);
+const legacyExit = version !== '0.0.0' && major === 0 && (minor < 26 || (minor === 26 && patch === 0));
 const name = '@wcpe/mcbot';
 const spec = `${name}@${version}`;
 const target = `${process.platform}-${process.arch}`;
@@ -73,16 +76,26 @@ async function interactive(cli, options, signal) {
   const event = async () => {
     const { value, done } = await lines.next();
     assert.ok(!done, '未收到预期的 IPC 事件，输出流已关闭');
-    return JSON.parse(value).event;
+    return JSON.parse(value);
   };
   try {
-    assert.equal(await event(), 'ready');
+    assert.equal((await event()).event, 'ready');
     assert.ok(existsSync(join(options.cwd, '带 空格.jsonl')));
     child.stdin.write('{"cmd":"ping"}\n');
-    assert.equal(await event(), 'pong');
+    assert.equal((await event()).event, 'pong');
     if (signal) child.kill(signal);
     else child.stdin.end('{"cmd":"quit"}\n');
-    assert.deepEqual(await closed, signal ? [null, signal] : [0, null]);
+    if (signal && legacyExit) {
+      assert.deepEqual(await closed, [null, signal]);
+      return;
+    }
+    // 捕获信号后应交付最后一行，再以约定的数字状态退出，不能被信号直接杀死。
+    const last = await event();
+    assert.equal(last.event, 'exiting');
+    assert.equal(last.reason, signal ? signal.toLowerCase() : 'quit');
+    assert.ok((await lines.next()).done, 'exiting 后仍有输出');
+    const status = signal ? { SIGINT: 130, SIGTERM: 143 }[signal] : 0;
+    assert.deepEqual(await closed, [status, null]);
   } finally {
     child.stdin.destroy();
     if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
@@ -191,8 +204,10 @@ test('交互式 IPC、参数、错误退出及异常依赖', async t => {
   if (!win) {
     for (const sig of ['SIGINT', 'SIGTERM']) await interactive(cli, options, sig);
   }
-  await assert.rejects(node(cli, '-protocol', 'bad protocol'), e =>
-    e.code === 2 && e.stderr.includes('bad protocol') && !e.stdout);
+  const invalid = 'bad protocol';
+  await assert.rejects(node(cli, '-protocol', invalid), e =>
+    e.code === 2 && !e.stdout && (legacyExit ? e.stderr.includes(invalid)
+      : e.stderr.startsWith('game_protocol_unsupported ') && !e.stderr.includes(invalid)));
   await assert.rejects(node('-e', "Object.defineProperty(process,'arch',{value:'unknown'});require(process.argv[1])", cli),
     e => e.code === 1 && e.stderr.includes('不支持平台'));
 
