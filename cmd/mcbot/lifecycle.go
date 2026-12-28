@@ -14,6 +14,10 @@ import (
 	"github.com/wcpe/mcproto/version"
 )
 
+func validBotUsername(name string) bool {
+	return name != "" && len(name) <= 16 && !strings.ContainsAny(name, "\x00\r\n \t")
+}
+
 func (c *jmBotConfig) prepare() (*jmBotInstance, error) {
 	if c.ID == "" || strings.TrimSpace(c.Host) == "" || strings.ContainsAny(c.Host, "\x00\r\n") || c.Port < 1 || c.Port > 65535 || c.Generation < 0 {
 		return nil, fmt.Errorf("无效的机器人标识、代次或服务地址")
@@ -28,14 +32,14 @@ func (c *jmBotConfig) prepare() (*jmBotInstance, error) {
 	if c.Username == "" {
 		c.Username = c.Name
 	}
-	if c.Username == "" || len(c.Username) > 16 || strings.ContainsAny(c.Username, "\x00\r\n ") {
+	if !validBotUsername(c.Username) {
 		return nil, fmt.Errorf("无效的游戏用户名")
 	}
 	if c.Version == "" {
 		c.Version = "1.20.1"
 	}
 	if _, ok := version.Resolve(c.Version); !ok {
-		return nil, fmt.Errorf("不支持版本 %q", c.Version)
+		return nil, fmt.Errorf("不支持的游戏版本")
 	}
 	if c.ViewDistance < 0 || c.ViewDistance > 32 {
 		return nil, fmt.Errorf("视距超出 0..32")
@@ -48,11 +52,11 @@ func (c *jmBotConfig) prepare() (*jmBotInstance, error) {
 	}
 	plan, err := parseBehavior(c.Behavior, c.Target, c.BehaviorConfig)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("行为配置无效")
 	}
 	scenario, err := parseScenario(*c)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("场景配置无效")
 	}
 	return &jmBotInstance{cfg: *c, plan: plan, scenario: scenario, status: "connecting", done: make(chan struct{})}, nil
 }
@@ -196,7 +200,7 @@ func (rt *jmRuntime) runBot(i *jmBotInstance) {
 	defer i.cancel()
 	defer func() {
 		if cause := recover(); cause != nil {
-			rt.fail(i, "PANIC", fmt.Sprintf("机器人异常已隔离: %v", cause))
+			rt.fail(i, "PANIC", "机器人异常已隔离")
 		}
 	}()
 	cfg := i.cfg
@@ -217,7 +221,7 @@ func (rt *jmRuntime) runBot(i *jmBotInstance) {
 	if strings.EqualFold(strings.TrimSpace(cfg.Auth), "online") {
 		authenticator, err := newOnlineModeAuthenticatorFromEnv()
 		if err != nil {
-			rt.fail(i, "AUTH_CONFIG_INVALID", err.Error())
+			rt.fail(i, "AUTH_CONFIG_INVALID", "在线认证配置无效")
 			return
 		}
 		b.OnlineMode = authenticator
@@ -229,16 +233,17 @@ func (rt *jmRuntime) runBot(i *jmBotInstance) {
 	}
 	addr := net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(cfg.Host, "["), "]"), strconv.Itoa(cfg.Port))
 	if err := b.ConnectContext(i.ctx, addr); err != nil {
-		rt.fail(i, "CONNECT_FAILED", err.Error())
+		code, message, _ := connectionFailure(err)
+		rt.fail(i, code, message)
 		return
 	}
 	defer b.Close()
 	closer := context.AfterFunc(i.ctx, b.Close)
 	defer closer()
 	ended := make(chan error, 1)
-	b.OnDisconnect = func(reason string) {
+	b.OnDisconnect = func(string) {
 		rt.mu.Lock()
-		i.endReason = reason
+		i.endReason = "连接意外中断"
 		rt.mu.Unlock()
 	}
 	go func() { ended <- b.Run() }()
@@ -248,8 +253,8 @@ func (rt *jmRuntime) runBot(i *jmBotInstance) {
 	case <-i.ctx.Done():
 		<-ended
 		return
-	case err := <-ended:
-		rt.fail(i, "CONNECT_ENDED", fmt.Sprint(err))
+	case <-ended:
+		rt.fail(i, "CONNECT_ENDED", "连接意外中断")
 		return
 	case <-timer.C:
 		b.Close()
@@ -277,8 +282,8 @@ func (rt *jmRuntime) runBot(i *jmBotInstance) {
 		go func() {
 			defer close(scenarioDone)
 			defer func() {
-				if r := recover(); r != nil {
-					rt.behaviorError(i, fmt.Errorf("场景异常已隔离: %v", r))
+				if recover() != nil {
+					rt.behaviorError(i, ipcActionPanicError())
 					b.Close()
 				}
 			}()
@@ -287,7 +292,7 @@ func (rt *jmRuntime) runBot(i *jmBotInstance) {
 	} else {
 		rt.restoreBehavior(i)
 	}
-	err := <-ended
+	<-ended
 	i.ctl.Lock()
 	i.drive.halt()
 	i.ctl.Unlock()
@@ -301,7 +306,7 @@ func (rt *jmRuntime) runBot(i *jmBotInstance) {
 	if scenarioDone != nil {
 		<-scenarioDone
 	}
-	rt.fail(i, "CONNECT_ENDED", fmt.Sprint(err))
+	rt.fail(i, "CONNECT_ENDED", "连接意外中断")
 }
 
 func (rt *jmRuntime) fail(i *jmBotInstance, code, msg string) {
@@ -337,16 +342,17 @@ func (rt *jmRuntime) sendCommand(id, command string) error {
 }
 
 func (rt *jmRuntime) behaviorError(i *jmBotInstance, err error) {
+	_, message := actionFailure(err)
 	rt.mu.Lock()
 	if rt.bots[i.cfg.ID] != i || i.ctx.Err() != nil {
 		rt.mu.Unlock()
 		return
 	}
-	i.errorCode, i.lastError = "BEHAVIOR_FAILED", err.Error()
+	i.errorCode, i.lastError = "BEHAVIOR_FAILED", message
 	snap := rt.snapshotOf(i)
 	rt.mu.Unlock()
 	rt.sink.BotState([]*jmSnapshot{snap})
-	rt.sink.BotEvent(i.cfg.ID, "error", map[string]any{"error": err.Error()})
+	rt.sink.BotEvent(i.cfg.ID, "error", map[string]any{"error": snap.LastError})
 }
 
 func (rt *jmRuntime) restoreBehavior(i *jmBotInstance) {
@@ -370,7 +376,7 @@ func (rt *jmRuntime) restoreBehavior(i *jmBotInstance) {
 func (rt *jmRuntime) setBehavior(id, name, target string, raw json.RawMessage) error {
 	plan, err := parseBehavior(name, target, raw)
 	if err != nil {
-		return newBotError(id, "", err.Error())
+		return newBotError(id, bot.ActionErrorInvalidArgument, "行为配置无效")
 	}
 	rt.mu.Lock()
 	i := rt.bots[id]
@@ -391,7 +397,7 @@ func (rt *jmRuntime) setBehavior(id, name, target string, raw json.RawMessage) e
 	rt.mu.Lock()
 	if i.ctx.Err() != nil || rt.bots[id] != i || i.script != nil {
 		rt.mu.Unlock()
-		return newBotError(id, "", fmt.Sprintf("Bot %s 已离线或正在执行脚本", id))
+		return newBotError(id, ipcActionNotReady, "机器人已离线或正在执行脚本")
 	}
 	b := i.b
 	i.plan = plan

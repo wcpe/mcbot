@@ -307,17 +307,42 @@ func (rt *jmRuntime) fleetSnapshot() []*jmSnapshot {
 }
 
 type jsonSink struct {
-	outMu sync.Mutex
+	process      *processControl
+	writingSince atomic.Pointer[time.Time]
 }
 
 func (s *jsonSink) emit(v any) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return
+	s.process.outMu.Lock()
+	defer s.process.outMu.Unlock()
+	start := time.Now()
+	s.writingSince.Store(&start)
+	defer s.writingSince.Store(nil)
+	s.process.writeJSONLocked(v)
+}
+
+// 父进程停止读输出时，上一条回复可能卡在写管道，下一条命令也无法移交，
+// 导致扫描器看不到后面的 EOF。只在同一次输出持续阻塞时中止，允许慢命令正常执行。
+func (s *jsonSink) handoff(lines chan<- string, line string) bool {
+	select {
+	case lines <- line:
+		return true
+	default:
 	}
-	s.outMu.Lock()
-	_, _ = os.Stdout.Write(append(data, '\n'))
-	s.outMu.Unlock()
+	ticker := time.NewTicker(inputDrainGrace / 2)
+	defer ticker.Stop()
+	for {
+		select {
+		case lines <- line:
+			return true
+		case <-s.process.ctx.Done():
+			return false
+		case now := <-ticker.C:
+			if start := s.writingSince.Load(); start != nil && now.Sub(*start) >= inputDrainGrace {
+				s.process.failOutput()
+				return false
+			}
+		}
+	}
 }
 
 func (s *jsonSink) WorkerReady(rt *jmRuntime) {
@@ -357,39 +382,82 @@ func (s *jsonSink) BotError(errMsg string) {
 }
 
 func (s *jsonSink) BotErrorDetail(botID, errorCode, errMsg string) {
-	event := map[string]any{"evt": "bot-error", "error": errMsg}
-	if botID != "" {
-		event["botId"] = botID
+	s.commandError("", botID, errorCode, errMsg)
+}
+
+func (s *jsonSink) commandError(requestID, botID, code, message string) {
+	s.emit(struct {
+		Event     string `json:"evt"`
+		RequestID string `json:"requestId,omitempty"`
+		BotID     string `json:"botId,omitempty"`
+		ErrorCode string `json:"errorCode,omitempty"`
+		Error     string `json:"error"`
+	}{"bot-error", requestID, botID, code, message})
+}
+
+// Worker 旧命令曾在运行时直接上报错误，丢掉了 JSON 请求标识。统一由请求入口回复一次。
+func (s *jsonSink) rejectCommand(requestID, botID string, err error) {
+	var be *botError
+	var field *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &be):
+		code := be.ErrorCode
+		if code == "" {
+			// 旧 Worker 对未创建和未连接的 Bot 都未指定错误码。
+			code = bot.ActionErrorNotConnected
+		}
+		s.commandError(requestID, be.BotID, code, be.Message)
+	case errors.As(err, &field):
+		s.commandError(requestID, botID, "invalid_json", "Worker 命令字段类型无效")
+	default:
+		code, message := actionFailure(err)
+		s.commandError(requestID, botID, code, message)
 	}
-	if errorCode != "" {
-		event["errorCode"] = errorCode
-	}
-	s.emit(event)
 }
 
 // runJMIPC JM JSON 兼容模式主循环。
-func runJMIPC(workerEpochGen int) {
-	sink := &jsonSink{}
+func (p *processControl) runJMIPC(workerEpochGen int) int {
+	sink := &jsonSink{process: p}
 	rt := newJMRuntime(workerEpochGen, sink)
 	stop := make(chan struct{})
-	defer close(stop)
 	defer rt.shutdown()
+	defer close(stop)
 	go rt.heartbeatLoop(stop)
 	go rt.stateLoop(stop)
 	sink.WorkerReady(rt)
 
-	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 262144), 8<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+	lines := make(chan string)
+	go func() {
+		sc := bufio.NewScanner(os.Stdin)
+		sc.Buffer(make([]byte, 262144), 8<<20)
+		for sc.Scan() {
+			if !sink.handoff(lines, sc.Text()) {
+				return
+			}
+		}
+		if sc.Err() != nil {
+			p.stop(&processExit{reason: "input_error", code: 1})
+		} else {
+			p.stop(&processExit{reason: "eof"})
+		}
+	}()
+	for p.ctx.Err() == nil {
+		var line string
+		select {
+		case line = <-lines:
+			line = strings.TrimSpace(line)
+		case <-p.ctx.Done():
+			continue
+		}
 		if line == "" {
 			continue
 		}
 		var head struct {
-			Cmd string `json:"cmd"`
+			Cmd       string `json:"cmd"`
+			RequestID string `json:"requestId"`
 		}
 		if err := json.Unmarshal([]byte(line), &head); err != nil {
-			sink.BotError("无效的 JSON 消息: " + err.Error())
+			sink.commandError(head.RequestID, "", "invalid_json", "无效的 JSON 消息")
 			continue
 		}
 		raw := json.RawMessage(line)
@@ -402,7 +470,7 @@ func runJMIPC(workerEpochGen int) {
 				Bots           []jmBotConfig `json:"bots"`
 			}
 			if err := json.Unmarshal(raw, &cmd); err != nil {
-				sink.BotError("create-bots 解析失败: " + err.Error())
+				sink.commandError(head.RequestID, "", "invalid_json", "create-bots 解析失败")
 				continue
 			}
 			results := rt.createBots(cmd.Bots)
@@ -420,7 +488,7 @@ func runJMIPC(workerEpochGen int) {
 				BotIDs     []string `json:"botIds"`
 			}
 			if err := json.Unmarshal(raw, &cmd); err != nil {
-				sink.BotError("stop-bots 解析失败: " + err.Error())
+				sink.commandError(head.RequestID, "", "invalid_json", "stop-bots 解析失败")
 				continue
 			}
 			results := rt.stopGeneration(cmd.BotIDs, cmd.Generation)
@@ -430,33 +498,30 @@ func runJMIPC(workerEpochGen int) {
 				"results":   results,
 			})
 		case "get-fleet-snapshot":
-			var cmd struct {
-				RequestID string `json:"requestId"`
-			}
-			_ = json.Unmarshal(raw, &cmd)
-			sink.emit(map[string]any{"evt": "fleet-snapshot-result", "requestId": cmd.RequestID, "bots": rt.fleetSnapshot()})
+			sink.emit(map[string]any{"evt": "fleet-snapshot-result", "requestId": head.RequestID, "bots": rt.fleetSnapshot()})
 		case "send-command":
 			var cmd struct {
 				BotID   string `json:"botId"`
 				Command string `json:"command"`
 			}
 			if err := json.Unmarshal(raw, &cmd); err != nil {
-				sink.BotError("send-command 解析失败: " + err.Error())
+				sink.commandError(head.RequestID, cmd.BotID, "invalid_json", "send-command 解析失败")
 				continue
 			}
 			if err := rt.sendCommand(cmd.BotID, cmd.Command); err != nil {
-				rt.emitBotErrorFor(err, cmd.BotID)
+				sink.rejectCommand(head.RequestID, cmd.BotID, err)
 				continue
 			}
 			sink.emit(map[string]any{"evt": "command-sent", "botId": cmd.BotID, "command": cmd.Command})
 		case "set-behavior", "command-schedule", "command-schedule-release", "command-schedule-cancel", "signal-actions", "run-script", "stop-script":
 			if err := rt.handleJSON(sink, head.Cmd, raw); err != nil {
-				sink.BotError(head.Cmd + ": " + err.Error())
+				sink.rejectCommand(head.RequestID, "", err)
 			}
 		default:
-			sink.BotError("未知命令: " + head.Cmd)
+			sink.commandError(head.RequestID, "", "ACTION_UNSUPPORTED", "未知 Worker 命令")
 		}
 	}
+	return p.exit().code
 }
 
 const botWorkerVersion = "0.2.0"

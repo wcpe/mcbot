@@ -82,11 +82,15 @@ func (c Command) ZI() int32 { return int32(c.Z) }
 
 // Event 是普通 IPC 的事件结构。
 type Event struct {
-	Event                string        `json:"event"`
-	ID                   string        `json:"id,omitempty"`
-	RequestID            string        `json:"request_id,omitempty"`
-	Error                string        `json:"error,omitempty"`
-	ErrorCode            string        `json:"error_code,omitempty"`
+	Event     string `json:"event"`
+	ID        string `json:"id,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+	Error     string `json:"error,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
+	// Retryable 仅提示条件改变后可重新尝试，不保证重放已有副作用的命令安全。
+	Retryable bool `json:"retryable,omitempty"`
+	// Fatal 表示控制进程不能继续工作。缺省时错误只影响当前命令或 Bot。
+	Fatal                bool          `json:"fatal,omitempty"`
 	Reason               string        `json:"reason,omitempty"`
 	Transport            string        `json:"transport,omitempty"`
 	ApplicationVersion   string        `json:"application_version,omitempty"`

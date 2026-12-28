@@ -2,6 +2,7 @@
 
 ## Unreleased（未发布）
 
+- 统一 CLI、普通 IPC 和 Worker 的[错误与退出](docs/ipc/README.md#错误与退出)。普通 IPC 区分命令、连接与进程错误，保留可解析的请求标识并避免回显原始配置。致命输入错误现返回 1。退出时先收尾动作和连接，最后写出 `exiting`。父进程应持续读取到 EOF 并核对退出码。Go 客户端支持并发、重复关闭。
 - [文档站](https://mcbot.wcpe.top/) 迁移到 Docusaurus，按功能目录自动生成侧边栏，保留原有页面地址和标题锚点，支持中英文搜索和直达 [mcproto 文档](https://mcproto.wcpe.top/)。
 - 增加 `mcbot capabilities` 和普通 IPC v1 能力查询，支持按游戏协议离线预检必需动作，并按 Bot 连接、位置和落地状态报告当前可用性。
 - 在 `main` 上恢复历史 GitHub Packages 时，核对原始标签和提交，允许已验证的历史发布身份，并将恢复模式传入包校验步骤。详见[仅恢复历史 GitHub Packages](docs/releases/trusted-publishing.md#仅恢复历史-github-packages)。

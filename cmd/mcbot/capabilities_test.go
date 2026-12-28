@@ -246,7 +246,15 @@ func TestIPCCapabilitiesFollowConnection(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("服务端未收到协议 %d 的槽位包", tc.protocol)
 		}
-		response("spawn", "disconnected", "")
+		// 主动 disconnect 仍为正常离场，对端关闭则必须能按原连接请求归因。
+		wantCode := ""
+		if tc.protocol == 767 {
+			wantCode = "CONNECT_ENDED"
+		}
+		left := response("spawn", "disconnected", wantCode)
+		if left.Generation != gen || left.Reason == "" || left.Fatal || left.Retryable {
+			t.Fatalf("断线错误分类或代次错误 %+v", left)
+		}
 		disconnected()
 	}
 	finishIPCProcessFixture(f)

@@ -310,27 +310,30 @@ func (s *botWorkerServer) SendCommand(_ context.Context, req *botworkerpb.SendCo
 }
 
 // runJMGRPC gRPC 服务模式入口：unix socket 监听 + 事件循环。
-func runJMGRPC(workerEpochGen int, socketPath string) {
-
+func (p *processControl) runJMGRPC(workerEpochGen int, socketPath string) int {
 	lis, err := net.Listen("unix", socketPath)
 	if err != nil {
-		_, _ = os.Stderr.WriteString("gRPC socket 监听失败: " + err.Error() + "\n")
-		os.Exit(1)
+		_, _ = os.Stderr.WriteString("WORKER_LISTEN_FAILED gRPC 套接字监听失败\n")
+		return 1
 	}
+	defer lis.Close()
 	sink := newGRPCSink()
 	rt := newJMRuntime(workerEpochGen, sink)
 	sink.rt = rt
 	stop := make(chan struct{})
-	defer close(stop)
 	defer rt.shutdown()
+	defer close(stop)
 	go rt.heartbeatLoop(stop)
 	go rt.stateLoop(stop)
 
 	server := grpc.NewServer()
 	botworkerpb.RegisterBotWorkerServiceServer(server, &botWorkerServer{rt: rt})
-	_, _ = os.Stderr.WriteString("mcbot gRPC bot-worker 就绪: " + socketPath + "\n")
-	if err := server.Serve(lis); err != nil {
-		_, _ = os.Stderr.WriteString("gRPC 服务退出: " + err.Error() + "\n")
-		os.Exit(1)
+	stopServer := context.AfterFunc(p.ctx, server.Stop)
+	defer stopServer()
+	_, _ = os.Stderr.WriteString("mcbot gRPC bot-worker 就绪\n")
+	if err := server.Serve(lis); err != nil && p.ctx.Err() == nil {
+		_, _ = os.Stderr.WriteString("WORKER_SERVE_FAILED gRPC 服务异常退出\n")
+		return 1
 	}
+	return 0
 }

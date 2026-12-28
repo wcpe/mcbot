@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -37,14 +36,14 @@ func (s *ipcSession) runAction(c ipcCommand, x *ipcBot, report func(error)) (err
 		}
 	}()
 	action, registered := ipcActions[c.Cmd]
-	call := ipcCall{ipcCommand: c, ctx: context.Background(), inst: x, report: report}
+	call := ipcCall{ipcCommand: c, ctx: s.ctx, inst: x, report: report}
 	if s.negotiatedVersion == 0 {
 		// 保留旧客户端的同步调用和错误语义。
 		if x == nil {
-			return fmt.Errorf("机器人未连接")
+			return &bot.ActionError{Code: bot.ActionErrorNotConnected, Message: "机器人未连接"}
 		}
 		if !registered {
-			return fmt.Errorf("未知命令 %q", c.Cmd)
+			return &bot.ActionError{Code: bot.ActionErrorUnsupported, Message: "未知的普通 IPC 动作"}
 		}
 		return action.run(call)
 	}
@@ -137,12 +136,12 @@ func (c ipcCall) behave() error {
 	}
 	plan, err := parseBehavior(c.Role, c.Target, c.Config)
 	if err != nil {
-		return err
+		return &bot.ActionError{Code: bot.ActionErrorInvalidArgument, Message: "行为配置无效"}
 	}
 	b := c.inst.b
 	if c.MoveHz != 0 {
 		if err = b.SetMoveHz(c.MoveHz); err != nil {
-			return err
+			return &bot.ActionError{Code: bot.ActionErrorInvalidArgument, Message: "行为频率无效"}
 		}
 	}
 	behaviorErrors := make(chan error, 1)
@@ -158,7 +157,7 @@ func (c ipcCall) behave() error {
 			c.report(err)
 		}
 	})
-	ipcEmit(ipcEvent{Event: "behavior_changed", ID: c.ID, RequestID: c.RequestID})
+	c.inst.process.emit(ipcEvent{Event: "behavior_changed", ID: c.ID, RequestID: c.RequestID})
 	if c.waitBehavior {
 		select {
 		case err := <-behaviorErrors:
