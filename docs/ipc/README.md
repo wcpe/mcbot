@@ -90,6 +90,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 | `supported_game_protocols`、`game_protocol`、`game_version`、`protocol_supported` | 内置游戏协议号列表，以及本次选择的协议、对应游戏版本和加载结果 |
 | `scope`、`connection_state`、`session_ready` | 查询范围、连接状态和当前连接是否处于可操作的 play 阶段 |
 | `actions`、`events` | 当前二进制已注册的普通 IPC 动作和可能发出的事件，按名称排序 |
+| `event_stream` | 可订阅的 `categories`、双向帧上限、控制队列和订阅数预算。旧版缺少此对象时不要发送订阅命令 |
 | `cli_mod_profiles`、`ipc_spawn_profiles` | 直连 CLI 支持原版、Fabric、Forge 和 NeoForge 画像，普通 IPC 的 `spawn` 目前仅支持原版 |
 | `worker_features` | 专用 Worker 的能力标识，独立于普通 IPC 动作清单 |
 
@@ -133,9 +134,79 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 连接成功事件包含 `id`、`game_protocol` 和 `generation`。连接失败事件包含 `error` 和 `error_code`。断线事件沿用创建连接时的 `request_id` 和 `generation`，通过 `reason` 说明原因。主动 `disconnect` 和进程正常收尾不附带断线错误码。
 
+## 事件订阅与流量控制
+
+订阅适用于协商后的普通 IPC v1。先通过 `capabilities` 核对 `event_stream.categories`，再选取 `connected` 的 `id` 和 `generation`。v0.27.0 及更早版本没有此能力。控制回应、动作终态和连接事件始终独立交付。没有订阅时不输出遥测。
+
+### 创建和取消订阅
+
+假设 `b1` 的连接代次是 1。下面两条命令分别订阅方块变化和位置校正。
+
+```jsonl
+{"cmd":"subscribe","id":"b1","generation":1,"request_id":"s1","subscription_id":"blocks","category":"block_change"}
+{"cmd":"subscribe","id":"b1","generation":1,"request_id":"s2","subscription_id":"pose","category":"position_correction"}
+```
+
+`request_id` 关联本次控制命令，`subscription_id` 持续标识订阅。两者与 `id` 均须非空。订阅时 `id` 和 `subscription_id` 各自最多 128 个 UTF-8 字节。省略 `generation` 或填 0 会选择当前连接。建议保留代次，防止重连后误取消同名订阅。
+
+```jsonl
+{"event":"subscribed","id":"b1","generation":1,"request_id":"s1","subscription_id":"blocks","category":"block_change"}
+{"event":"subscribed","id":"b1","generation":1,"request_id":"s2","subscription_id":"pose","category":"position_correction"}
+{"event":"telemetry","id":"b1","generation":1,"subscription_id":"blocks","category":"block_change","block":{"x":2,"y":65,"z":3,"state_id":13}}
+{"event":"telemetry","id":"b1","generation":1,"subscription_id":"pose","category":"position_correction","position":{"x":2.5,"y":65,"z":-3,"yaw":0,"pitch":0}}
+```
+
+- `block_change` 给出绝对方块坐标和对应游戏版本的状态编号。服务端可能在区块首次发送时已经包含某次变化。订阅没有历史回放，验收增量广播前应先确认服务端已下发目标区块。
+- `position_correction` 只报告收到并确认的服务端位置校正，已解析相对坐标。不会逐帧输出本地运动推算。
+- 相同连接、标识和类别重复订阅会再确认一次，仍只保留一份订阅。不同订阅标识可以监听同一类别。每个连接最多 8 份，全进程最多 4096 份。
+
+取消时只指定订阅标识和连接，不传 `category`。
+
+```json
+{"cmd":"unsubscribe","id":"b1","generation":1,"request_id":"u1","subscription_id":"blocks"}
+```
+
+```json
+{"event":"unsubscribed","id":"b1","generation":1,"request_id":"u1","subscription_id":"blocks","category":"block_change"}
+```
+
+收到 `unsubscribed` 后该订阅不会再交付样本。已开始写出的样本排在回执前，尚在队列中的样本会被移除。断线释放此代次全部订阅，重连后需要重新订阅。未连接时返回 `action_error` 和 `ACTION_NOT_CONNECTED`。以下错误通过 `protocol_error` 返回。
+
+| 错误码 | 处理方式 |
+| --- | --- |
+| `ipc_invalid_field` | 核对命令、类别、标识及其长度 |
+| `ipc_generation_mismatch` | 重新确认当前连接代次 |
+| `subscription_conflict` | 同名订阅已用于其他类别，换标识或先取消 |
+| `subscription_not_found` | 当前连接没有该订阅，检查是否已取消或重连 |
+| `subscription_limit` | 先释放不再使用的订阅 |
+
+### 帧与队列预算
+
+| 方向或队列 | 上限 | 计量方式 |
+| --- | --- | --- |
+| stdin 命令 | 1 MiB | JSON 的 UTF-8 字节数 |
+| stdout 事件 | 2 MiB | JSON 转义后的 UTF-8 字节数 |
+| 进程控制输出 | 128 帧且合计不超过 4 MiB | 已编码的待发帧，包含每行的 LF |
+| 进程遥测 | 每份订阅 1 个待发样本 | 仅存固定字段，在写出时编码 |
+| Go 客户端 `Events()` | 256 帧且合计不超过 8 MiB | 尚未取出的事件按原始 JSON 长度计 |
+
+单帧恰好等于上限时可读。空白计入长度，LF 或 CRLF 行尾除外。最后一条命令也可以由 EOF 结束。队列预算不包含正在编解码或写入的帧、系统管道、Go 对象和消费端已取出的数据。
+
+二进制字段若使用标准带填充 Base64，`n` 个原始字节需 `4 × ceil(n / 3)` 个文本字节。先编码空字段测得整条 JSON 的长度 `h`，再按 `3 × floor((帧上限 - h) / 4)` 计算可容纳的最大原始字节数。1 MiB 原始数据展开为 1,398,104 字节，保留原文和一份编码结果至少需要 2,446,680 字节，另计信封、分配器和临时副本。此计算不代表已支持插件频道命令。
+
+写出时优先处理控制回应和动作终态。同一订阅短时间积压多个样本时，仅保留最新一个，即使方块坐标不同也会合并。`telemetry.coalesced` 与取消回执中的 `coalesced` 为该订阅累计替换次数，省略表示 0。需要完整变更历史时应使用服务端记录。协商后的 `exiting.queue` 汇总退出帧入队前的统计。
+
+| 字段 | 含义 |
+| --- | --- |
+| `peak_control_frames`、`peak_control_bytes` | 待发控制帧数、总字节数各自的峰值 |
+| `peak_telemetry` | 同时有待发样本的订阅数峰值 |
+| `coalesced`、`discarded` | 全进程被新值替换的样本数、因取消或断线移除的待发样本数 |
+
 ## 异步动作
 
 协商后为动作提供 `request_id` 时，动作会异步执行，旧请求仍保持原来的同步输入和错误事件行为。异步动作支持 `timeout_ms`，范围是 `0..86400000`，零表示不添加 IPC 层截止时间。`dig` 还接受与动作契约一致的 `duration_ms`。
+
+等待受理回执进入控制队列的时间也计入 `timeout_ms`。入队时已经超时的动作会按顺序报告受理和超时，不会再启动执行。受理回执无法入队导致进程收尾时，也不会启动该动作。
 
 动作会先输出一个非终态的受理事件：
 
@@ -192,9 +263,11 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 批量发送时应限制在途命令数，尤其要等 `spawn` 应答再向该 Bot 发送操作。输入端最多预读 32 条排队命令。队列满且连续 1 秒无法入队时，后续未入队命令收到 `action_error` 和错误码 `ipc_busy`，直至有空位。这些请求尚未执行，拒绝通知可以先于队列中的响应返回。父进程应按 `request_id` 关联。合法 `quit` 和 EOF 仍会被读取。退出时已入队的探活和校验结果会按序交付，未启动的操作收到 `COMMAND_CANCELLED`。
 
-输入读取失败或单行触及扫描上限时，进程通过带 `fatal: true` 的 `action_error` 报告 `input_error`，随后清理并返回 1。输出管道断开或满载时连拒绝通知也无法在 1 秒内写出，父进程可能收不到最后一行，应同时读取标准错误并等待[进程退出码](../cli/README.md#退出码)。控制进程退出码不代替服务端验收结论。
+输入读取失败或单行超过上限时，进程通过带 `fatal: true` 的 `action_error` 报告 `input_error`，超长命令还带 `reason: "frame_too_large"`。随后清理并返回 1。控制帧等待空位超过 1 秒、单次写入超过 1 秒、事件编码超长和管道写入失败分别在标准错误报告 `output_overflow`、`output_timeout`、`output_frame_too_large`、`output_error`。这些错误会使进程清理并返回 1，父进程可能收不到完整终态或最后一行。应同时读取标准错误并核对[进程退出码](../cli/README.md#退出码)，未确认的动作需要从服务端查证。
 
-Go 客户端可并发或重复调用 `Client.Close()`，各调用者获得同一结果。关闭时仍应消费 `Events()`。关闭期间队列已满导致无法交付事件时，`Close` 会报错。超过 5 秒仍不退出时，客户端终止子进程并报告超时。关闭后发送返回 `io.ErrClosedPipe`。
+Go 客户端用 `SendCommand` 或 `Send` 发送超限命令时，本地返回 `ipcclient.ErrFrameTooLarge`，管道仍可继续使用。自管子进程可用 `ipcclient.NewEventScanner` 读取大事件并检查 `Err()`。
+
+`Client.Close()` 支持并发和重复调用，结果相同。使用期间持续读取 `Events()`，事件流结束后也要核对 `Close` 的结果。事件超限或格式无效会触发收尾，分别可用 `errors.Is` 识别 `ipcclient.ErrFrameTooLarge` 和 `ipcclient.ErrInvalidEvent`。队列满载持续 1 秒或关闭时仍无空间，客户端会停止交付、排空管道并通过 `Close` 报告 `ipcclient.ErrEventQueueFull`。已交付事件仍可读取。超过 5 秒仍不退出时客户端终止子进程并报告超时。关闭后发送返回 `io.ErrClosedPipe`。
 
 JianManager JSON Worker 的 `bot-error` 通过 `requestId` 和 `errorCode` 关联命令失败。gRPC Worker 保留现有消息类型。连接失败在 Worker 状态中以 `CONNECT_FAILED`、`CONNECT_TIMEOUT` 或 `CONNECT_ENDED` 表达。JSON Worker 通过 EOF 结束，不发送普通 IPC 的 `exiting`。父进程应持续读取输出。如果后续输入无法交给 Worker 处理，且同一次输出持续阻塞超过 1 秒，进程会启动限时清理并返回 1。
 

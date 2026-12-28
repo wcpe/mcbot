@@ -44,7 +44,7 @@ printf '%s\n' '{"cmd":"ping"}' '{"cmd":"quit"}' | mcbot -ipc
 echo $?
 ```
 
-`ready` 表示进程可以接收指令。要创建机器人，请按 [IPC 契约](docs/ipc/README.md)发送 `spawn` 并等待 `connected`。需要请求关联、超时和取消时先协商 IPC v1。
+`ready` 表示进程可以接收指令。要创建机器人，请按 [IPC 契约](docs/ipc/README.md)发送 `spawn` 并等待 `connected`。需要请求关联、超时和取消时先协商 IPC v1。若 `capabilities` 返回 `event_stream`，还可以按连接[订阅方块变化和位置校正](docs/ipc/README.md#事件订阅与流量控制)。
 
 如果 `mcbot -h` 已列出 `capabilities`，还可以在启动场景前[离线预检必需动作](docs/cli/README.md#检查场景所需的动作)，连接后按 Bot 的当前状态查询可用性。
 

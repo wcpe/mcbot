@@ -126,7 +126,9 @@ func (s *ipcSession) capabilities(c ipcCommand, x *ipcBot) ipcEvent {
 		IPCSpawnProfiles: []string{"vanilla"}, WorkerFeatures: workerFeatures(),
 		Actions: make([]ipcclient.CapabilityAction, 0, len(ipcActionNames)),
 		Events: []string{ipcclient.IPCActionEvent, "action_error", "behavior_changed", "capabilities",
-			"connect_failed", "connected", "disconnected", "exiting", "negotiated", "pong", "protocol_error", "ready"},
+			"connect_failed", "connected", "disconnected", "exiting", "negotiated", "pong", "protocol_error", "ready",
+			"subscribed", "telemetry", "unsubscribed"},
+		EventStream: ipcStreamCapabilities(),
 	}
 	for _, name := range ipcActionNames {
 		_, supported := actions[name]

@@ -27,6 +27,7 @@ type processExit struct {
 	reason    string
 	requestID string
 	code      int
+	oversized bool
 }
 
 func (e *processExit) Error() string { return e.reason }
@@ -37,17 +38,12 @@ type processControl struct {
 	stop         context.CancelCauseFunc
 	outMu        sync.Mutex
 	outputFailed atomic.Bool
+	ipc          *ipcOutput
 }
 
 func (p *processControl) exit() *processExit {
 	end, _ := context.Cause(p.ctx).(*processExit)
 	return end
-}
-
-func (p *processControl) writeJSON(v any) {
-	p.outMu.Lock()
-	defer p.outMu.Unlock()
-	p.writeJSONLocked(v)
 }
 
 func (p *processControl) writeJSONLocked(v any) {
@@ -99,11 +95,19 @@ func runCLI(args []string) int {
 
 func (p *processControl) status(status int) int {
 	if p.outputFailed.Load() {
-		fmt.Fprintln(os.Stderr, "output_error 无法写入控制管道")
+		reason := "output_error"
+		if p.ipc != nil {
+			if e := p.ipc.failure.Load(); e != nil {
+				reason = e.reason
+			}
+		}
+		fmt.Fprintln(os.Stderr, reason, "无法完整交付控制管道输出")
 		return 1
 	}
 	if end := p.exit(); end != nil {
-		if end.reason == "input_error" {
+		if end.oversized {
+			fmt.Fprintln(os.Stderr, "input_error frame_too_large 命令超过字节上限")
+		} else if end.reason == "input_error" {
 			fmt.Fprintln(os.Stderr, "input_error 无法读取控制管道或输入行过长")
 		}
 		return end.code

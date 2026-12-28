@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -41,7 +40,7 @@ func startIPCProcessFixture(t *testing.T) *ipcProcessFixture {
 	}
 	fixture := &ipcProcessFixture{t: t, cmd: cmd, stdin: stdin, events: make(chan ipcclient.Event, 128)}
 	go func() {
-		scanner := bufio.NewScanner(stdout)
+		scanner := ipcclient.NewEventScanner(stdout)
 		for scanner.Scan() {
 			var event ipcclient.Event
 			if json.Unmarshal(scanner.Bytes(), &event) == nil {

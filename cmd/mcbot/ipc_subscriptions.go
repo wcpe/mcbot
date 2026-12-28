@@ -1,0 +1,191 @@
+package main
+
+import (
+	"container/list"
+	"strings"
+	"sync/atomic"
+
+	"github.com/wcpe/mcbot/bot"
+	"github.com/wcpe/mcbot/ipcclient"
+	"github.com/wcpe/mcproto/session"
+)
+
+const (
+	ipcMaxSubscriptions       = 4096
+	ipcMaxSubscriptionsPerBot = 8
+	ipcMaxSubscriptionIDBytes = 128
+)
+
+func ipcStreamCapabilities() *ipcclient.EventStream {
+	return &ipcclient.EventStream{
+		Categories:      []string{ipcclient.CategoryBlockChange, ipcclient.CategoryPositionCorrection},
+		MaxCommandBytes: ipcclient.MaxCommandBytes, MaxEventBytes: ipcclient.MaxEventBytes,
+		MaxControlFrames: ipcControlFrames, MaxControlBytes: ipcControlBytes,
+		MaxSubscriptions: ipcMaxSubscriptions, MaxSubscriptionsPerBot: ipcMaxSubscriptionsPerBot,
+		MaxSubscriptionIDBytes: ipcMaxSubscriptionIDBytes,
+	}
+}
+
+// 每次连接使用独立索引。同名 Bot 重新登录时，旧回调不能向新的订阅投递。
+type ipcObservers struct {
+	active     atomic.Bool
+	byID       map[string]*ipcSubscription
+	byCategory map[string]map[string]*ipcSubscription
+}
+
+type ipcSubscription struct {
+	owner        *ipcObservers
+	botID        string
+	generation   uint64
+	id, category string
+	pending      *list.Element
+	coalesced    uint64
+	block        ipcclient.BlockChange
+	position     ipcclient.PositionCorrection
+}
+
+func (s *ipcSubscription) event() ipcEvent {
+	ev := ipcEvent{Event: "telemetry", ID: s.botID, Generation: s.generation, SubscriptionID: s.id, Category: s.category, Coalesced: s.coalesced}
+	// 在锁内复制本次快照，编码时允许网络协程写入下一个样本。
+	if s.category == ipcclient.CategoryBlockChange {
+		v := s.block
+		ev.Block = &v
+	} else {
+		v := s.position
+		ev.Position = &v
+	}
+	return ev
+}
+
+func (q *ipcOutput) attachLocked(s *ipcSubscription) {
+	o := s.owner
+	if o.byID == nil {
+		o.byID = make(map[string]*ipcSubscription)
+		o.byCategory = make(map[string]map[string]*ipcSubscription)
+	}
+	if o.byCategory[s.category] == nil {
+		o.byCategory[s.category] = make(map[string]*ipcSubscription)
+	}
+	o.byID[s.id] = s
+	o.byCategory[s.category][s.id] = s
+	q.subscriptions++
+	o.active.Store(true)
+}
+
+func (q *ipcOutput) detachLocked(s *ipcSubscription) {
+	if s.pending != nil {
+		q.telemetry.Remove(s.pending)
+		s.pending = nil
+		q.stats.Discarded++
+	}
+	o := s.owner
+	delete(o.byID, s.id)
+	delete(o.byCategory[s.category], s.id)
+	q.subscriptions--
+	if len(o.byID) == 0 {
+		o.active.Store(false)
+		o.byID = nil
+		o.byCategory = nil
+	}
+}
+
+func (x *ipcBot) detachObservers() {
+	if !x.observers.active.Load() {
+		return
+	}
+	q := x.process.ipc
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, s := range x.observers.byID {
+		q.detachLocked(s)
+	}
+}
+
+func (x *ipcBot) blockChanged(bx, by, bz int32, state int64) {
+	x.observe(ipcclient.CategoryBlockChange, ipcclient.BlockChange{X: bx, Y: by, Z: bz, StateID: state}, ipcclient.PositionCorrection{})
+}
+
+func (x *ipcBot) corrected(p session.PlayerPose) {
+	x.observe(ipcclient.CategoryPositionCorrection, ipcclient.BlockChange{}, ipcclient.PositionCorrection{X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch})
+}
+
+// 网络回调只覆盖本类别最新的固定大小结构，既不序列化也不等待下游。
+func (x *ipcBot) observe(category string, block ipcclient.BlockChange, position ipcclient.PositionCorrection) {
+	if !x.observers.active.Load() {
+		return
+	}
+	q := x.process.ipc
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, s := range x.observers.byCategory[category] {
+		s.block, s.position = block, position
+		if s.pending != nil {
+			s.coalesced++
+			q.stats.Coalesced++
+			continue
+		}
+		s.pending = q.telemetry.PushBack(s)
+		q.stats.PeakTelemetry = max(q.stats.PeakTelemetry, q.telemetry.Len())
+		signalIPC(q.wake)
+	}
+}
+
+// 只有普通 IPC 控制循环能新增订阅。断线可以并行移除，故以连接锁保护准入到回执入队。
+func (p *processControl) subscription(c ipcCommand, x *ipcBot) {
+	ev := ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID}
+	if x == nil {
+		ev.Event, ev.ErrorCode, ev.Error = "action_error", bot.ActionErrorNotConnected, "机器人未连接"
+		p.emit(ev)
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	ev.Generation = x.generation
+	if x.endingLocked() {
+		ev.Event, ev.ErrorCode, ev.Error = "action_error", bot.ActionErrorNotConnected, "机器人未连接"
+		p.emit(ev)
+		return
+	}
+	if c.Generation != 0 && c.Generation != x.generation {
+		ev.ErrorCode, ev.Error = "ipc_generation_mismatch", "订阅操作的连接代次已失效"
+		p.emit(ev)
+		return
+	}
+	ev.SubscriptionID = c.SubscriptionID
+	q := p.ipc
+	q.mu.Lock()
+	s := x.observers.byID[c.SubscriptionID]
+	var add *ipcSubscription
+	switch {
+	case c.Cmd == "unsubscribe" && s == nil:
+		ev.ErrorCode, ev.Error = "subscription_not_found", "当前连接没有该订阅"
+	case c.Cmd == "unsubscribe":
+		// 已被写协程取走的样本一定先于取消回执写出，仍在队列中的样本直接摘除。
+		q.detachLocked(s)
+		ev.Event, ev.Category, ev.Coalesced = "unsubscribed", s.category, s.coalesced
+	case s != nil && s.category != c.Category:
+		ev.ErrorCode, ev.Error = "subscription_conflict", "订阅标识已用于其他类别"
+	case s != nil:
+		ev.Event, ev.Category, ev.Coalesced = "subscribed", s.category, s.coalesced
+	case q.subscriptions >= ipcMaxSubscriptions || len(x.observers.byID) >= ipcMaxSubscriptionsPerBot:
+		ev.ErrorCode, ev.Error = "subscription_limit", "订阅数已达上限"
+	default:
+		add = &ipcSubscription{owner: &x.observers, botID: c.ID, generation: x.generation, id: c.SubscriptionID, category: c.Category}
+		ev.Event, ev.Category = "subscribed", c.Category
+	}
+	q.mu.Unlock()
+	p.outMu.Lock()
+	defer p.outMu.Unlock()
+	q.pushLocked(ev, add)
+}
+
+func validSubscription(c ipcCommand) bool {
+	if len(c.ID) > ipcMaxSubscriptionIDBytes || strings.TrimSpace(c.ID) == "" || strings.TrimSpace(c.RequestID) == "" ||
+		strings.TrimSpace(c.SubscriptionID) == "" || len(c.SubscriptionID) > ipcMaxSubscriptionIDBytes {
+		return false
+	}
+	if c.Cmd == "unsubscribe" {
+		return c.Category == ""
+	}
+	return c.Category == ipcclient.CategoryBlockChange || c.Category == ipcclient.CategoryPositionCorrection
+}

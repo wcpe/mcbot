@@ -56,6 +56,8 @@ type Bot struct {
 	// OnBlockChange 方块变更旁观钩子：block_change 广播解码后回调。
 	// 服务端权威世界状态广播——挖掘/放置验收的正统裁决通道。
 	OnBlockChange func(x, y, z int32, state int64)
+	// OnPositionCorrection 在服务端校正已确认后同步接收解析相对坐标后的姿态，回调不得阻塞收包。
+	OnPositionCorrection func(session.PlayerPose)
 	// Entities 实体追踪表（nil 则不追踪——零开销 opt-in）。
 	// 用方创建 NewEntityTracker 赋值后，消费循环自动维护。
 	Entities *EntityTracker

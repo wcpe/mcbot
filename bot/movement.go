@@ -43,6 +43,9 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 		b.World.EvictBeyond(int32(floorF(p.X))>>4, int32(floorF(p.Z))>>4)
 	}
 	b.mu.Unlock()
+	if b.OnPositionCorrection != nil {
+		b.OnPositionCorrection(p)
+	}
 	b.announceSync.Do(func() {
 		close(b.spawnCh)
 		close(b.announceOnce)

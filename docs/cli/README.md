@@ -102,7 +102,7 @@ mcbot -protocol 1.21.1 -count 6 -shard-count 2 -shard-index 1 -ramp 1
 | 退出码 | 条件 | 处理方式 |
 | --- | --- | --- |
 | 0 | 查询成功、直连按计划结束、普通 IPC 的 `quit` 或 EOF、JSON Worker 的 EOF | 另行核对各 Bot 的事件和服务端结果 |
-| 1 | 直连出现连接失败、超时或意外断线，控制管道失败，或 Worker 无法启动 | 核对 `CONNECT_FAILED`、`CONNECT_TIMEOUT`、`CONNECT_ENDED`、`input_error`、`output_error`、`shutdown_timeout`、`WORKER_LISTEN_FAILED` 或 `WORKER_SERVE_FAILED` |
+| 1 | 直连出现连接失败、超时或意外断线，控制管道失败，或 Worker 无法启动 | 直连检查 `CONNECT_FAILED`、`CONNECT_TIMEOUT`、`CONNECT_ENDED`。管道和收尾检查 `input_error`、`output_error`、`output_timeout`、`output_overflow`、`output_frame_too_large`、`shutdown_timeout`。Worker 检查 `WORKER_LISTEN_FAILED`、`WORKER_SERVE_FAILED` |
 | 2 | 参数缺失或配置无效，包括不支持的协议和离线能力预检失败 | 按 `CLI_INVALID_ARGUMENT`、`game_protocol_unsupported` 或预检错误码修正输入，再启动 |
 | 130 / 143 | 进程收到可捕获的中断 / 终止信号 | Unix 上分别对应 SIGINT 和 SIGTERM。Windows 强制结束进程时无法保证有收尾事件 |
 

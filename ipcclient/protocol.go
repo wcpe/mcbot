@@ -32,12 +32,17 @@ const (
 // Protocol、ID 等字段保留现有客户端使用的名称。新客户端应先使用
 // negotiate 协商，再用 GameProtocol 和 RequestID 等带作用域的字段。
 type Command struct {
-	Cmd             string          `json:"cmd"`
-	ID              string          `json:"id,omitempty"`
-	RequestID       string          `json:"request_id,omitempty"`
-	IPCVersions     []int           `json:"ipc_versions,omitempty"`
-	IPCVersion      int             `json:"ipc_version,omitempty"`
-	RequiredActions []string        `json:"required_actions,omitempty"`
+	Cmd             string   `json:"cmd"`
+	ID              string   `json:"id,omitempty"`
+	RequestID       string   `json:"request_id,omitempty"`
+	IPCVersions     []int    `json:"ipc_versions,omitempty"`
+	IPCVersion      int      `json:"ipc_version,omitempty"`
+	RequiredActions []string `json:"required_actions,omitempty"`
+	// SubscriptionID 在单个 Bot 的连接代次内标识一份订阅，和命令的 RequestID 相互独立。
+	SubscriptionID string `json:"subscription_id,omitempty"`
+	Category       string `json:"category,omitempty"`
+	// Generation 非零时，订阅操作只允许作用于指定连接。
+	Generation      uint64          `json:"generation,omitempty"`
 	Addr            string          `json:"addr,omitempty"`
 	Protocol        int32           `json:"protocol,omitempty"`
 	GameProtocol    int32           `json:"game_protocol,omitempty"`
@@ -103,6 +108,14 @@ type Event struct {
 	Generation           uint64        `json:"generation,omitempty"`
 	TargetRequestID      string        `json:"target_request_id,omitempty"`
 	Capabilities         *Capabilities `json:"capabilities,omitempty"`
+	SubscriptionID       string        `json:"subscription_id,omitempty"`
+	Category             string        `json:"category,omitempty"`
+	// Coalesced 是本订阅自创建以来被更新值替换的累计样本数。
+	Coalesced uint64              `json:"coalesced,omitempty"`
+	Block     *BlockChange        `json:"block,omitempty"`
+	Position  *PositionCorrection `json:"position,omitempty"`
+	// Queue 仅在协商后的 exiting 上汇总本进程的队列统计。
+	Queue *QueueStats `json:"queue,omitempty"`
 	// RequiredActionIndex 从零计数，预检失败时即使动作名不受信任也能定位原始请求。
 	RequiredActionIndex *int `json:"required_action_index,omitempty"`
 }

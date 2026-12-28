@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -50,8 +49,7 @@ func (s *ipcSession) decode(line []byte) ipcInput {
 }
 
 func (p *processControl) readIPC(queue chan<- ipcInput) {
-	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 65536), 1<<20)
+	sc := ipcclient.NewCommandScanner(os.Stdin)
 	var decoder ipcSession
 	busy := false
 	end := &processExit{reason: "eof"}
@@ -87,7 +85,7 @@ func (p *processControl) readIPC(queue chan<- ipcInput) {
 		p.rejectBusy(in)
 	}
 	if sc.Err() != nil {
-		end = &processExit{reason: "input_error", code: 1}
+		end = &processExit{reason: "input_error", code: 1, oversized: errors.Is(sc.Err(), ipcclient.ErrFrameTooLarge)}
 	}
 
 	// 管道常把一整段旧命令和 EOF 一并交付。先按序消费，超过宽限才取消阻塞操作。
@@ -107,13 +105,11 @@ func (p *processControl) rejectBusy(in ipcInput) {
 	if in.reply != nil {
 		id, requestID = in.reply.ID, in.reply.RequestID
 	}
-	timer := time.AfterFunc(inputDrainGrace, p.failOutput)
-	defer timer.Stop()
 	p.outMu.Lock()
 	defer p.outMu.Unlock()
 	if p.ctx.Err() == nil {
-		p.writeJSONLocked(ipcEvent{Event: "action_error", ID: id, RequestID: requestID, ErrorCode: "ipc_busy",
-			Error: "命令队列已满，本次请求未执行", Retryable: true})
+		p.ipc.pushLocked(ipcEvent{Event: "action_error", ID: id, RequestID: requestID, ErrorCode: "ipc_busy",
+			Error: "命令队列已满，本次请求未执行", Retryable: true}, nil)
 	}
 }
 
@@ -138,7 +134,9 @@ func (p *processControl) emit(ev ipcEvent) {
 	case bot.ActionErrorNotConnected, ipcActionNotReady:
 		ev.Retryable = true
 	}
-	p.writeJSON(ev)
+	p.outMu.Lock()
+	defer p.outMu.Unlock()
+	p.ipc.pushLocked(ev, nil)
 }
 
 // 仅将约定的分类和固定诊断跨进程传递，底层错误可能包含动作原文或连接参数。
@@ -164,6 +162,8 @@ func actionFailure(err error) (code, message string) {
 }
 
 func (p *processControl) runIPC() int {
+	p.ipc = newIPCOutput(p, os.Stdout)
+	go p.ipc.run()
 	bots := make(map[string]*ipcBot)
 	session := newIPCSession()
 	session.ctx = p.ctx
@@ -204,6 +204,8 @@ func (p *processControl) runIPC() int {
 			}
 		}
 		switch c.Cmd {
+		case "subscribe", "unsubscribe":
+			p.subscription(c, x)
 		case "capabilities":
 			p.emit(session.capabilities(c, x))
 		case "spawn":
@@ -230,7 +232,11 @@ func (p *processControl) runIPC() int {
 	end := p.exit()
 	p.drainIPC(queue)
 	if end.reason == "input_error" {
-		p.emit(ipcEvent{Event: "action_error", ErrorCode: end.reason, Error: "输入读取失败或命令行过长", Fatal: true})
+		failure := ipcEvent{Event: "action_error", ErrorCode: end.reason, Error: "无法读取控制管道", Fatal: true}
+		if end.oversized {
+			failure.Reason, failure.Error = "frame_too_large", "命令超过字节上限"
+		}
+		p.emit(failure)
 	}
 	// 先通知所有连接停止，再等待各自的动作终态和断线通知，保证 exiting 是最后一行。
 	for _, x := range bots {
@@ -239,7 +245,15 @@ func (p *processControl) runIPC() int {
 	for _, x := range bots {
 		<-x.done
 	}
-	p.emit(ipcEvent{Event: "exiting", RequestID: end.requestID, Reason: end.reason, Fatal: end.code == 1})
+	last := ipcEvent{Event: "exiting", RequestID: end.requestID, Reason: end.reason, Fatal: end.code == 1}
+	if session.negotiatedVersion != 0 {
+		last.Queue = p.ipc.snapshot()
+	}
+	p.emit(last)
+	select {
+	case <-p.ipc.done:
+	case <-p.ipc.failed:
+	}
 	return end.code
 }
 
@@ -268,6 +282,8 @@ func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, gene
 			break
 		}
 		inst := &ipcBot{process: p, b: b, done: make(chan struct{}), generation: generation, actions: newIPCActionRegistry(generation)}
+		b.OnBlockChange = inst.blockChanged
+		b.OnPositionCorrection = inst.corrected
 		ev.Event, ev.Generation = "connected", generation
 		p.emit(ev)
 		go inst.serve(ev)
