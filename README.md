@@ -36,9 +36,12 @@ mcbot version
 mcbot --version
 mcbot version --json
 mcbot --version --json
+mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 ```
 
 查询在创建机器人、启动 Worker 和读取认证配置前完成，可离线执行。成功返回 0，JSON 模式只向标准输出写一个对象。与运行参数混用返回 2。
+
+`capabilities` 可离线查询普通 JSON IPC 的动作、事件、版本和画像限制。`--require` 在场景启动前检查必需动作，缺失时退出码为 2。连接后通过 IPC `capabilities` 指定 Bot 的 `id` 和 `required_actions`，检查当前是否能发起动作。详见[能力查询与场景预检](docs/ipc.md#场景开始前的能力查询)。
 
 | 字段 | 含义 |
 | --- | --- |

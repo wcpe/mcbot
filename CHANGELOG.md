@@ -2,6 +2,7 @@
 
 ## Unreleased（未发布）
 
+- 增加 `mcbot capabilities` 和普通 IPC v1 能力查询，支持按游戏协议离线预检必需动作，并按 Bot 连接、位置和落地状态报告当前可用性。
 - 定义普通 stdin/stdout JSON IPC v1，提供版本协商、请求关联字段、游戏协议字段和明确退出事件，同时保留旧命令兼容。
 - 为协商后的普通 IPC 动作增加 accepted、completed、failed、cancelled 和 timeout 生命周期事件，支持超时、取消、断线释放等待者及 Bot 连接代次隔离。completed 只代表本地动作执行完成，不替代服务端 Harness 判定。
 - 统一普通 IPC、Worker 脚本与场景 `bot_op` 的共用动作校验和错误分类，补充动作入口对照表。

@@ -28,13 +28,16 @@ func main() {
 }
 
 func runCLI(args []string) int {
-	// 版本查询必须先于 Worker 探测、凭据读取和网络初始化。
+	// 离线查询必须先于 Worker 探测、凭据读取和网络初始化。
 	if len(args) > 0 && isVersionArg(args[0]) {
 		return runVersion(args[1:], os.Stdout, os.Stderr)
 	}
+	if len(args) > 0 && args[0] == "capabilities" {
+		return runCapabilities(args[1:], os.Stdout, os.Stderr)
+	}
 	flags := flag.NewFlagSet("mcbot", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "用法：mcbot [参数] 或 mcbot version [--json] 或 mcbot --version [--json]")
+		fmt.Fprintln(flags.Output(), "用法：mcbot [参数]、mcbot version [--json]、mcbot --version [--json] 或 mcbot capabilities [--json] [--protocol 763] [--require move,use_item]")
 		flags.PrintDefaults()
 	}
 	cpuprofile := flags.String("cpuprofile", "", "CPU profile 输出文件")
@@ -90,6 +93,10 @@ func runCLI(args []string) int {
 	}
 	if slices.ContainsFunc(args, isVersionArg) {
 		fmt.Fprintln(os.Stderr, "版本查询需作为首个参数单独使用")
+		return 2
+	}
+	if slices.Contains(args, "capabilities") {
+		fmt.Fprintln(os.Stderr, "能力查询需作为首个参数单独使用")
 		return 2
 	}
 	// gRPC 轨优先：携带 --grpc-socket 即为一等契约模式（ADR-077）

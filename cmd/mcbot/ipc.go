@@ -47,15 +47,24 @@ type ipcEvent = ipcclient.Event
 
 type ipcSession struct {
 	negotiatedVersion int
+	registry          *version.Registry
+	byProtocol        map[int32]ipcActionSet
 }
 
 func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
-	if s.negotiatedVersion == 0 && (c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
+	if c.RequiredActions != nil && c.Cmd != "capabilities" {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
+			ErrorCode: "ipc_invalid_field", Error: "required_actions 仅适用于 capabilities"}
+	}
+	if c.Cmd == "negotiate" {
+		return nil
+	}
+	if s.negotiatedVersion == 0 && (c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
 		return &ipcEvent{
 			Event:     "protocol_error",
 			RequestID: c.RequestID,
 			ErrorCode: "ipc_negotiation_required",
-			Error:     "使用 request_id、ipc_version 或 game_protocol 前必须先协商 IPC 版本",
+			Error:     "使用能力查询或新版控制字段前必须先协商 IPC 版本",
 		}
 	}
 	if c.IPCVersion != 0 && c.IPCVersion != s.negotiatedVersion {
@@ -92,10 +101,11 @@ func (s *ipcSession) negotiate(c ipcCommand) ipcEvent {
 	}
 }
 
-func ipcApplicationVersion() string {
+// 能力查询会反复读取同一二进制的版本。构建信息只解析一次，连接状态仍逐次获取。
+var ipcApplicationVersion = sync.OnceValue(func() string {
 	info, _ := debug.ReadBuildInfo()
 	return describeVersion(info, releaseVersion).Version
-}
+})
 
 var ipcOutputMu sync.Mutex
 
@@ -150,16 +160,7 @@ func (x *ipcBot) emitAction(action *ipcPendingAction, status string, terminal bo
 	ipcEmit(event)
 }
 
-func isIPCActionCommand(name string) bool {
-	switch name {
-	case "behave", "chat", "command", "move", "move_to", "look_move", "use_item", "attack", "dig", "switch_item", "look", "jump", "swing", "respawn", "close_window", "interact_entity":
-		return true
-	default:
-		return false
-	}
-}
-
-func (x *ipcBot) startAsyncAction(c ipcCommand) error {
+func (x *ipcBot) startAsyncAction(c ipcCommand, actions ipcActionSet) error {
 	if c.RequestID == "" {
 		return &ipcActionError{code: ipcActionErrorRequestRequired, message: "异步动作必须提供 request_id"}
 	}
@@ -189,12 +190,12 @@ func (x *ipcBot) startAsyncAction(c ipcCommand) error {
 	x.emitAction(action, ipcclient.IPCActionStatusAccepted, false, nil, "")
 	go func() {
 		defer func() {
-			if cause := recover(); cause != nil {
-				x.completeAction(action.requestID, ipcclient.IPCActionStatusFailed, &ipcActionError{code: bot.ActionErrorExecutionFailed, message: fmt.Sprintf("动作异常已隔离: %v", cause)}, "")
+			if recover() != nil {
+				x.completeAction(action.requestID, ipcclient.IPCActionStatusFailed, ipcActionPanicError(), "")
 				cancel()
 			}
 		}()
-		err := x.do(ctx, c, true, nil)
+		err := actions.dispatch(ipcCall{ipcCommand: c, inst: x, ctx: ctx, waitBehavior: true})
 		if err == nil {
 			x.completeAction(action.requestID, ipcclient.IPCActionStatusCompleted, nil, "")
 			cancel()
@@ -265,14 +266,13 @@ func (x *ipcBot) cancelAction(c ipcCommand) error {
 
 func runIPC() {
 	bots := map[string]*ipcBot{}
-	session := &ipcSession{}
+	session := newIPCSession()
 	var nextGeneration uint64
 	defer func() {
 		for _, x := range bots {
 			x.close()
 		}
 	}()
-	shared := version.NewRegistry()
 	ipcEmit(ipcEvent{
 		Event:                "ready",
 		Transport:            ipcclient.TransportName,
@@ -290,12 +290,12 @@ func runIPC() {
 			ipcEmit(ipcEvent{Event: "action_error", ErrorCode: "invalid_json", Error: err.Error()})
 			continue
 		}
-		if c.Cmd == "negotiate" {
-			ipcEmit(session.negotiate(c))
-			continue
-		}
 		if protocolError := session.validate(c); protocolError != nil {
 			ipcEmit(*protocolError)
+			continue
+		}
+		if c.Cmd == "negotiate" {
+			ipcEmit(session.negotiate(c))
 			continue
 		}
 		id := c.ID
@@ -305,8 +305,8 @@ func runIPC() {
 		x := bots[id]
 		if x != nil {
 			select {
-			case <-x.done:
-				x.cancelPending(ipcActionErrorConnectionEnded, "机器人连接已结束")
+			case <-x.b.Done():
+				<-x.done
 				x.d.halt()
 				delete(bots, id)
 				x = nil
@@ -316,6 +316,8 @@ func runIPC() {
 		switch c.Cmd {
 		case "ping":
 			ipcEmit(ipcEvent{Event: "pong", RequestID: c.RequestID})
+		case "capabilities":
+			ipcEmit(session.capabilities(c, x))
 		case "quit":
 			ipcEmit(ipcEvent{Event: "exiting", RequestID: c.RequestID, Reason: "quit"})
 			return
@@ -330,12 +332,11 @@ func runIPC() {
 				continue
 			}
 			nextGeneration++
-			b := newIPCBot(c, shared)
+			b := newIPCBot(c, session.registry)
 			inst := &ipcBot{b: b, done: make(chan struct{}), generation: nextGeneration}
 			inst.actions = newIPCActionRegistry(inst.generation)
-			b.OnDisconnect = func(reason string) {
+			b.OnDisconnect = func(string) {
 				inst.cancelPending(ipcActionErrorConnectionEnded, "机器人连接已断开")
-				ipcEmit(ipcEvent{Event: "disconnected", ID: id, RequestID: c.RequestID, GameProtocol: c.Protocol, Generation: inst.generation, Reason: reason})
 			}
 			if err := b.Connect(c.Addr); err != nil {
 				ipcEmit(ipcEvent{Event: "connect_failed", ID: id, RequestID: c.RequestID, GameProtocol: c.Protocol, Error: err.Error()})
@@ -346,8 +347,12 @@ func runIPC() {
 			ipcEmit(ipcEvent{Event: "connected", ID: id, RequestID: c.RequestID, GameProtocol: c.Protocol, Generation: x.generation})
 			go func(inst *ipcBot) {
 				defer close(inst.done)
-				_ = inst.b.Run()
+				err := inst.b.Run()
 				inst.cancelPending(ipcActionErrorConnectionEnded, "机器人连接已结束")
+				// Run 已关闭 Done，消费端收到断线通知后立即查询也不会读到旧连接。
+				if err != nil {
+					ipcEmit(ipcEvent{Event: "disconnected", ID: id, RequestID: c.RequestID, GameProtocol: c.Protocol, Generation: inst.generation, Reason: err.Error()})
+				}
 			}(x)
 		case "disconnect":
 			if x != nil {
@@ -355,23 +360,7 @@ func runIPC() {
 				delete(bots, id)
 			}
 		default:
-			if x == nil {
-				report(fmt.Errorf("机器人未连接"))
-				continue
-			}
-			if c.Cmd == "cancel" && session.negotiatedVersion != 0 {
-				if err := x.cancelAction(c); err != nil {
-					report(err)
-				}
-				continue
-			}
-			if session.negotiatedVersion != 0 && c.RequestID != "" && isIPCActionCommand(c.Cmd) {
-				if err := x.startAsyncAction(c); err != nil {
-					report(err)
-				}
-				continue
-			}
-			if err := x.do(context.Background(), c, false, report); err != nil {
+			if err := session.runAction(c, x, report); err != nil {
 				report(err)
 			}
 		}
@@ -381,87 +370,6 @@ func runIPC() {
 	} else {
 		ipcEmit(ipcEvent{Event: "exiting", Reason: "eof"})
 	}
-}
-
-func (x *ipcBot) do(ctx context.Context, c ipcCommand, waitBehavior bool, report func(error)) error {
-	b := x.b
-	switch c.Cmd {
-	case "behave":
-		if c.Role == "" {
-			c.Role = "wander"
-		}
-		plan, err := parseBehavior(c.Role, c.Target, c.Config)
-		if err != nil {
-			return err
-		}
-		if c.MoveHz != 0 {
-			if err = b.SetMoveHz(c.MoveHz); err != nil {
-				return err
-			}
-		}
-		behaviorErrors := make(chan error, 1)
-		x.d.start(ctx, b, plan, func(err error) {
-			if waitBehavior {
-				select {
-				case behaviorErrors <- err:
-				default:
-				}
-				return
-			}
-			if report != nil {
-				report(err)
-			}
-		})
-		ipcEmit(ipcEvent{Event: "behavior_changed", ID: c.ID, RequestID: c.RequestID})
-		if waitBehavior {
-			select {
-			case err := <-behaviorErrors:
-				return err
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-b.Done():
-				return nil
-			}
-		}
-		return nil
-	case "chat":
-		return b.Chat(c.Message)
-	case "command":
-		return b.Command(c.Text)
-	case "move":
-		return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionMove, X: c.X, Y: c.Y, Z: c.Z})
-	case "move_to":
-		radius := c.Radius
-		if radius <= 0 {
-			radius = .6
-		}
-		return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionMoveTo, X: c.X, Y: c.Y, Z: c.Z, Radius: radius})
-	case "look_move":
-		return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionLookMove, X: c.X, Y: c.Y, Z: c.Z, Yaw: c.Yaw, Pitch: c.Pitch})
-	case "use_item":
-		return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionUseItem, Hand: c.Hand})
-	case "attack":
-		return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionAttack, EntityID: c.Entity})
-	case "dig":
-		return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionDig, X: c.X, Y: c.Y, Z: c.Z, Face: int32(c.Face), DurationMS: c.DurationMS})
-	case "switch_item":
-		return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionSwitchItem, Slot: c.Slot})
-	case "look", "jump", "swing", "respawn", "close_window", "interact_entity":
-		if c.Cmd == "look" {
-			return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionLook, Yaw: c.Yaw, Pitch: c.Pitch})
-		}
-		if c.Cmd == "respawn" {
-			return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionRespawn})
-		}
-		if c.Cmd == "close_window" {
-			return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionCloseWindow, WindowID: uint8(b.WindowID())})
-		}
-		if c.Cmd == "interact_entity" {
-			return b.ExecuteAction(ctx, bot.ActionRequest{Kind: bot.ActionInteractEntity, EntityID: c.Entity})
-		}
-		return runOperation(ctx, b, operation{Action: c.Cmd, Entity: c.Entity, Yaw: c.Yaw, Pitch: c.Pitch})
-	}
-	return fmt.Errorf("未知命令 %q", c.Cmd)
 }
 
 // newIPCBot spawn 装配工厂。高度表世界模型常驻：无 World 则重力物理
