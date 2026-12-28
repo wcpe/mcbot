@@ -4,7 +4,12 @@
 
 ## 版本与兼容
 
-当前协议版本是 `v1`，传输名称是 `stdio-json`。
+从 mcbot v0.25.0 起支持普通 IPC v1，传输名称为 `stdio-json`。先读取 `ready`，根据 `supported_ipc_versions` 决定是否协商。进程版本、控制协议版本和游戏协议号各自独立。
+
+| mcbot 版本 | 探测和退出 | 动作事件 |
+| --- | --- | --- |
+| v0.24.0 | `ready`、`pong`、进程退出码 0，无 `exiting` | 旧命令，不支持 v1 协商 |
+| v0.25.0 | `ready`、`pong`、`exiting`、进程退出码 0 | 协商后可使用请求标识、异步动作与取消 |
 
 旧客户端可以直接发送原有命令。进程首行仍然是 `ready`，`ping` 仍然得到 `pong`，`quit` 仍然正常结束进程。`ready` 增加的字段可以被旧客户端忽略。
 
@@ -18,7 +23,7 @@
 | `request_id` | 请求 | 由消费端生成的请求标识。协商、探测和已产生事件的命令会原样带回 |
 | `ipc_version` | 控制协议 | 当前是 `1`。它不是 Minecraft 游戏协议号 |
 | `game_protocol` | Minecraft 连接 | 例如 `763` 或 `767`。它不是 IPC 版本，也不是 mcbot 应用版本 |
-| `application_version` | mcbot 进程 | 来自 mcbot 构建信息，例如 `v0.24.0`、`dev` 或 `module` |
+| `application_version` | mcbot 进程 | 来自 mcbot 构建信息，例如 `v0.25.0` 或 `dev` |
 
 旧版 `spawn` 的 `protocol` 字段继续接受。新客户端在协商后使用 `game_protocol`，避免把两个版本概念混在一起。
 
@@ -50,7 +55,11 @@
 
 ## 命令与事件
 
+使用 `negotiate` 协商版本后，可用 `capabilities` 检查动作条件，用 `cancel` 取消待处理动作。原有的 `ping`、`spawn`、`disconnect` 和 `quit` 仍兼容旧客户端。普通 IPC 的动作清单以当前程序的查询结果为准。
+
 ### 场景开始前的能力查询
+
+v0.25.0 已支持 IPC v1，但没有 `capabilities` 命令。先确认 `mcbot -h` 的用法中列出了 `capabilities`，再做以下预检。
 
 编排器可以在启动服务器之前检查二进制是否满足场景要求。离线 CLI 仅读取内置协议表，默认使用协议 763。用 `--protocol` 指定协议号或游戏版本，`--require` 接受逗号分隔的普通 IPC 动作名，也可以重复使用。
 
@@ -148,7 +157,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 ## 错误与退出
 
-协议错误使用 `protocol_error`。当前稳定错误码包括 `ipc_version_unsupported`、`ipc_negotiation_required`、`ipc_version_mismatch`、`game_protocol_unsupported` 和 `invalid_json`。动作失败使用 `action_error`，其中 `error_code` 可为 `ACTION_UNSUPPORTED`、`ACTION_INVALID_ARGUMENT`、`ACTION_NOT_CONNECTED`、`ACTION_EXECUTION_FAILED`、`DUPLICATE_REQUEST_ID` 或 `ACTION_REQUEST_ID_REQUIRED`。异步取消还会使用 `ACTION_REQUEST_NOT_FOUND`、`ACTION_CANCELLED`、`ACTION_TIMEOUT` 和 `ACTION_CONNECTION_ENDED`。旧客户端可以继续按事件名称处理。
+协议错误使用 `protocol_error`。当前稳定错误码包括 `ipc_version_unsupported`、`ipc_negotiation_required`、`ipc_version_mismatch` 和 `invalid_json`。动作失败使用 `action_error`，其中 `error_code` 可为 `ACTION_UNSUPPORTED`、`ACTION_INVALID_ARGUMENT`、`ACTION_NOT_CONNECTED`、`ACTION_EXECUTION_FAILED`、`DUPLICATE_REQUEST_ID` 或 `ACTION_REQUEST_ID_REQUIRED`。异步取消还会使用 `ACTION_REQUEST_NOT_FOUND`、`ACTION_CANCELLED`、`ACTION_TIMEOUT` 和 `ACTION_CONNECTION_ENDED`。旧客户端可以继续按事件名称处理。
 
 `quit` 会在关闭前输出 `exiting`，其中 `reason` 为 `quit`。输入管道正常结束时输出 `exiting`，其中 `reason` 为 `eof`。发生输入读取失败时输出 `action_error` 和 `input_error`，然后结束进程。请求标识只表示控制请求的关联关系，不代表服务端业务动作已经成功。
 
@@ -156,13 +165,13 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 ## 最小回放
 
-旧客户端回放：
+旧客户端连接 v0.25.0 进程时的顺序如下。
 
 ```text
-输入  {"cmd":"ping"}
-输入  {"cmd":"quit"}
 输出  {"event":"ready",...}
+输入  {"cmd":"ping"}
 输出  {"event":"pong"}
+输入  {"cmd":"quit"}
 输出  {"event":"exiting","reason":"quit"}
 ```
 
@@ -175,7 +184,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 输出  {"event":"pong","request_id":"probe-1"}
 ```
 
-异步动作回放：
+协商完成、`b1` 已连接后的异步动作示意如下。
 
 ```text
 输入  {"cmd":"dig","id":"b1","request_id":"dig-1","ipc_version":1,"duration_ms":100,"timeout_ms":1000}
