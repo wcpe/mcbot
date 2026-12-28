@@ -131,13 +131,21 @@ jobs:
         if: env.CHANNEL_MODE == 'publish'
         env:
           GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          CHANNEL: ${{ env.CHANNEL }}
           VERSION: ${{ needs.plan.outputs.version }}
+          REVISION: ${{ needs.plan.outputs.revision }}
         shell: bash
         run: |
           set -euo pipefail
-          for ref in heads/main "tags/$VERSION"; do
-            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/$ref" --jq .object.sha)" = "$GITHUB_SHA"
-          done
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha)
+          test "$main" = "$GITHUB_SHA"
+          if [[ "$MODE" == resume && "$CHANNEL" == github && "$REVISION" != "$GITHUB_SHA" ]]; then
+            test "$tag" = "$REVISION"
+          else
+            test "$tag" = "$GITHUB_SHA"
+          fi
       - name: 按固定版本检查、补齐或消费包
         env:
           VERSION: ${{ needs.plan.outputs.version }}
