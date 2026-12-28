@@ -2,6 +2,7 @@
 
 ## Unreleased（未发布）
 
+- 增加 `mcbot capabilities` 和普通 IPC v1 能力查询，支持按游戏协议离线预检必需动作，并按 Bot 连接、位置和落地状态报告当前可用性。
 - 在 `main` 上恢复历史 GitHub Packages 时，核对原始标签和提交，允许已验证的历史发布身份，并将恢复模式传入包校验步骤。详见[仅恢复历史 GitHub Packages](docs/trusted-publishing.md#仅恢复历史-github-packages)。
 
 ## [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0)（2026-12-27）

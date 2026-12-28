@@ -11,7 +11,9 @@
 | `ACTION_NOT_CONNECTED` | Bot 尚未连接或连接已经关闭 |
 | `ACTION_EXECUTION_FAILED` | 参数有效，但协议写入或运行时执行失败 |
 
-普通 IPC 将错误码写入 `action_error.error_code`。Worker 的 JSON `bot-error`、gRPC 事件和场景结果使用同名错误码。
+普通 IPC 在预检或同步请求失败时通过 `action_error.error_code` 返回错误码，已受理的异步动作通过 `action` 终态事件的 `error_code` 返回。Worker 的 JSON `bot-error`、gRPC 事件和场景结果使用上表中的共用错误码。
+
+协商后的普通 IPC 还会返回 `ACTION_NOT_READY`，表示连接暂时不满足动作条件。例如，重生后要等到服务端重新下发位置才能执行 `move_to`。详见[场景开始前的能力查询](ipc.md#场景开始前的能力查询)。
 
 ## 现有动作对照
 

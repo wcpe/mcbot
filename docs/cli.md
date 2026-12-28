@@ -1,6 +1,6 @@
 # 命令行参考
 
-以下示例基于 v0.25.0。先按[安装指南](installation.md)准备可执行文件，用 `mcbot -h` 查看本机参数。仅在获授权的测试环境使用，先确认单个客户端能进服，再调整并发数。
+除单独注明外，以下示例基于 v0.25.0。先按[安装指南](installation.md)准备可执行文件，用 `mcbot -h` 查看本机参数。仅在获授权的测试环境使用，先确认单个客户端能进服，再调整并发数。
 
 ## 查询版本
 
@@ -25,6 +25,16 @@ mcbot --version --json
 | `ipc` | 普通 IPC 的 `transport` 与版本，以及 `workerVersion`、`workerTransports`、`workerFeatures` |
 
 未识别的版本字符串显示 `unknown`。版本输出用于核对构建内容，产物来源还需核对发布清单和摘要。连接游戏的协议号仍通过 `-protocol` 指定。
+
+## 检查场景所需的动作
+
+v0.25.0 及更早版本没有这条命令。先确认 `mcbot -h` 的用法中列出了 `capabilities`。
+
+```sh
+mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
+```
+
+离线预检通过时退出码为 0。协议或动作不受支持时退出码为 2。连接后可以通过普通 IPC 的 `capabilities` 指定 Bot 的 `id` 和 `required_actions`，检查当前能否发起动作。详见[场景开始前的能力查询](ipc.md#场景开始前的能力查询)。
 
 ## 选择入口
 

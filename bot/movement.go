@@ -63,7 +63,7 @@ func finitePose(p session.PlayerPose) bool {
 func (b *Bot) WalkToward(x, z, radius float64, sprint bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.motionReady || b.PursuitActive() || math.Abs(x) > 3.2e7 || math.Abs(z) > 3.2e7 || math.IsNaN(x+z+radius) {
+	if !b.canWalkLocked() || math.Abs(x) > 3.2e7 || math.Abs(z) > 3.2e7 || math.IsNaN(x+z+radius) {
 		return
 	}
 	speed := 0.215
@@ -71,6 +71,10 @@ func (b *Bot) WalkToward(x, z, radius float64, sprint bool) {
 		speed = 0.28
 	}
 	b.goal = movementGoal{x: x, z: z, radius: math.Max(0, radius), speed: speed, until: time.Now().Add(300 * time.Millisecond)}
+}
+
+func (b *Bot) canWalkLocked() bool {
+	return b.motionReady && !b.PursuitActive()
 }
 
 // StopMoving 撤销当前移动意图，保留服务器下发的击退和重力。

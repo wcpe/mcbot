@@ -7,6 +7,44 @@ import (
 	"time"
 )
 
+func TestActionReadinessFollowsWorldAndConnection(t *testing.T) {
+	b := &Bot{World: NewWorldStore()}
+	if got := b.ActionReadiness(); got != (ActionReadiness{}) {
+		t.Fatalf("尚未连接就绪 %+v", got)
+	}
+	b.closed = make(chan struct{})
+	b.onGround = true
+	waiting := ActionReadiness{Play: true}
+	if got := b.ActionReadiness(); got != waiting {
+		t.Fatalf("未收到位置时应等待 %+v", got)
+	}
+	b.motionReady = true
+	if got := b.ActionReadiness(); !got.CanWalk || !got.CanJump || !b.Jump() {
+		t.Fatalf("落地后应能移动和跳跃 %+v", got)
+	}
+	if got := b.ActionReadiness(); !got.CanWalk || got.CanJump || b.Jump() {
+		t.Fatalf("空中应拒绝二次跳跃 %+v", got)
+	}
+	b.onGround = true
+	b.healthKnown, b.health = true, 0
+	if got := b.ActionReadiness(); got != waiting || b.Jump() {
+		t.Fatalf("死亡后不能继续移动 %+v", got)
+	}
+	b.resetWorld()
+	if got := b.ActionReadiness(); got != waiting {
+		t.Fatalf("切换世界后残留旧移动能力 %+v", got)
+	}
+	b.configuring.Store(true)
+	if got := b.ActionReadiness(); got != (ActionReadiness{}) {
+		t.Fatalf("重新配置时不应报告 play 就绪 %+v", got)
+	}
+	b.configuring.Store(false)
+	close(b.closed)
+	if got := b.ActionReadiness(); got != (ActionReadiness{}) {
+		t.Fatalf("断开后残留动作能力 %+v", got)
+	}
+}
+
 func TestActionRequestValidation(t *testing.T) {
 	cases := []struct {
 		name string
