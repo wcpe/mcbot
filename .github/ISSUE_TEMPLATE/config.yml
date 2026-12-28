@@ -1,1 +1,8 @@
 blank_issues_enabled: false
+contact_links:
+  - name: 私密报告安全问题
+    url: https://github.com/wcpe/mcbot/security/advisories/new
+    about: 通过 GitHub 私下联系维护者。请勿在公开 issue 中提供漏洞细节或凭据。
+  - name: 排查常见问题
+    url: https://github.com/wcpe/mcbot/blob/main/SUPPORT.md
+    about: 先查排障步骤，再准备版本信息和脱敏后的最小示例。

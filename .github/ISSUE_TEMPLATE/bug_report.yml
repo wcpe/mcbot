@@ -3,18 +3,30 @@ description: bot 行为错误、连接掉线、压测失真
 title: "fix: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        此表单内容公开。请用示例数据替换账号、UUID、地址和本机路径，移除凭据与完整日志。
+        涉及安全问题请改用[私密报告](https://github.com/wcpe/mcbot/security/advisories/new)。
+  - type: input
+    id: build
+    attributes:
+      label: mcbot 版本与运行环境
+      description: 提供版本或提交、安装渠道、操作系统和架构。可从 mcbot version --json 摘录。
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
-      label: 协议版本与服务器类型
-      description: 如 763 / 1.20.1 vanilla / folia
+      label: 游戏版本、协议号与服务器类型
+      description: 例如 Paper 1.21.1 / 767。仅安装问题可填不适用。
     validations:
       required: true
   - type: textarea
     id: repro
     attributes:
       label: 复现步骤
-      description: bot 数量/ramp/行为配置；最小复现路径
+      description: 注明 CLI、普通 IPC 或 Worker，附最小命令、bot 数量、登录速率和操作顺序。
     validations:
       required: true
   - type: textarea
@@ -27,4 +39,4 @@ body:
     id: evidence
     attributes:
       label: 证据
-      description: 指标 jsonl/日志；禁止密钥、内网地址、真实机器路径
+      description: 请分开描述客户端事件与服务端观察结果，仅附脱敏的关键行。

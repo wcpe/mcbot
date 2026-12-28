@@ -3,15 +3,15 @@
 ## 提交信息
 
 - 格式 `<type>(<scope>): <中文描述>`，结尾不加句号；scope 为包名（bot/behavior/entity/orchestrate/metrics/ipc/modsim）
-- 正文中文，写为什么改与改动要点；禁止 AI 署名；作者 wxys233 <1837019522@qq.com>
+- 正文中文，写为什么改与改动要点；禁止 AI 署名。使用本地已配置的 Git 作者身份，不在文档中填写个人邮箱
 
 ## 分包规则
 
-- `bot`：单 bot 生命周期、状态、事件循环与行为原语；对 mcproto 的唯一集成点。`Bot` 的方法必须留在本包（Go 方法接收者约束），同包文件按职责命名分组
+- `bot`：单 bot 生命周期、状态、事件循环与行为原语；封装单个连接的 mcproto 交互。`Bot` 的方法必须留在本包（Go 方法接收者约束），同包文件按职责命名分组
 - `entity`：实体追踪理解层（视野内实体位置/类型缓存），独立包；bot 通过类型别名与兼容构造入口消费
 - `metrics`：指标采集与 jsonl 输出，零依赖叶子包；bot 保留兼容别名
-- `cmd/mcbot`：入口与编排层（CLI / legacy IPC / JianManager runtime / scenario engine）；`package main` 内按文件分组
-- `ipcclient`：legacy IPC 客户端
+- `cmd/mcbot`：入口与编排层（CLI / 普通 JSON IPC / JianManager runtime / scenario engine）；`package main` 内按文件分组
+- `ipcclient`：普通 JSON IPC 客户端与控制协议类型
 - `internal/standalone` 仅包含显式启用的独立构建、安装与消费测试，生产代码不依赖该包
 - `internal/release` 是维护者工具，负责发行清单、校验与手动发布，CLI 和 SDK 不依赖该包
 - `behavior` / `orchestrate` / `ipc` / `modsim` 暂不拆为独立 Go 包：behavior 方法与 `Bot` 状态强绑定，orchestrate/ipc 与运行时私有状态耦合；后续若拆需先抽接口并单独立项
@@ -30,7 +30,7 @@
 
 ## 测试纪律
 
-- 行为层测试必须断言服务端可见的真实状态（实体位置/伤害事件），禁止自回声显
+- 行为层测试必须断言服务端可见的真实状态（实体位置/伤害事件），禁止用客户端自报成功替代对端验证
 - 压测编排回归必须有真机对比基线数字
 
 ## 入库禁令与 PR 工作流

@@ -107,14 +107,15 @@ GitHub Packages 发布任务应使用关联仓库的工作流身份，单独授�
 
 ```bash
 GOWORK=off go run -mod=readonly ./internal/release consume \
-  -version v0.23.0 \
-  -revision "$(git rev-parse HEAD)" \
-  -previous v0.22.0 \
+  -version v0.25.0 \
+  -revision 51f179668f71de3a5d2085a4447762af8a0f8c26 \
   -channels release,go,npm \
-  -report .tmp/consumer-v0.23.0.json
+  -report .tmp/consumer-v0.25.0.json
 ```
 
-验证内容包括公开 Release 的七项资产、清单依赖和 SHA-256、本机程序版本与 IPC，Go 模块的冷缓存 `go install` 和固定旧版本回退，以及 npm 的项目安装、离线锁文件重装、npx、全局安装、平台归档摘要和 IPC。`-previous` 是可选的旧版本回退检查。报告只保存渠道、来源、版本、检查项和错误摘要，不保存消费目录或凭据。短暂的网络错误、传播中的缺失资产和可恢复的注册表状态最多重查一次，权限错误、配置缺失和校验不符会直接归为永久失败。
+`-revision` 填目标版本的完整提交号，可从对应 Release 的 `manifest.json` 核对。只有当前检出与标签指向同一提交时才可使用 `git rev-parse HEAD`。示例不传 `-previous`，因此**不覆盖旧版回退**。当前工具会对旧版也要求 `exiting`，而 v0.24.0 没有该事件。验证这一组合时请按[回退流程](installation.md#切换版本与排查-path)单独启动旧版，检查 `ready`、`pong` 和退出码 0，并分别记录两项结果。
+
+验证内容包括公开 Release 的七项资产、清单依赖和 SHA-256、本机程序版本与 IPC，Go 模块的冷缓存 `go install` 和可选的旧版本回退，以及 npm 的项目安装、离线锁文件重装、npx、全局安装、平台归档摘要和 IPC。`-previous` 是可选的旧版本回退检查。报告只保存渠道、来源、版本、检查项和错误摘要，不保存消费目录或凭据。短暂的网络错误、传播中的缺失资产和可恢复的注册表状态最多重查一次，权限错误、配置缺失和校验不符会直接归为永久失败。
 
 GitHub Packages 需要在命令启动前设置具有读取权限的 `GITHUB_PACKAGES_TOKEN`，GHCR 需要显式传入已核对的多架构索引摘要。例如 `-channels github,ghcr -ghcr-digest <64位摘要>`。缺少令牌、摘要或未发布的渠道会单独失败，不会被报告为成功。`all` 会依次验证五个渠道，适合所有渠道已经实际发布的版本。
 
@@ -177,6 +178,6 @@ GOWORK=off go run -mod=readonly ./internal/release plan -mode preview
 4. 先上传清单与校验文件，再上传程序。每次上传都核对返回的长度与摘要。重新读取全部七个文件，确认无误后才公开草稿，最后再次读取公开结果。工作流摘要列出目标提交、版本映射、待补文件、上传进度与各阶段状态。
 5. 失败后先查工作流摘要。尚无标签时使用 `publish`。已有标签时使用 `resume`，包括只创建标签、草稿部分上传、文件已齐但尚未公开、公开后缺少个别资产等情形。对同名文件只允许摘要与长度完全一致。重建内容变化、来源不明、标签移动、缺少服务端摘要、未完成的上传和不可变版本缺失文件都会停止。保留现状调查，不自动删除、移动或覆盖。
 
-Go 模块和 GitHub Release 使用 `vX.Y.Z`。npm、GitHub Packages 和 GHCR 约定使用 `X.Y.Z`。三个渠道分别勾选，配置、最小权限和签名验证见[可信发布指南](trusted-publishing.md)。普通 CI 保持只读。恢复历史版本时，使用触发提交的渠道工具校验旧版原生文件，保留原版本号与修订。当前提交先核验来源证明和物料，再写入发布资产。历史提交仅允许恢复已有 GitHub Release，无法用当前身份补签或补发历史包。
+Go 模块和 GitHub Release 使用 `vX.Y.Z`。npm、GitHub Packages 和 GHCR 约定使用 `X.Y.Z`。三个渠道分别勾选，配置、最小权限和签名验证见[可信发布指南](trusted-publishing.md)。普通 CI 保持只读。恢复历史版本时，使用触发提交的渠道工具校验旧版原生文件，保留原版本号与修订。当前提交先核验来源证明和物料，再写入发布资产。历史版本可以单独恢复 GitHub Release，也可以在只勾选 GitHub Packages 时补齐同一版本的归档。旧版本不能用新提交补发 npm provenance 或 GHCR 来源证明。
 
 恢复面向采用本清单、草稿标记和验证工具的版本。旧版已发布资产保持原样。GitHub 侧的行为见[发布记录](https://docs.github.com/en/rest/releases/releases)、[发行资产](https://docs.github.com/en/rest/releases/assets)与[标签引用](https://docs.github.com/en/rest/git/refs)。

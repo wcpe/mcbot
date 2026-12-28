@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>$title · $name 文档</title>
+  <meta name="description" content="$name · $kind · $title">
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="docs.css">
+  <script src="index.js" defer></script>
+  <script src="docs.js" defer></script>
+</head>
+<body class="$name" data-page="$page">
+  <a class="skip" href="#article">跳到正文</a>
+  <header>
+    <div class="bar">
+      <button id="menu" aria-controls="sidebar" aria-expanded="false" aria-label="切换文档目录">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+      </button>
+      <a href="index.html" class="brand"><img src="logo.svg" width="32" height="32" alt="">$name <span>文档</span></a>
+      <button id="search" aria-label="搜索文档" aria-haspopup="dialog">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <span>搜索文档</span><kbd>/</kbd>
+      </button>
+      <a class="peer" href="https://wcpe.github.io/$peer/">$peer ↗</a>
+      <a class="github" href="$repo">GitHub ↗</a>
+    </div>
+  </header>
+  <div class="layout">
+    <nav id="sidebar" aria-label="文档目录">$nav</nav>
+    <main id="article">
+      <div class="crumb"><span>$name &nbsp; / &nbsp; $title</span><a href="$repo/blob/main/$source">查看源码 ↗</a></div>
+      <article>$article</article>
+      <nav class="pager" aria-label="翻页">$previous$following</nav>
+      <footer><a href="$repo/blob/main/LICENSE">MIT License</a><a href="$repo/issues/new/choose">反馈文档问题 ↗</a></footer>
+    </main>
+    <aside><h2>本页目录</h2>$toc</aside>
+  </div>
+  <dialog aria-label="搜索文档">
+    <form method="dialog"><input type="search" placeholder="输入命令、关键词或版本号" aria-label="搜索关键词" autofocus autocomplete="off"><button>关闭</button></form>
+    <p role="status"></p>
+    <div id="results"></div>
+  </dialog>
+</body>
+</html>
