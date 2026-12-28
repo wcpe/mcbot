@@ -138,7 +138,7 @@ function githubAuth(env, token) {
 }
 
 export function githubClient(mode, revision, token) {
-  if (mode === 'publish') checkWorkflow(process.env, revision);
+  if (mode === 'publish') checkWorkflow(process.env, revision, mode, 'github');
   requireMatch(token, 'GitHub Packages 需要当前任务的仓库身份');
   const read = name => readPackage(githubRegistry, name, { Authorization: `Bearer ${token}` });
   const validate = (entry, remote) => checkVersion(entry, remote, githubRegistry);
@@ -146,7 +146,7 @@ export function githubClient(mode, revision, token) {
     read, validate, allowNew: true,
     wait,
     publish(entry) {
-      checkWorkflow(process.env, revision);
+      checkWorkflow(process.env, revision, mode, 'github');
       requireMatch(mode === 'publish' && readFileSync(entry.path).equals(entry.data),
         `${entry.pkg.name} 发布模式或归档内容变化`);
       isolated((cwd, env) => {
