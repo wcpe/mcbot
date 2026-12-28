@@ -75,7 +75,10 @@ jobs:
           go run -mod=readonly ./internal/release plan -mode "$MODE" -version "$REQUESTED" -revision "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: 防止将历史目标标记为当前工作流提交
-        if: inputs.mode != 'preview' && (inputs.npm || inputs.github_packages || inputs.ghcr) && steps.plan.outputs.version != '' && steps.plan.outputs.revision != github.sha
+        if: >-
+          inputs.mode != 'preview' && (inputs.npm || inputs.github_packages || inputs.ghcr) &&
+          steps.plan.outputs.version != '' && steps.plan.outputs.revision != github.sha &&
+          !(inputs.mode == 'resume' && inputs.github_packages && !inputs.npm && !inputs.ghcr)
         run: |
           echo '包和镜像的来源证明只能绑定本次工作流提交，历史版本请单独恢复 Release'
           exit 1
@@ -399,7 +402,7 @@ jobs:
       (inputs.mode == 'publish' || inputs.mode == 'resume') &&
       (needs.attest.result == 'success' ||
         (inputs.mode == 'resume' && needs.plan.outputs.revision != github.sha &&
-         !inputs.npm && !inputs.github_packages && !inputs.ghcr))
+         !inputs.npm && inputs.github_packages && !inputs.ghcr))
     permissions:
       contents: write
     runs-on: ubuntu-24.04
