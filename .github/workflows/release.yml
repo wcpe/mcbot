@@ -162,7 +162,8 @@ jobs:
     needs: [plan, validate, npm-plan, publish]
     if: (!cancelled()) && inputs.npm && needs.publish.result == 'success' && needs.npm-plan.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # 六个版本串行发布，每个最多等 20 分钟传播，另留上传、安装与验签时间。
+    timeout-minutes: 180
     environment: release
     permissions:
       contents: read
@@ -177,7 +178,8 @@ jobs:
     needs: [plan, validate, npm-publish]
     if: (!cancelled()) && needs.npm-publish.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # 验签安装和本机安装独立等待归档同步，另留安装、验签与启动时间。
+    timeout-minutes: 25
     env:
       CHANNEL_MODE: verify
       CHANNEL: npm
@@ -290,6 +292,8 @@ jobs:
       - uses: docker/setup-docker-action@73d4724fbf5a35e09681793722cf06186c27f833 # v5.8.0
         with:
           version: v29.7.2
+          # 拉取使用临时登录配置，不能靠默认配置中的 context 选择守护进程。
+          set-host: true
           daemon-config: '{"features":{"containerd-snapshotter":true}}'
       - name: 按摘要拉取及核对容器内程序
         env:

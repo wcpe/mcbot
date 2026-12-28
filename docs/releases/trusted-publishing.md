@@ -24,6 +24,12 @@ sidebar_position: 2
 - 从 `@wcpe/mcbot` 的一份版本表预检[全部六个版本](distribution.md#npm-cli)。五个 `X.Y.Z-<os>-<cpu>` 版本分别使用 `platform-<os>-<cpu>` 标签。平台发布期间 `latest` 应保持原值，发生变化时先检查注册表。工作流用精确别名将不同平台的文件安装到隔离目录，逐个检查锁文件、源地址与 SHA-512。此时关闭安装脚本，不运行其他平台的文件。通过 [npm audit signatures](https://docs.npmjs.com/cli/v11/commands/npm-audit/) 校验签名后，逐一核对证书身份、声明中的工作流、仓库、提交和 tarball 摘要，全部成功、再次核对版本表后才发布 `X.Y.Z` 入口并更新 `latest`。无写权限的消费任务再复核全套，在新目录正常安装主包和本机依赖，核对锁文件、版本、mcproto 和 IPC。工作流摘要记录版本、清单、包摘要及对应证明的运行链接。
 - 发布失败时保留既有内容。若已产生标签，在同一提交选择 `resume`、对应原标签和渠道。只补缺失版本，不覆盖冲突内容，不自动重发失败的写请求。恢复和发布入口前会再次核对已有平台版本的标签。若标签缺失或指向其他版本，先等待注册表同步并确认归属，工作流不会强行改写标签。npm provenance 和 GHCR 来源证明绑定工作流触发提交，主线推进后不能用新提交为旧版本补签。历史 GitHub Release 可单独恢复，GitHub Packages 也可以在只勾选该渠道时补齐同一版本归档。旧版本不能通过该流程补发 npm provenance 或 GHCR 证明。
 
+### 公共 npm 同步较慢时
+
+公共 npm 写入任务最多运行 180 分钟。五个平台和入口分别上传，每次上传成功后最多等待 20 分钟，直到版本和对应标签都可见。轮询间隔从 2 秒逐步增至 30 秒。等待期间每分钟记录一次进度，遇到临时限流或读取超时只会重新查询。GitHub Packages 的版本和标签等待仍为 3 分钟。
+
+如果 npm 已显示版本但下载返回 `E404` 或 `ETARGET`，每次安装最多再等待 4 分钟。独立验收任务最多运行 25 分钟，包含验签安装和本机安装。权限、归档冲突或签名错误会立即中止。若等待耗尽，先查看版本表、平台标签及 `latest`，确认状态稳定后按上文恢复同一标签。不要删除已上传的版本或手工移动标签。
+
 ### 仅恢复历史 GitHub Packages
 
 先核对已有标签、目标提交、发行清单和平台摘要。在 `main` 手动选择 `mode=resume`，将 `version` 设为原标签（含 `v`），只勾选 `github_packages`，保持 `npm` 和 `ghcr` 关闭。核对工作流摘要中的历史版本和提交，再从 [GitHub Packages](distribution.md#github-packages) 安装固定入口，检查本机版本和 IPC。遇到同版本内容冲突时先停止，保留已发布内容供核对。
@@ -46,6 +52,8 @@ sidebar_position: 2
 - [GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) 使用 `ghcr.io/wcpe/mcbot:X.Y.Z`。ORAS 从已测试归档按摘要复制多架构索引，未写入 `latest`。同名标签已经指向其他摘要时会停止。消费端用 `@sha256:…` 拉取，分别在两种 Linux 原生运行器上执行[容器验收](../../container/README.md)。
 - 新包默认私有，公开仓库的可见性不会自动替你公开这些包。首次发布后按需求在每个包的设置里选择可见性。若以前手工创建过同名包，先确认已关联 `wcpe/mcbot`，在 Manage Actions access 中给该仓库写入权限。其他消费仓库仅需要读取权限。即使包公开，GitHub npm 源也需要认证，公开容器允许匿名拉取。详见[包访问控制](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)。
 - GitHub 的证明涵盖本次构建产物，包含待选渠道的归档和索引摘要。没有将签名另推到容器注册表，验证时不要指定 `--bundle-from-oci`。历史版本缺少证明时应报告不可验证，不能用新提交代签。历史 GitHub Packages 归档恢复依赖包内容、版本标签和清单校验，不等于补发旧版本的来源证明。
+
+GHCR 验收使用运行器提供的本地 Docker 套接字。拉取时通过临时配置隔离登录信息，按摘要检查和运行容器时仍连接同一守护进程。本地直接调用 `container/registry.sh verify` 时，需将 `DOCKER_HOST` 指向测试实例的 Unix 套接字。仅设置 Docker 上下文会在切换配置目录时丢失连接选择。
 
 ## 核验 GitHub 来源和物料
 

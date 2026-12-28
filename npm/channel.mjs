@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { archives } from './archives.mjs';
 import { consume, githubClient, publicClient } from './client.mjs';
-import { ChannelError, reconcile, requireMatch } from './publishing.mjs';
+import { ChannelError, reconcile, requireMatch, waitForRegistry } from './publishing.mjs';
 
 async function run() {
   const { values } = parseArgs({ options: {
@@ -28,7 +28,7 @@ async function run() {
   const client = channel === 'github' ? githubClient(mode, REVISION, token) : publicClient(mode, REVISION);
   console.log(`- ${channel} ${VERSION}，源提交 ${REVISION}，清单 ${MANIFEST_SHA256}`);
   await reconcile(entries, mode, client);
-  if (mode === 'verify') consume(entries, manifest, token);
+  if (mode === 'verify') await waitForRegistry(client, () => consume(entries, manifest, token));
 }
 
 run().catch(error => {
