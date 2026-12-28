@@ -273,6 +273,16 @@ JianManager JSON Worker 的 `bot-error` 通过 `requestId` 和 `errorCode` 关�
 
 ## 最小回放
 
+从仓库根目录把 [UTF-8 命令样例](https://github.com/wcpe/mcbot/blob/main/cmd/mcbot/testdata/ipc-compat.jsonl) 直接送入已安装的 CLI，无需连接游戏服务器。
+
+```sh
+mcbot -ipc < cmd/mcbot/testdata/ipc-compat.jsonl
+```
+
+预期顺序为 `ready → pong → protocol_error → pong → negotiated → action_error → pong → exiting`。第一次协商故意只报不支持的版本，旧命令仍可用。协商 v1 后，未知动作返回 `ACTION_UNSUPPORTED`，带回 Bot 和请求标识，后续探活仍能成功。
+
+新增可选字段时，接收端应忽略不认识的字段。样例中的 `future_option` 不改变探活语义。已定义字段仍须符合类型和协商限制。省略最后的 `quit` 并关闭输入时，末行的 `reason` 为 `eof`，不会带回退出请求标识。异常退场时按上文核对标准错误和退出码。
+
 旧客户端连接 v0.25.0 进程时的顺序如下。
 
 ```text

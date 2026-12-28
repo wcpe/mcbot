@@ -85,6 +85,27 @@ func eventNames(events []ipcclient.Event) string {
 	return strings.Join(names, ",")
 }
 
+func TestIPCCompatibilityExample(t *testing.T) {
+	input, err := os.ReadFile("testdata/ipc-compat.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := runIPCTranscript(t, string(input))
+	if got := eventNames(events); got != "ready,pong,protocol_error,pong,negotiated,action_error,pong,exiting" {
+		t.Fatalf("兼容样例的事件顺序不符: %s", got)
+	}
+	if events[1].RequestID != "" || events[2].ErrorCode != "ipc_version_unsupported" ||
+		events[2].RequestID != "version-99" || events[3].RequestID != "" ||
+		events[4].IPCVersion != 1 || events[4].RequestID != "version-1" {
+		t.Fatalf("版本不兼容后未保留旧命令或无法重新协商: %+v", events[1:5])
+	}
+	if events[5].ErrorCode != "ACTION_UNSUPPORTED" || events[5].ID != "b1" ||
+		events[5].RequestID != "unknown" || events[6].RequestID != "探活-1" ||
+		events[7].Reason != "quit" || events[7].RequestID != "stop" {
+		t.Fatalf("未知动作、可选字段或退出事件不符: %+v", events[5:])
+	}
+}
+
 func TestIPCVersionNegotiationAndLegacyCommands(t *testing.T) {
 	events := runIPCTranscript(t, strings.Join([]string{
 		`{"cmd":"negotiate","request_id":"hello-1","ipc_versions":[99,1]}`,
