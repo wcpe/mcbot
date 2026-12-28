@@ -2,6 +2,8 @@
 
 ## Unreleased（未发布）
 
+- 修复普通 IPC 和场景 `bot_op` 把 `move_to` 负半径当作默认值的问题。现在与 Go 和 Worker 一致返回 `ACTION_INVALID_ARGUMENT`，省略半径或填 0 时保留原有行为。详见[动作对照](docs/ipc/action-contract.md)。
+- 补充[可直接回放的 JSONL 样例](docs/ipc/README.md#最小回放)。在 Windows 和 Linux 的制品检查中用 [Go 和 Node.js](docs/ipc/README.md#跨语言回归) 验证旧模式、协商、动作、订阅和退出。
 - 修复 [GHCR 镜像验收](docs/releases/trusted-publishing.md)拉取成功后找不到镜像的问题，拉取和容器检查共用运行器的 Docker 套接字。
 - 修复[公共 npm 发布](docs/releases/trusted-publishing.md)等待同步超时的问题。按版本等待标签及归档同步，读取暂时失败时保留已上传内容，避免重复发布。
 - 普通 IPC v1 新增[事件订阅与流量控制](docs/ipc/README.md#事件订阅与流量控制)。按连接订阅方块变化或位置校正，遥测积压时合并并计数。命令和事件上限分别为 1 MiB 和 2 MiB，不计行尾。Go 客户端支持大事件，遇到坏帧或持续满载时会主动收尾，调用方应持续读取事件并检查 `Close` 返回值。

@@ -309,3 +309,23 @@ mcbot -ipc < cmd/mcbot/testdata/ipc-compat.jsonl
 输出  {"event":"action","request_id":"dig-1","action":"dig","status":"accepted",...}
 输出  {"event":"action","request_id":"dig-1","action":"dig","status":"completed","terminal":true,...}
 ```
+
+## 跨语言回归
+
+从仓库根目录运行以下命令。需要 Go 和 Node.js 24，只用 Node.js 内置模块。普通 Go 测试不依赖 Node.js。
+
+```sh
+GOWORK=off go test -mod=readonly -count=1 -tags=ipccompat -timeout=3m -v ./internal/ipccompat
+```
+
+Windows PowerShell 先执行 `$env:GOWORK = 'off'`，再运行上面从 `go test` 开始的命令。默认构建一次本机二进制。CI 设置 `MCBOT_TEST_DIST` 为本机发行文件所在目录的绝对路径，直接测试已校验的制品。缺少对应文件时测试失败。当前在 Windows amd64、Linux amd64 和 Linux arm64 任务中执行。
+
+Go 的 `ipcclient` 和 [Node.js 控制端](https://github.com/wcpe/mcbot/blob/main/internal/ipccompat/testdata/client.mjs) 使用[同一份会话样例](https://github.com/wcpe/mcbot/blob/main/internal/ipccompat/testdata/session.json)。每步发送 `send` 中的命令，连接地址由测试动态分配。两端分别用 LF 和 CRLF 写入 UTF-8 行。核对 `want` 时，异步请求按 `id`、`generation` 和 `request_id` 关联，订阅事件另核对 `subscription_id`。不同请求可以交错，单个请求须先受理再到达唯一终态。
+
+| 失败位置 | 排查方法 |
+| --- | --- |
+| `session` | 按步骤检查协议版本、连接代次和请求标识。旧模式由模拟服务端收到切槽后断开，预期 `CONNECT_ENDED`。重连后检查过期订阅被拒、方块广播、挖掘超时和主动退出。 |
+| `invalid_json` | 错误帧应返回可恢复的 `action_error`，后续探活和退出仍应成功。 |
+| `output_frame_too_large` | 转义后响应超过上限，检查标准错误中的固定分类、退出码 1 和标准输出是否留有半帧。 |
+
+旧模式没有动作回执。发送后立即断开可能丢弃尚未写出的包。需要确认送达时，先等待服务端的观测结果再离场。协商模式的 `completed` 也只表示本地执行完成。上面的回归检查协议 763 模拟服务端收到的真实数据包，真服业务验收须另行检查服务端 harness 的结果文件。
