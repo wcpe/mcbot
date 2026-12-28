@@ -389,6 +389,8 @@ test('GitHub Packages 仅接受仓库身份，检查本源元数据，不依赖�
   const client = githubClient('preview', sha, marker);
   await reconcile(packages, 'preview', client);
   assert.equal(lookups, 2);
+  for (const pkg of remote.values()) delete pkg.mcbot;
+  await reconcile(packages, 'preview', client);
   remote.get(main).dist.tarball = registry + 'wrong';
   await assert.rejects(reconcile(packages, 'preview', client), /冲突/);
   remote.clear();

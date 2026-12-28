@@ -36,8 +36,13 @@ export function checkIdentity(env, revision) {
 export function checkVersion(entry, remote, url = registry) {
   const { pkg, integrity } = entry;
   const spec = `${pkg.name}@${pkg.version}`;
+  // GitHub Packages 的 npm 版本表会省略自定义 mcbot 字段。归档本身已经在
+  // archives() 中核对修订，且这里继续核对不可变的归档摘要，保留已有内容校验。
+  const revisionMatches = url === githubRegistry
+    ? (!remote?.mcbot?.revision || remote.mcbot.revision === pkg.mcbot.revision)
+    : remote?.mcbot?.revision === pkg.mcbot.revision;
   requireMatch(remote?.name === pkg.name && remote.version === pkg.version &&
-    remote.mcbot?.revision === pkg.mcbot.revision && remote.repository?.url === pkg.repository.url &&
+    revisionMatches && remote.repository?.url === pkg.repository.url &&
     isDeepStrictEqual(remote.os, pkg.os) && isDeepStrictEqual(remote.cpu, pkg.cpu) &&
     isDeepStrictEqual(remote.optionalDependencies, pkg.optionalDependencies) &&
     remote.dist?.integrity === integrity && remote.dist.tarball?.startsWith(url),

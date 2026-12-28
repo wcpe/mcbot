@@ -43,6 +43,8 @@ test('所有 PR 和可复用检查保持只读，发布权限按任务白名单�
   for (const job of Object.keys(allowed)) assert.ok(release.jobs[job]);
   assert.deepEqual(release.jobs.validate.uses, './.github/workflows/ci.yml');
   assert.ok(release.jobs.publish.needs.includes('attest'));
+  assert.match(release.jobs.plan.steps.find(s => s.name === '防止将历史目标标记为当前工作流提交').if, /github_packages/);
+  assert.match(release.jobs.publish.if, /inputs\.github_packages/);
   assert.equal(release.jobs.attest.environment, 'release');
   const proofs = release.jobs.attest.steps.filter(s => s.uses?.startsWith('actions/attest@'));
   assert.equal(proofs.length, 4);
