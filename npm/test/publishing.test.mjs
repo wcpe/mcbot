@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { checkLock, oidcEnvironment, publishArgs, readPackage } from '../client.mjs';
 import {
-  RegistryPending, checkAudit, checkIdentity, checkStatement, checkVersion, checkWorkflow, githubRegistry, main, reconcile, registry, source,
+  RegistryPending, checkAudit, checkIdentity, checkStatement, checkVersion, checkWorkflow, githubRegistry, main,
+  npmVisibilityMs, reconcile, registry, source, waitForRegistry,
 } from '../publishing.mjs';
 
 const sha = 'a'.repeat(40);
@@ -44,6 +45,8 @@ function fixture() {
   const remote = new Map();
   const actions = [];
   const tags = {};
+  const waits = [];
+  let elapsed = 0;
   const client = {
     read: async name => {
       assert.equal(name, main);
@@ -63,9 +66,10 @@ function fixture() {
       actions.push(entries.map(e => e.alias));
       for (const e of entries) checkVersion(e, remote.get(e.alias));
     },
-    wait: async () => {},
+    now: () => elapsed,
+    wait: async ms => { waits.push(ms); elapsed += ms; },
   };
-  return { remote, actions, tags, client };
+  return { remote, actions, tags, client, waits };
 }
 
 test('预演不写入，五个平台全部下载核对后才发布主包，重复执行不重发', async () => {
@@ -144,18 +148,128 @@ test('按入口正式版本阻止回退 latest，允许同一核心版本由候�
 });
 
 test('传播等待有界，只重读不重写，缺包或验签错误不能发布主包', async () => {
-  const { client, actions } = fixture();
+  const { client, actions, waits } = fixture();
   client.read = () => ({ versions: {} });
-  const waits = [];
-  client.wait = i => waits.push(i);
   await assert.rejects(reconcile(packages, 'publish', client), /尚不可见/);
   assert.deepEqual(actions, [platforms[0]]);
-  assert.deepEqual(waits, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(waits.slice(0, 5), [2000, 4000, 8000, 16000, 30000]);
+  assert.equal(Math.max(...waits), 30000);
+  assert.equal(client.now(), npmVisibilityMs);
   const second = fixture();
   second.client.verify = () => { throw new Error('来源无效'); };
   await assert.rejects(reconcile(packages, 'publish', second.client), /来源无效/);
   assert.deepEqual(second.actions, platforms);
   await assert.rejects(reconcile(packages, 'verify', second.client), /尚未发布/);
+});
+
+test('六个版本分批传播，版本表和标签有先后，每个版本仅写入一次', async () => {
+  const { client, actions, tags } = fixture();
+  tags.latest = '1.2.2';
+  const { read, publish } = client;
+  let pending;
+  client.publish = async entry => {
+    await publish(entry);
+    pending = { entry, start: client.now() };
+  };
+  client.read = async name => {
+    const record = await read(name);
+    if (!pending) return record;
+    const { entry, start } = pending;
+    const ms = client.now() - start;
+    if (ms < 2000) throw new RegistryPending('暂时限流');
+    if (ms < 6000) return null;
+    if (ms < 14 * 60_000) delete record.versions[entry.pkg.version];
+    if (ms < 14 * 60_000 && entry.alias === main) record['dist-tags'].latest = '1.2.2';
+    else if (ms < 15 * 60_000) delete record['dist-tags'][entry.tag];
+    return record;
+  };
+  await reconcile(packages, 'publish', client);
+  assert.equal(client.now(), 6 * 15 * 60_000);
+  assert.deepEqual(actions, [...platforms, platforms, main, [main]]);
+});
+
+test('等待入口标签期间，第三个版本占用 latest 立即停止', async () => {
+  const { client, actions, tags, waits } = fixture();
+  tags.latest = '1.2.2';
+  const publish = client.publish;
+  client.publish = async entry => {
+    await publish(entry);
+    if (entry.alias === main) tags.latest = '1.2.4';
+  };
+  await assert.rejects(reconcile(packages, 'publish', client), /latest 变化/);
+  assert.deepEqual(actions, [...platforms, platforms, main]);
+  assert.deepEqual(waits, []);
+});
+
+test('读请求耗时计入预算，超时后不重发，摘要冲突立即停止', async () => {
+  const { client, waits } = fixture();
+  let reads = 0;
+  await assert.rejects(waitForRegistry(client, async () => {
+    reads++;
+    await client.wait(9000);
+    throw new RegistryPending('尚未同步');
+  }, 10000), /尚未同步/);
+  assert.equal(reads, 1);
+  assert.deepEqual(waits, [9000, 1000]);
+
+  const other = fixture();
+  const read = other.client.read;
+  other.client.read = async name => {
+    const result = await read(name);
+    if (other.actions.length) {
+      const entry = Object.values(result.versions)[0];
+      entry.dist.integrity += 'x';
+      result['dist-tags'] = {};
+    }
+    return result;
+  };
+  await assert.rejects(reconcile(packages, 'publish', other.client), /冲突/);
+  assert.deepEqual(other.actions, [platforms[0]]);
+  assert.deepEqual(other.waits, []);
+});
+
+test('写请求结果不明时立即停止，不进入传播重试', async () => {
+  const { client, actions, waits } = fixture();
+  const publish = client.publish;
+  client.publish = async entry => {
+    await publish(entry);
+    throw new RegistryPending('写入后连接中断');
+  };
+  await assert.rejects(reconcile(packages, 'publish', client), /写入后连接中断/);
+  assert.deepEqual(actions, [platforms[0]]);
+  assert.deepEqual(waits, []);
+});
+
+test('独立验收允许归档延迟，重试全程不写入', async () => {
+  const { client, actions, waits } = fixture();
+  await reconcile(packages, 'publish', client);
+  actions.length = 0;
+  const verify = client.verify;
+  client.verify = async entries => {
+    if (!waits.length) throw new RegistryPending('归档暂未同步');
+    return verify(entries);
+  };
+  client.publish = () => assert.fail('验收禁止写入');
+  await reconcile(packages, 'verify', client);
+  assert.deepEqual(actions, [names]);
+  assert.deepEqual(waits, [2000]);
+});
+
+test('只恢复公共 npm 临时读错误，权限错误和其他注册表不重试', async t => {
+  let status = 503;
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status }));
+  await assert.rejects(readPackage(registry, main), RegistryPending);
+  await assert.rejects(readPackage(githubRegistry, main), e => !(e instanceof RegistryPending) && /503/.test(e.message));
+  status = 403;
+  await assert.rejects(readPackage(registry, main), e => !(e instanceof RegistryPending) && /403/.test(e.message));
+});
+
+test('公共 npm 接收响应头或读取正文期间超时，均按临时读取失败处理', async t => {
+  const timeout = () => { throw new DOMException('读取超时', 'TimeoutError'); };
+  const fetch = t.mock.method(globalThis, 'fetch', timeout);
+  await assert.rejects(readPackage(registry, main), RegistryPending);
+  fetch.mock.mockImplementation(async () => ({ ok: true, status: 200, json: timeout }));
+  await assert.rejects(readPackage(registry, main), RegistryPending);
 });
 
 test('仅给平台发布命令指定标签，两个注册表均保留入口的默认防回退检查', () => {
@@ -174,10 +288,8 @@ test('仅给平台发布命令指定标签，两个注册表均保留入口的�
 });
 
 test('归档迟于版本表可见时只重试下载，平台验签完成后只发布一次入口', async () => {
-  const { actions, client } = fixture();
+  const { actions, client, waits } = fixture();
   const verify = client.verify;
-  const waits = [];
-  client.wait = i => waits.push(i);
   let pending = true;
   client.verify = async entries => {
     if (pending) {
@@ -187,14 +299,12 @@ test('归档迟于版本表可见时只重试下载，平台验签完成后只�
     return verify(entries);
   };
   await reconcile(packages, 'publish', client);
-  assert.deepEqual(waits, [1]);
+  assert.deepEqual(waits, [2000]);
   assert.deepEqual(actions, [...platforms, platforms, main, [main]]);
   const timeout = fixture();
-  let retries = 0;
-  timeout.client.wait = () => { retries++; };
   timeout.client.verify = () => { throw new RegistryPending('暂未同步'); };
   await assert.rejects(reconcile(packages, 'publish', timeout.client), /暂未同步/);
-  assert.equal(retries, 11);
+  assert.equal(timeout.client.now(), 4 * 60_000);
   assert.deepEqual(timeout.actions, platforms);
 });
 

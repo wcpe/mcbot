@@ -3,6 +3,7 @@
 ## Unreleased（未发布）
 
 - 修复 [GHCR 镜像验收](docs/releases/trusted-publishing.md)拉取成功后找不到镜像的问题，拉取和容器检查共用运行器的 Docker 套接字。
+- 修复[公共 npm 发布](docs/releases/trusted-publishing.md)等待同步超时的问题。按版本等待标签及归档同步，读取暂时失败时保留已上传内容，避免重复发布。
 - 普通 IPC v1 新增[事件订阅与流量控制](docs/ipc/README.md#事件订阅与流量控制)。按连接订阅方块变化或位置校正，遥测积压时合并并计数。命令和事件上限分别为 1 MiB 和 2 MiB，不计行尾。Go 客户端支持大事件，遇到坏帧或持续满载时会主动收尾，调用方应持续读取事件并检查 `Close` 返回值。
 - 统一 CLI、普通 IPC 和 Worker 的[错误与退出](docs/ipc/README.md#错误与退出)。普通 IPC 区分命令、连接与进程错误，保留可解析的请求标识并避免回显原始配置。致命输入错误现返回 1。退出时先收尾动作和连接，最后写出 `exiting`。父进程应持续读取到 EOF 并核对退出码。Go 客户端支持并发、重复关闭。
 - [文档站](https://mcbot.wcpe.top/) 迁移到 Docusaurus，按功能目录自动生成侧边栏，保留原有页面地址和标题锚点，支持中英文搜索和直达 [mcproto 文档](https://mcproto.wcpe.top/)。

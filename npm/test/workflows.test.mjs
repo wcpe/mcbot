@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { npmVisibilityMs } from '../publishing.mjs';
 
 function load(name) {
   const file = fileURLToPath(new URL(`../../.github/workflows/${name}.yml`, import.meta.url));
@@ -24,6 +25,12 @@ test('GHCR 双架构只读验收显式指定 Docker 套接字', () => {
   const setup = check.steps.find(s => s.uses?.startsWith('docker/setup-docker-action@'));
   assert.equal(setup.with['set-host'], true);
   assert.deepEqual(check.strategy.matrix.include.map(m => m.target).sort(), ['linux/amd64', 'linux/arm64']);
+});
+
+test('npm 任务覆盖六次传播等待和独立验收的两次安装', () => {
+  const { jobs } = load('release');
+  assert.ok(jobs['npm-publish']['timeout-minutes'] * 60_000 >= 6 * npmVisibilityMs + 30 * 60_000);
+  assert.ok(jobs['npm-check']['timeout-minutes'] >= 2 * 4 + 3 * 3 + 5);
 });
 
 test('所有 PR 和可复用检查保持只读，发布权限按任务白名单逐项核对', () => {

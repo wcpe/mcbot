@@ -14,6 +14,35 @@ const predicate = 'https://slsa.dev/provenance/v1';
 export class ChannelError extends Error {}
 export class RegistryPending extends ChannelError {}
 
+export const npmVisibilityMs = 20 * 60_000;
+
+// 包版本、标签和 tarball 分别传播。预算按单调时钟计算，读请求本身耗时也计入等待。
+// 调用方只能传入只读操作，写入、摘要冲突和验签失败均不得重试。
+export async function waitForRegistry(client, read, budgetMs = 4 * 60_000) {
+  const now = client.now ?? (() => performance.now());
+  const start = now();
+  let delay = 2000;
+  let nextLog = 60_000;
+  let pending;
+  do {
+    try {
+      return await read();
+    } catch (error) {
+      if (!(error instanceof RegistryPending)) throw error;
+      pending = error;
+    }
+    const elapsed = now() - start;
+    if (elapsed >= budgetMs) break;
+    if (elapsed >= nextLog) {
+      console.log(`- ${pending.message}，已等待 ${Math.floor(elapsed / 1000)} 秒`);
+      nextLog = elapsed + 60_000;
+    }
+    await client.wait(Math.min(delay, budgetMs - elapsed));
+    delay = Math.min(30_000, delay * 2);
+  } while (now() - start < budgetMs);
+  throw new ChannelError(`${pending.message}，等待 ${budgetMs / 1000} 秒后仍未同步，请核对后恢复`);
+}
+
 export function requireMatch(value, message) {
   if (!value) throw new ChannelError(message);
 }
@@ -169,15 +198,9 @@ export async function reconcile(entries, mode, client) {
       if (!missing.has(entry)) checkPlatformTag(entry, metadata);
     }
   }
-  async function verify(list) {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await client.verify(list);
-      } catch (error) {
-        if (!(error instanceof RegistryPending) || mode !== 'publish' || attempt >= 11) throw error;
-        await client.wait(attempt + 1);
-      }
-    }
+  function verify(list) {
+    if (mode === 'preview') return client.verify(list);
+    return waitForRegistry(client, () => client.verify(list));
   }
   const existing = ordered.filter(e => !missing.has(e));
   if (existing.length) await verify(existing);
@@ -187,20 +210,20 @@ export async function reconcile(entries, mode, client) {
     const { version } = entry.pkg;
     await client.publish(entry);
     // 写入只做一次。等待版本表与标签同步时，只重复读操作。
-    for (let i = 0; i < 10; i++) {
-      if (i) await client.wait(i);
+    await waitForRegistry(client, async () => {
       const current = await client.read(main);
-      if (!current) continue;
-      const tags = current['dist-tags'] ?? {};
-      if (entry !== wrapper) {
-        requireMatch(tags.latest === latest, '发布平台版本期间 latest 变化，停止发布入口');
+      const tags = current?.['dist-tags'] ?? {};
+      // 入口上传后，旧标签、短暂缺失和目标值都可能出现。平台发布期间仍要求原值不变。
+      if (current && tags.latest !== latest) {
+        requireMatch(entry === wrapper && (tags.latest === undefined || tags.latest === version),
+          '发布期间 latest 变化，停止发布');
       }
-      const remote = current.versions[version];
-      if (!remote) continue;
-      client.validate(entry, remote);
-      if (tags[entry.tag] === version) return;
-    }
-    throw new ChannelError(`${main}@${version} 或标签 ${entry.tag} 尚不可见，请检查后恢复`);
+      const remote = current?.versions[version];
+      if (remote) client.validate(entry, remote);
+      if (!remote || tags[entry.tag] !== version) {
+        throw new RegistryPending(`${main}@${version} 或标签 ${entry.tag} 尚不可见`);
+      }
+    }, client.visibilityMs ?? npmVisibilityMs);
   }
   for (const entry of platforms) if (missing.has(entry)) await publish(entry);
   // 恢复期间还可能有新的发布，不能凭之前的快照覆盖更新的入口。

@@ -162,7 +162,8 @@ jobs:
     needs: [plan, validate, npm-plan, publish]
     if: (!cancelled()) && inputs.npm && needs.publish.result == 'success' && needs.npm-plan.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # 六个版本串行发布，每个最多等 20 分钟传播，另留上传、安装与验签时间。
+    timeout-minutes: 180
     environment: release
     permissions:
       contents: read
@@ -177,7 +178,8 @@ jobs:
     needs: [plan, validate, npm-publish]
     if: (!cancelled()) && needs.npm-publish.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # 验签安装和本机安装独立等待归档同步，另留安装、验签与启动时间。
+    timeout-minutes: 25
     env:
       CHANNEL_MODE: verify
       CHANNEL: npm

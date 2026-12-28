@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout } from 'node:timers/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 import { aliasSpec } from './layout.mjs';
 import {
   ChannelError, RegistryPending, checkAudit, checkIdentity, checkVersion, checkWorkflow,
@@ -56,18 +56,26 @@ export function oidcEnvironment(env) {
 }
 
 export async function readPackage(url, name, headers = {}) {
-  let response;
+  const signal = AbortSignal.timeout(30000);
+  let metadata;
   try {
-    response = await fetch(url + name.replace('/', '%2f'), {
-      headers, redirect: 'error', signal: AbortSignal.timeout(30000),
+    const response = await fetch(url + name.replace('/', '%2f'), {
+      headers, redirect: 'error', signal,
     });
-  } catch {
+    if (response.status === 404) return null;
+    if (url === registry && [408, 429, 500, 502, 503, 504].includes(response.status)) {
+      throw new RegistryPending(`${name} 公共 npm 暂不可用 HTTP ${response.status}`);
+    }
+    requireMatch(response.ok, `${name} 注册表读取失败 HTTP ${response.status}`);
+    metadata = await response.json();
+  } catch (error) {
+    if (error instanceof ChannelError) throw error;
+    if (url === registry && (error.name === 'TimeoutError' || signal.aborted)) {
+      throw new RegistryPending(`${name} 读取公共 npm 超时`);
+    }
     throw new ChannelError(`${name} 无法读取注册表`);
   }
-  if (response.status === 404) return null;
-  requireMatch(response.ok, `${name} 注册表读取失败 HTTP ${response.status}`);
-  const metadata = await response.json();
-  requireMatch(metadata.name === name && metadata.versions && typeof metadata.versions === 'object',
+  requireMatch(metadata?.name === name && metadata.versions && typeof metadata.versions === 'object',
     `${name} 注册表元数据无效`);
   return metadata;
 }
@@ -101,8 +109,6 @@ export function publishArgs(entry, url) {
   const options = url === registry ? ['--access=public', '--provenance'] : [];
   return ['publish', entry.path, ...tags, ...options, '--ignore-scripts', '--registry=' + url];
 }
-
-const wait = attempt => setTimeout(Math.min(30000, 1000 * 2 ** attempt));
 
 export function publicClient(mode, revision) {
   if (mode === 'publish') checkIdentity(process.env, revision);
@@ -143,7 +149,7 @@ export function githubClient(mode, revision, token) {
   const read = name => readPackage(githubRegistry, name, { Authorization: `Bearer ${token}` });
   const validate = (entry, remote) => checkVersion(entry, remote, githubRegistry);
   return {
-    read, validate, allowNew: true,
+    read, validate, allowNew: true, visibilityMs: 3 * 60_000,
     wait,
     publish(entry) {
       checkWorkflow(process.env, revision, mode, 'github');
