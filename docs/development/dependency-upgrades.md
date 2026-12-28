@@ -1,3 +1,9 @@
+---
+slug: /dependencies
+sidebar_label: 依赖与兼容矩阵
+sidebar_position: 1
+---
+
 # mcproto 依赖升级与回退
 
 mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库版本，交付 CLI、Go SDK 和 Worker。两仓库独立手动发布。上游推出新标签后，已安装的 mcbot 二进制保持原样。
@@ -47,12 +53,12 @@ go list -mod=readonly -m github.com/wcpe/mcproto
 go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
 ```
 
-- 执行[独立构建检查](../README.md#独立构建检查)的冷、热缓存两轮。核对外部 SDK、实际安装、IPC 和 Worker。按变更范围补充独立协议对端、真实服务端与资源基准。真服只使用本次服务端 Harness 写出的 `build/mc-testkit/results/*.properties` 判定。缺少结果、错误场景或过期结果均不能验收。
-- 更新本表和 [CHANGELOG](../CHANGELOG.md) 的 Unreleased 段。PR 给出脱敏结论与复现方法。原始日志、结果和产物留在 `.tmp/`。合并后由维护者按需手动发布，下游按需切换。
+- 执行[独立构建检查](../../README.md#独立构建检查)的冷、热缓存两轮。核对外部 SDK、实际安装、IPC 和 Worker。按变更范围补充独立协议对端、真实服务端与资源基准。真服只使用本次服务端 Harness 写出的 `build/mc-testkit/results/*.properties` 判定。缺少结果、错误场景或过期结果均不能验收。
+- 更新本表和 [CHANGELOG](../../CHANGELOG.md) 的 Unreleased 段。PR 给出脱敏结论与复现方法。原始日志、结果和产物留在 `.tmp/`。合并后由维护者按需手动发布，下游按需切换。
 
 ## 发布决策
 
-`release` 只有[手动入口](distribution.md#手动发布与恢复)。工作流选择主线上的最高稳定版，扫描此后的提交，使用最高级别。采用 squash 时以最终提交标题和正文中的 `BREAKING CHANGE:` 或 `BREAKING-CHANGE:` 声明为准。当前提交已有稳定标签时直接核对该版本。
+`release` 只有[手动入口](../releases/distribution.md#手动发布与恢复)。工作流选择主线上的最高稳定版，扫描此后的提交，使用最高级别。采用 squash 时以最终提交标题和正文中的 `BREAKING CHANGE:` 或 `BREAKING-CHANGE:` 声明为准。当前提交已有稳定标签时直接核对该版本。
 
 | 变更 | 标题示例 | 单独出现时 |
 | --- | --- | --- |
@@ -68,7 +74,7 @@ go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
 
 ## 固定版本切换与回退
 
-带清单的发行版本请先按[安装指南](installation.md)准备独立目录。下文也覆盖没有版本子命令的旧版。
+带清单的发行版本请先按[安装指南](../installation/README.md)准备独立目录。下文也覆盖没有版本子命令的旧版。
 
 1. 使用独立目录保存旧版与候选版，记录平台、校验和、启动配置及工作目录。用发布清单核对下载摘要。本地候选以本次构建的 SHA-256 固定，勿用 `latest`。在隔离目录演练时，可将两个文件分别命名为 `mcbot-old` 和 `mcbot-candidate`，Windows 另加 `.exe`。例如在仓库根执行 `GOWORK=off go build -mod=readonly -trimpath -o .tmp/mcbot-candidate ./cmd/mcbot`。
 2. 暂停新任务，等待现有 bot 退出。记录旧版 `go version -m`。普通 `-ipc` 输入 `{"cmd":"ping"}` 和 `{"cmd":"quit"}` 两行，依次核对 `ready`、`pong` 与退出码 0。v0.25.0 还应在退出前收到 `exiting`。Worker 核对 `worker-ready` 中的版本、代次和能力。

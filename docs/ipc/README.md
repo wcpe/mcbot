@@ -1,3 +1,9 @@
+---
+slug: /ipc
+sidebar_label: JSON IPC
+sidebar_position: 1
+---
+
 # 普通 JSON IPC 契约
 
 普通 IPC 通过 `mcbot -ipc` 使用标准输入和标准输出通信。每行必须是一个 UTF-8 JSON 对象。标准输出只承载协议事件，诊断日志写入标准错误。协议不绑定 JianManager，父进程可以用任意语言实现控制端。
@@ -186,7 +192,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 批量发送时应限制在途命令数，尤其要等 `spawn` 应答再向该 Bot 发送操作。输入端最多预读 32 条排队命令。队列满且连续 1 秒无法入队时，后续未入队命令收到 `action_error` 和错误码 `ipc_busy`，直至有空位。这些请求尚未执行，拒绝通知可以先于队列中的响应返回。父进程应按 `request_id` 关联。合法 `quit` 和 EOF 仍会被读取。退出时已入队的探活和校验结果会按序交付，未启动的操作收到 `COMMAND_CANCELLED`。
 
-输入读取失败或单行触及扫描上限时，进程通过带 `fatal: true` 的 `action_error` 报告 `input_error`，随后清理并返回 1。输出管道断开或满载时连拒绝通知也无法在 1 秒内写出，父进程可能收不到最后一行，应同时读取标准错误并等待[进程退出码](cli.md#退出码)。控制进程退出码不代替服务端验收结论。
+输入读取失败或单行触及扫描上限时，进程通过带 `fatal: true` 的 `action_error` 报告 `input_error`，随后清理并返回 1。输出管道断开或满载时连拒绝通知也无法在 1 秒内写出，父进程可能收不到最后一行，应同时读取标准错误并等待[进程退出码](../cli/README.md#退出码)。控制进程退出码不代替服务端验收结论。
 
 Go 客户端可并发或重复调用 `Client.Close()`，各调用者获得同一结果。关闭时仍应消费 `Events()`。关闭期间队列已满导致无法交付事件时，`Close` 会报错。超过 5 秒仍不退出时，客户端终止子进程并报告超时。关闭后发送返回 `io.ErrClosedPipe`。
 

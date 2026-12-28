@@ -1,6 +1,12 @@
+---
+slug: /publishing
+sidebar_label: 可信发布
+sidebar_position: 2
+---
+
 # 手动可信发布
 
-维护者在 [release.yml](../.github/workflows/release.yml) 中从 `main` 选择渠道。默认只预演，包渠道默认关闭。合并和 PR 检查没有包写权限或 OIDC 身份。[版本选择与恢复](distribution.md#手动发布与恢复)沿用 Go 标签和 GitHub Release 的规则。
+维护者在 [release.yml](../../.github/workflows/release.yml) 中从 `main` 选择渠道。默认只预演，包渠道默认关闭。合并和 PR 检查没有包写权限或 OIDC 身份。[版本选择与恢复](distribution.md#手动发布与恢复)沿用 Go 标签和 GitHub Release 的规则。
 
 ## 公共 npm 首次接入
 
@@ -37,7 +43,7 @@
 
 - 保持普通 Actions 的默认权限只读。组织策略需允许工作流声明上述权限，允许使用固定提交的 Actions。源仓库必须公开，以便 npm 生成公开来源证明。GitHub 的包发布不需要手工添加 PAT、npm 令牌或签名私钥。
 - [GitHub Packages 的 npm 源](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry)使用 `npm.pkg.github.com`，包名同为 `@wcpe/mcbot`。两个注册表的版本号相同，压缩包内的源配置不同，摘要分别计算。工作流按版本、源、提交和摘要检查。GitHub 源依靠已签名的归档和安装锁文件核对，不假定该源提供 npmjs 的 provenance。
-- [GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) 使用 `ghcr.io/wcpe/mcbot:X.Y.Z`。ORAS 从已测试归档按摘要复制多架构索引，未写入 `latest`。同名标签已经指向其他摘要时会停止。消费端用 `@sha256:…` 拉取，分别在两种 Linux 原生运行器上执行[容器验收](../container/README.md)。
+- [GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) 使用 `ghcr.io/wcpe/mcbot:X.Y.Z`。ORAS 从已测试归档按摘要复制多架构索引，未写入 `latest`。同名标签已经指向其他摘要时会停止。消费端用 `@sha256:…` 拉取，分别在两种 Linux 原生运行器上执行[容器验收](../../container/README.md)。
 - 新包默认私有，公开仓库的可见性不会自动替你公开这些包。首次发布后按需求在每个包的设置里选择可见性。若以前手工创建过同名包，先确认已关联 `wcpe/mcbot`，在 Manage Actions access 中给该仓库写入权限。其他消费仓库仅需要读取权限。即使包公开，GitHub npm 源也需要认证，公开容器允许匿名拉取。详见[包访问控制](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)。
 - GitHub 的证明涵盖本次构建产物，包含待选渠道的归档和索引摘要。没有将签名另推到容器注册表，验证时不要指定 `--bundle-from-oci`。历史版本缺少证明时应报告不可验证，不能用新提交代签。历史 GitHub Packages 归档恢复依赖包内容、版本标签和清单校验，不等于补发旧版本的来源证明。
 

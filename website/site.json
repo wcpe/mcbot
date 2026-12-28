@@ -2,34 +2,17 @@
   "name": "mcbot",
   "kind": "无头机器人与压测编排",
   "peer": "mcproto",
-  "focus": "installation.html",
+  "focus": "installation",
   "action": "查看安装指南",
   "jump": "先跑一次",
-  "nav": {
-    "开始使用": [
-      ["README.md", "index", "快速上手"],
-      ["docs/installation.md", "installation", "安装与回退"],
-      ["docs/cli.md", "cli", "命令行参考"],
-      ["npm/README.md", "npm", "npm 安装"],
-      ["container/README.md", "container", "容器运行"]
-    ],
-    "接口与编排": [
-      ["docs/ipc.md", "ipc", "JSON IPC"],
-      ["docs/action-contract.md", "actions", "动作执行语义"]
-    ],
-    "维护与发布": [
-      ["docs/distribution.md", "distribution", "发行与校验"],
-      ["docs/trusted-publishing.md", "publishing", "可信发布"],
-      ["docs/dependency-upgrades.md", "dependencies", "依赖与兼容矩阵"],
-      ["CHANGELOG.md", "changelog", "变更记录"],
-      ["docs/CONVENTIONS.md", "conventions", "编码规范"]
-    ],
-    "社区": [
-      ["SUPPORT.md", "support", "常见问题"],
-      ["SECURITY.md", "security", "安全政策"],
-      ["CONTRIBUTING.md", "contributing", "参与贡献"],
-      ["CODE_OF_CONDUCT.md", "conduct", "行为准则"],
-      ["docs/README.md", "contents", "全部文档"]
-    ]
+  "external": {
+    "README.md": {"slug": "/", "category": "", "label": "快速上手", "position": 1},
+    "npm/README.md": {"slug": "/npm", "category": "installation", "label": "npm 安装", "position": 2},
+    "container/README.md": {"slug": "/container", "category": "installation", "label": "容器运行", "position": 3},
+    "CHANGELOG.md": {"slug": "/changelog", "category": "releases", "label": "变更记录", "position": 3},
+    "SUPPORT.md": {"slug": "/support", "category": "community", "label": "常见问题", "position": 1},
+    "SECURITY.md": {"slug": "/security", "category": "community", "label": "安全政策", "position": 2},
+    "CONTRIBUTING.md": {"slug": "/contributing", "category": "community", "label": "参与贡献", "position": 3},
+    "CODE_OF_CONDUCT.md": {"slug": "/conduct", "category": "community", "label": "行为准则", "position": 4}
   }
 }

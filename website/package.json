@@ -1,0 +1,29 @@
+{
+  "name": "@wcpe/mcbot-docs",
+  "private": true,
+  "version": "0.0.0",
+  "description": "mcbot 中文文档站",
+  "scripts": {
+    "start": "docusaurus start",
+    "build": "docusaurus build && node scripts/check-site.mjs",
+    "serve": "docusaurus serve",
+    "clear": "docusaurus clear"
+  },
+  "dependencies": {
+    "@docusaurus/core": "3.10.2",
+    "@docusaurus/preset-classic": "3.10.2",
+    "@easyops-cn/docusaurus-search-local": "0.55.3",
+    "@mdx-js/react": "^3.1.1",
+    "prism-react-renderer": "2.4.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@docusaurus/types": "3.10.2",
+    "cheerio": "1.0.0-rc.12"
+  },
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=20.0"
+  }
+}
