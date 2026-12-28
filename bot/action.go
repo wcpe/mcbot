@@ -84,6 +84,36 @@ func actionExecution(err error) error {
 	return &ActionError{Code: ActionErrorExecutionFailed, Message: err.Error(), Cause: err}
 }
 
+// ActionReadiness 描述连接是否处于 play 阶段，以及物理循环当前能否接收移动意图。
+type ActionReadiness struct {
+	Play    bool
+	CanWalk bool
+	CanJump bool
+}
+
+// ActionReadiness 读取当前连接的动作条件。重生后需要等待新的权威位置，
+// 仅检查首次出生的通知会把这段等待期误判为可以行走。
+func (b *Bot) ActionReadiness() ActionReadiness {
+	if b == nil || b.closed == nil {
+		return ActionReadiness{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.configuring.Load() {
+		return ActionReadiness{}
+	}
+	select {
+	case <-b.closed:
+		return ActionReadiness{}
+	default:
+	}
+	return ActionReadiness{
+		Play:    true,
+		CanWalk: b.canWalkLocked() && (!b.healthKnown || b.health > 0),
+		CanJump: b.motionReady && b.canJumpLocked(),
+	}
+}
+
 // ActionRequest 是 CLI、普通 IPC、Worker 和 bot_op 共用的动作参数。
 // 坐标字段使用 float64 以兼容现有 IPC。方块动作会额外要求坐标为整数。
 type ActionRequest struct {

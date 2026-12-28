@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -235,8 +236,7 @@ func TestIPCValidMoveAndInteractionReachServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("装载协议失败: %v", err)
 	}
-	var movePackets, usePackets atomic.Int32
-	packetNames := make(chan string, 128)
+	move, use := make(chan struct{}, 1), make(chan struct{}, 1)
 	server := &testkit.MockServer{
 		Addr: "127.0.0.1:0",
 		OnServerboundFrame: func(_ net.Conn, frame []byte) {
@@ -248,15 +248,28 @@ func TestIPCValidMoveAndInteractionReachServer(t *testing.T) {
 			if !ok {
 				return
 			}
-			select {
-			case packetNames <- name:
-			default:
-			}
+			// 直接核对上行帧，避免初始定位被计入动作，或通知与计数更新发生错序。
+			body := frame[n:]
+			var observed chan<- struct{}
 			switch name {
 			case "position", "position_look":
-				movePackets.Add(1)
+				if len(body) < 25 || math.Float64frombits(binary.BigEndian.Uint64(body)) != 1 ||
+					math.Float64frombits(binary.BigEndian.Uint64(body[8:])) != 64 ||
+					math.Float64frombits(binary.BigEndian.Uint64(body[16:])) != -2 {
+					return
+				}
+				observed = move
 			case "use_item":
-				usePackets.Add(1)
+				if len(body) < 2 || body[0] != 0 {
+					return
+				}
+				observed = use
+			default:
+				return
+			}
+			select {
+			case observed <- struct{}{}:
+			default:
 			}
 		},
 	}
@@ -265,78 +278,58 @@ func TestIPCValidMoveAndInteractionReachServer(t *testing.T) {
 	}
 	defer server.Close()
 
-	bin := buildIPCTestBinary(t)
-	cmd := exec.Command(bin, "-ipc")
-	stdin, err := cmd.StdinPipe()
+	client, err := ipcclient.Spawn(buildIPCTestBinary(t))
 	if err != nil {
-		t.Fatalf("创建 stdin 失败: %v", err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("创建 stdout 失败: %v", err)
-	}
-	if err := cmd.Start(); err != nil {
 		t.Fatalf("启动 IPC 测试程序失败: %v", err)
 	}
-	events := make(chan ipcclient.Event, 32)
-	go func() {
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			var event ipcclient.Event
-			if json.Unmarshal(scanner.Bytes(), &event) == nil {
-				events <- event
-			}
-		}
-		close(events)
-	}()
-	write := func(line string) {
-		t.Helper()
-		if _, err := io.WriteString(stdin, line+"\n"); err != nil {
-			t.Fatalf("写入 IPC 命令失败: %v", err)
-		}
+	defer client.Close()
+	if err := client.SpawnBot("b1", server.BoundAddr().String(), "contract", 763); err != nil {
+		t.Fatal(err)
 	}
-	write(fmt.Sprintf("{\"cmd\":\"spawn\",\"id\":\"b1\",\"addr\":%q,\"protocol\":763,\"username\":\"contract\"}", server.BoundAddr().String()))
 	deadline := time.NewTimer(15 * time.Second)
 	defer deadline.Stop()
 	connected := false
 	for !connected {
 		select {
-		case event := <-events:
-			if event.Event == "action_error" {
+		case event, ok := <-client.Events():
+			if !ok || event.Event == "action_error" || event.Event == "connect_failed" {
 				t.Fatalf("spawn 失败: %+v", event)
 			}
-			connected = event.Event == "connected"
+			connected = event.Event == "connected" && event.ID == "b1"
 		case <-deadline.C:
 			t.Fatal("IPC 未进入 connected")
 		}
 	}
-	moveBefore := movePackets.Load()
-	write(`{"cmd":"move","id":"b1","x":1,"y":64,"z":-2}`)
-	write(`{"cmd":"use_item","id":"b1","hand":0}`)
+	if err := client.SendCommand(ipcclient.Command{Cmd: "move", ID: "b1", X: 1, Y: 64, Z: -2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Send(map[string]any{"cmd": "use_item", "id": "b1", "hand": 0}); err != nil {
+		t.Fatal(err)
+	}
 	seenMove, seenUse := false, false
 	deadline.Reset(10 * time.Second)
 	for !seenMove || !seenUse {
 		select {
-		case name := <-packetNames:
-			if name == "use_item" {
-				seenUse = true
-			}
-			if (name == "position" || name == "position_look") && movePackets.Load() > moveBefore {
-				seenMove = true
-			}
-		case event := <-events:
-			if event.Event == "action_error" {
-				t.Fatalf("合法动作被拒绝: %+v", event)
+		case <-move:
+			seenMove = true
+		case <-use:
+			seenUse = true
+		case event, ok := <-client.Events():
+			if !ok || event.Event == "action_error" || event.Event == "disconnected" {
+				t.Fatalf("合法动作执行失败: %+v", event)
 			}
 		case <-deadline.C:
-			t.Fatalf("服务端未观察到合法动作: move=%d use_item=%d", movePackets.Load(), usePackets.Load())
+			t.Fatalf("服务端未观察到合法动作: move=%t use_item=%t", seenMove, seenUse)
 		}
 	}
-	write(`{"cmd":"quit"}`)
-	if err := stdin.Close(); err != nil {
-		t.Fatalf("关闭 IPC 输入失败: %v", err)
-	}
-	if err := cmd.Wait(); err != nil {
+	if err := client.Close(); err != nil {
 		t.Fatalf("IPC 正常退出失败: %v", err)
+	}
+	var tail []ipcclient.Event
+	for event := range client.Events() {
+		tail = append(tail, event)
+	}
+	if eventNames(tail) != "disconnected,exiting" || tail[0].ID != "b1" || tail[1].Reason != "quit" {
+		t.Fatalf("IPC 退出事件不完整或顺序异常: %+v", tail)
 	}
 }

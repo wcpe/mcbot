@@ -407,13 +407,17 @@ func (b *Bot) Position() (float64, float64, float64) {
 func (b *Bot) Jump() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.World == nil || !b.onGround || b.healthKnown && b.health <= 0 {
+	if !b.canJumpLocked() {
 		return false
 	}
 	b.vy = 0.42
 	b.onGround = false
 	b.jumpQueued = true
 	return true
+}
+
+func (b *Bot) canJumpLocked() bool {
+	return b.World != nil && b.onGround && (!b.healthKnown || b.health > 0)
 }
 
 // Close 关闭连接。

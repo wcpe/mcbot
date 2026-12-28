@@ -1,0 +1,278 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/wcpe/mcbot/bot"
+	"github.com/wcpe/mcbot/ipcclient"
+)
+
+// 允许短批次先读到队尾的 quit 或 EOF。队列占满后必须观察消费进度，不能无限等在入队处。
+const ipcReadAhead = 32
+
+// 读取端先按输入顺序校验协商状态，只有合法的 quit 才能打断前一个阻塞中的登录。
+// 已入队命令的回应交给同一个控制循环按序发出。
+type ipcInput struct {
+	cmd   ipcCommand
+	reply *ipcEvent
+	end   *processExit
+}
+
+func (s *ipcSession) decode(line []byte) ipcInput {
+	var c ipcCommand
+	if len(line) == 0 || !utf8.Valid(line) || line[0] != '{' || json.Unmarshal(line, &c) != nil {
+		// 合法 JSON 中的某个字段类型错误时，仍可关联其他已成功解码的字符串字段。
+		return ipcInput{reply: &ipcEvent{Event: "action_error", ID: c.ID, RequestID: c.RequestID,
+			ErrorCode: "invalid_json", Error: "命令必须是字段类型正确的 UTF-8 JSON 对象"}}
+	}
+	if err := s.validate(c); err != nil {
+		return ipcInput{reply: err}
+	}
+	switch c.Cmd {
+	case "negotiate":
+		ev := s.negotiate(c)
+		return ipcInput{reply: &ev}
+	case "ping":
+		return ipcInput{reply: &ipcEvent{Event: "pong", RequestID: c.RequestID}}
+	case "quit":
+		return ipcInput{end: &processExit{reason: "quit", requestID: c.RequestID}}
+	default:
+		return ipcInput{cmd: c}
+	}
+}
+
+func (p *processControl) readIPC(queue chan<- ipcInput) {
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 65536), 1<<20)
+	var decoder ipcSession
+	busy := false
+	end := &processExit{reason: "eof"}
+	for p.ctx.Err() == nil && sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		version := decoder.negotiatedVersion
+		in := decoder.decode(line)
+		if in.end != nil {
+			end = in.end
+			break
+		}
+		select {
+		case queue <- in:
+			busy = false
+			continue
+		default:
+		}
+		if !busy {
+			select {
+			case queue <- in:
+				continue
+			case <-p.ctx.Done():
+				return
+			case <-time.After(inputDrainGrace):
+				busy = true
+			}
+		}
+		// 未入队的协商不能让后续命令提前使用新版字段。持续满载时不逐条重复等待。
+		decoder.negotiatedVersion = version
+		p.rejectBusy(in)
+	}
+	if sc.Err() != nil {
+		end = &processExit{reason: "input_error", code: 1}
+	}
+
+	// 管道常把一整段旧命令和 EOF 一并交付。先按序消费，超过宽限才取消阻塞操作。
+	timer := time.AfterFunc(inputDrainGrace, func() { p.stop(end) })
+	defer timer.Stop()
+	select {
+	case queue <- ipcInput{end: end}:
+		<-p.ctx.Done()
+	case <-p.ctx.Done():
+	}
+}
+
+// 慢登录只阻塞已入队的命令。新的拒绝通知允许先行返回，输入端继续寻找 quit 或 EOF。
+// 若输出也停滞，则触发进程级收尾。持锁检查退出状态以免通知出现在 exiting 之后。
+func (p *processControl) rejectBusy(in ipcInput) {
+	id, requestID := in.cmd.ID, in.cmd.RequestID
+	if in.reply != nil {
+		id, requestID = in.reply.ID, in.reply.RequestID
+	}
+	timer := time.AfterFunc(inputDrainGrace, p.failOutput)
+	defer timer.Stop()
+	p.outMu.Lock()
+	defer p.outMu.Unlock()
+	if p.ctx.Err() == nil {
+		p.writeJSONLocked(ipcEvent{Event: "action_error", ID: id, RequestID: requestID, ErrorCode: "ipc_busy",
+			Error: "命令队列已满，本次请求未执行", Retryable: true})
+	}
+}
+
+// 已读入但未执行的命令不得在收尾时产生新副作用。校验结果和探活仍可直接交付。
+func (p *processControl) drainIPC(queue <-chan ipcInput) {
+	for range len(queue) {
+		in := <-queue
+		switch {
+		case in.end != nil:
+			return
+		case in.reply != nil:
+			p.emit(*in.reply)
+		default:
+			p.emit(ipcEvent{Event: "action_error", ID: in.cmd.ID, RequestID: in.cmd.RequestID,
+				ErrorCode: "COMMAND_CANCELLED", Error: "进程正在退出，命令未执行"})
+		}
+	}
+}
+
+func (p *processControl) emit(ev ipcEvent) {
+	switch ev.ErrorCode {
+	case bot.ActionErrorNotConnected, ipcActionNotReady:
+		ev.Retryable = true
+	}
+	p.writeJSON(ev)
+}
+
+// 仅将约定的分类和固定诊断跨进程传递，底层错误可能包含动作原文或连接参数。
+func actionFailure(err error) (code, message string) {
+	// 控制层自产的错误只包含固定消息，保留具体的取消、超时或标识冲突原因。
+	var control *ipcActionError
+	if errors.As(err, &control) {
+		return control.code, control.message
+	}
+	code = structuredErrorCode(err)
+	switch code {
+	case bot.ActionErrorNotConnected:
+		return code, "机器人未连接"
+	case bot.ActionErrorInvalidArgument:
+		return code, "动作参数无效，请检查范围及目标"
+	case bot.ActionErrorUnsupported:
+		return code, "不支持该动作"
+	case ipcActionNotReady:
+		return code, "机器人尚未满足动作条件"
+	default:
+		return bot.ActionErrorExecutionFailed, "动作执行失败"
+	}
+}
+
+func (p *processControl) runIPC() int {
+	bots := make(map[string]*ipcBot)
+	session := newIPCSession()
+	session.ctx = p.ctx
+	var nextGeneration uint64
+	p.emit(ipcEvent{
+		Event: "ready", Transport: ipcclient.TransportName, ApplicationVersion: ipcApplicationVersion(),
+		SupportedIPCVersions: []int{ipcclient.ProtocolVersion},
+	})
+	queue := make(chan ipcInput, ipcReadAhead)
+	go p.readIPC(queue)
+	for p.ctx.Err() == nil {
+		var in ipcInput
+		select {
+		case <-p.ctx.Done():
+			continue
+		case in = <-queue:
+		}
+		if in.end != nil {
+			p.stop(in.end)
+			break
+		}
+		if in.reply != nil {
+			if in.reply.Event == "negotiated" {
+				session.negotiatedVersion = in.reply.IPCVersion
+			}
+			p.emit(*in.reply)
+			continue
+		}
+		c := in.cmd
+		x := bots[c.ID]
+		if x != nil {
+			select {
+			case <-x.b.Done():
+				<-x.done
+				delete(bots, c.ID)
+				x = nil
+			default:
+			}
+		}
+		switch c.Cmd {
+		case "capabilities":
+			p.emit(session.capabilities(c, x))
+		case "spawn":
+			nextGeneration++
+			if inst := p.spawn(session, c, x != nil, nextGeneration); inst != nil {
+				bots[c.ID] = inst
+			}
+		case "disconnect":
+			if x != nil {
+				x.close()
+				delete(bots, c.ID)
+			}
+		default:
+			report := func(err error) {
+				code, message := actionFailure(err)
+				p.emit(ipcEvent{Event: "action_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: code, Error: message})
+			}
+			if err := session.runAction(c, x, report); err != nil {
+				report(err)
+			}
+		}
+	}
+
+	end := p.exit()
+	p.drainIPC(queue)
+	if end.reason == "input_error" {
+		p.emit(ipcEvent{Event: "action_error", ErrorCode: end.reason, Error: "输入读取失败或命令行过长", Fatal: true})
+	}
+	// 先通知所有连接停止，再等待各自的动作终态和断线通知，保证 exiting 是最后一行。
+	for _, x := range bots {
+		x.stop()
+	}
+	for _, x := range bots {
+		<-x.done
+	}
+	p.emit(ipcEvent{Event: "exiting", RequestID: end.requestID, Reason: end.reason, Fatal: end.code == 1})
+	return end.code
+}
+
+func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, generation uint64) *ipcBot {
+	c.Protocol = c.EffectiveGameProtocol()
+	if c.Protocol == 0 {
+		c.Protocol = 763
+	}
+	ev := ipcEvent{Event: "connect_failed", ID: c.ID, RequestID: c.RequestID, GameProtocol: c.Protocol}
+	switch {
+	case strings.TrimSpace(c.ID) == "" || !validBotUsername(c.Username) || !validServerAddress(c.Addr) || c.MoveHz < 0 || c.MoveHz > 20:
+		ev.ErrorCode, ev.Error = "INVALID_CONFIG", "请检查机器人标识、用户名、地址和频率"
+	case duplicate:
+		ev.ErrorCode, ev.Error = "DUPLICATE_ID", "机器人标识已被占用"
+	default:
+		if _, err := s.registry.Load(c.Protocol); err != nil {
+			ev.ErrorCode, ev.Error = "game_protocol_unsupported", "无法加载指定游戏协议"
+			break
+		}
+		b := newIPCBot(c, s.registry)
+		if err := b.ConnectContext(p.ctx, c.Addr); err != nil {
+			if p.ctx.Err() != nil {
+				err = context.Canceled
+			}
+			ev.ErrorCode, ev.Error, ev.Retryable = connectionFailure(err)
+			break
+		}
+		inst := &ipcBot{process: p, b: b, done: make(chan struct{}), generation: generation, actions: newIPCActionRegistry(generation)}
+		ev.Event, ev.Generation = "connected", generation
+		p.emit(ev)
+		go inst.serve(ev)
+		return inst
+	}
+	p.emit(ev)
+	return nil
+}

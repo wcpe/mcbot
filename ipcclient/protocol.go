@@ -37,6 +37,7 @@ type Command struct {
 	RequestID       string          `json:"request_id,omitempty"`
 	IPCVersions     []int           `json:"ipc_versions,omitempty"`
 	IPCVersion      int             `json:"ipc_version,omitempty"`
+	RequiredActions []string        `json:"required_actions,omitempty"`
 	Addr            string          `json:"addr,omitempty"`
 	Protocol        int32           `json:"protocol,omitempty"`
 	GameProtocol    int32           `json:"game_protocol,omitempty"`
@@ -81,22 +82,29 @@ func (c Command) ZI() int32 { return int32(c.Z) }
 
 // Event 是普通 IPC 的事件结构。
 type Event struct {
-	Event                string `json:"event"`
-	ID                   string `json:"id,omitempty"`
-	RequestID            string `json:"request_id,omitempty"`
-	Error                string `json:"error,omitempty"`
-	ErrorCode            string `json:"error_code,omitempty"`
-	Reason               string `json:"reason,omitempty"`
-	Transport            string `json:"transport,omitempty"`
-	ApplicationVersion   string `json:"application_version,omitempty"`
-	IPCVersion           int    `json:"ipc_version,omitempty"`
-	SupportedIPCVersions []int  `json:"supported_ipc_versions,omitempty"`
-	GameProtocol         int32  `json:"game_protocol,omitempty"`
-	Action               string `json:"action,omitempty"`
-	Status               string `json:"status,omitempty"`
-	Terminal             bool   `json:"terminal,omitempty"`
-	Generation           uint64 `json:"generation,omitempty"`
-	TargetRequestID      string `json:"target_request_id,omitempty"`
+	Event     string `json:"event"`
+	ID        string `json:"id,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+	Error     string `json:"error,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
+	// Retryable 仅提示条件改变后可重新尝试，不保证重放已有副作用的命令安全。
+	Retryable bool `json:"retryable,omitempty"`
+	// Fatal 表示控制进程不能继续工作。缺省时错误只影响当前命令或 Bot。
+	Fatal                bool          `json:"fatal,omitempty"`
+	Reason               string        `json:"reason,omitempty"`
+	Transport            string        `json:"transport,omitempty"`
+	ApplicationVersion   string        `json:"application_version,omitempty"`
+	IPCVersion           int           `json:"ipc_version,omitempty"`
+	SupportedIPCVersions []int         `json:"supported_ipc_versions,omitempty"`
+	GameProtocol         int32         `json:"game_protocol,omitempty"`
+	Action               string        `json:"action,omitempty"`
+	Status               string        `json:"status,omitempty"`
+	Terminal             bool          `json:"terminal,omitempty"`
+	Generation           uint64        `json:"generation,omitempty"`
+	TargetRequestID      string        `json:"target_request_id,omitempty"`
+	Capabilities         *Capabilities `json:"capabilities,omitempty"`
+	// RequiredActionIndex 从零计数，预检失败时即使动作名不受信任也能定位原始请求。
+	RequiredActionIndex *int `json:"required_action_index,omitempty"`
 }
 
 // SendCommand 使用类型化命令发送一行 JSON。

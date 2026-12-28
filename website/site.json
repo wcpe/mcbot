@@ -1,0 +1,18 @@
+{
+  "name": "mcbot",
+  "kind": "无头机器人与压测编排",
+  "peer": "mcproto",
+  "focus": "installation",
+  "action": "查看安装指南",
+  "jump": "先跑一次",
+  "external": {
+    "README.md": {"slug": "/", "category": "", "label": "快速上手", "position": 1},
+    "npm/README.md": {"slug": "/npm", "category": "installation", "label": "npm 安装", "position": 2},
+    "container/README.md": {"slug": "/container", "category": "installation", "label": "容器运行", "position": 3},
+    "CHANGELOG.md": {"slug": "/changelog", "category": "releases", "label": "变更记录", "position": 3},
+    "SUPPORT.md": {"slug": "/support", "category": "community", "label": "常见问题", "position": 1},
+    "SECURITY.md": {"slug": "/security", "category": "community", "label": "安全政策", "position": 2},
+    "CONTRIBUTING.md": {"slug": "/contributing", "category": "community", "label": "参与贡献", "position": 3},
+    "CODE_OF_CONDUCT.md": {"slug": "/conduct", "category": "community", "label": "行为准则", "position": 4}
+  }
+}

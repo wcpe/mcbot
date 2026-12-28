@@ -1,3 +1,9 @@
+---
+slug: /dependencies
+sidebar_label: 依赖与兼容矩阵
+sidebar_position: 1
+---
+
 # mcproto 依赖升级与回退
 
 mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库版本，交付 CLI、Go SDK 和 Worker。两仓库独立手动发布。上游推出新标签后，已安装的 mcbot 二进制保持原样。
@@ -10,6 +16,11 @@ mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库�
 | [v0.18.0](https://github.com/wcpe/mcbot/releases/tag/v0.18.0) | [v0.13.0](https://github.com/wcpe/mcproto/releases/tag/v0.13.0) | 逐行 JSON，无版本协商 / 0.2.0 | Windows amd64 发布包、Go SDK、固定版本安装、JSON 与 gRPC Worker。Linux amd64、macOS amd64 和 arm64 核对嵌入信息和[发布摘要](https://api.github.com/repos/wcpe/mcbot/releases/tags/v0.18.0) |
 | [v0.19.0](https://github.com/wcpe/mcbot/releases/tag/v0.19.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 五平台清单校验。Windows 和 Linux amd64 下载版安装与回退 |
 | [v0.20.0](https://github.com/wcpe/mcbot/releases/tag/v0.20.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 五平台清单校验。Windows 和 Linux amd64 下载版安装。Linux 容器连接 Folia 1.20.1 和 Paper 1.21.1，amd64 原生、arm64 模拟 |
+| [v0.21.0](https://github.com/wcpe/mcbot/releases/tag/v0.21.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 多架构 OCI 归档、五平台安装文档和 Linux 容器验收 |
+| [v0.22.0](https://github.com/wcpe/mcbot/releases/tag/v0.22.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | GitHub 来源证明、CycloneDX 物料和公共 npm 可信发布流程 |
+| [v0.23.0](https://github.com/wcpe/mcbot/releases/tag/v0.23.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 单一 npm 包名、五个平台版本和 macOS 交叉编译分发 |
+| [v0.24.0](https://github.com/wcpe/mcbot/releases/tag/v0.24.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 真实渠道消费验收和独立安装核对 |
+| [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0) | v0.13.0 | IPC v1、版本协商和异步动作生命周期 / 0.2.0 | `accepted` 表示受理，终态为 `completed`、`failed`、`cancelled` 或 `timeout`。请求按连接代次隔离 |
 
 候选 SDK 在 Folia 1.20.1（协议 763）与 Paper 1.21.1（协议 767）上覆盖原版、Fabric、Forge、NeoForge。服务端检查登录、品牌、通道、持续在线和两轮双向插件消息。原版用例通过公开 API 声明 vanilla 品牌和测试通道。此矩阵只覆盖普通服务端上的客户端画像，未验证完整模组服务端或图形界面。
 
@@ -42,12 +53,12 @@ go list -mod=readonly -m github.com/wcpe/mcproto
 go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
 ```
 
-- 执行[独立构建检查](../README.md#独立构建检查)的冷、热缓存两轮。核对外部 SDK、实际安装、IPC 和 Worker。按变更范围补充独立协议对端、真实服务端与资源基准。真服只使用本次服务端 Harness 写出的 `build/mc-testkit/results/*.properties` 判定。缺少结果、错误场景或过期结果均不能验收。
-- 更新本表和 [CHANGELOG](../CHANGELOG.md) 的 Unreleased 段。PR 给出脱敏结论与复现方法。原始日志、结果和产物留在 `.tmp/`。合并后由维护者按需手动发布，下游按需切换。
+- 执行[独立构建检查](../../README.md#独立构建检查)的冷、热缓存两轮。核对外部 SDK、实际安装、IPC 和 Worker。按变更范围补充独立协议对端、真实服务端与资源基准。真服只使用本次服务端 Harness 写出的 `build/mc-testkit/results/*.properties` 判定。缺少结果、错误场景或过期结果均不能验收。
+- 更新本表和 [CHANGELOG](../../CHANGELOG.md) 的 Unreleased 段。PR 给出脱敏结论与复现方法。原始日志、结果和产物留在 `.tmp/`。合并后由维护者按需手动发布，下游按需切换。
 
 ## 发布决策
 
-`release` 只有[手动入口](distribution.md#手动发布与恢复)。工作流选择主线上的最高稳定版，扫描此后的提交，使用最高级别。采用 squash 时以最终提交标题和正文中的 `BREAKING CHANGE:` 或 `BREAKING-CHANGE:` 声明为准。当前提交已有稳定标签时直接核对该版本。
+`release` 只有[手动入口](../releases/distribution.md#手动发布与恢复)。工作流选择主线上的最高稳定版，扫描此后的提交，使用最高级别。采用 squash 时以最终提交标题和正文中的 `BREAKING CHANGE:` 或 `BREAKING-CHANGE:` 声明为准。当前提交已有稳定标签时直接核对该版本。
 
 | 变更 | 标题示例 | 单独出现时 |
 | --- | --- | --- |
@@ -63,13 +74,13 @@ go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
 
 ## 固定版本切换与回退
 
-带清单的发行版本请先按[安装指南](installation.md)准备独立目录。下文也覆盖没有版本子命令的旧版。
+带清单的发行版本请先按[安装指南](../installation/README.md)准备独立目录。下文也覆盖没有版本子命令的旧版。
 
 1. 使用独立目录保存旧版与候选版，记录平台、校验和、启动配置及工作目录。用发布清单核对下载摘要。本地候选以本次构建的 SHA-256 固定，勿用 `latest`。在隔离目录演练时，可将两个文件分别命名为 `mcbot-old` 和 `mcbot-candidate`，Windows 另加 `.exe`。例如在仓库根执行 `GOWORK=off go build -mod=readonly -trimpath -o .tmp/mcbot-candidate ./cmd/mcbot`。
-2. 暂停新任务，等待现有 bot 退出。记录旧版 `go version -m`。普通 `-ipc` 输入 `{"cmd":"ping"}` 和 `{"cmd":"quit"}` 两行，依次核对 `ready`、`pong` 与退出码 0。Worker 核对 `worker-ready` 中的版本、代次和能力。
+2. 暂停新任务，等待现有 bot 退出。记录旧版 `go version -m`。普通 `-ipc` 输入 `{"cmd":"ping"}` 和 `{"cmd":"quit"}` 两行，依次核对 `ready`、`pong` 与退出码 0。v0.25.0 还应在退出前收到 `exiting`。Worker 核对 `worker-ready` 中的版本、代次和能力。
 3. 将启动路径切到已核对摘要的候选文件，重启并核对版本、依赖和握手。按目标场景验证协议及真服结果。出现依赖不符、接口不兼容、服务端断言失败或进程无法收尾时停止推广。
 4. 回退时停止新进程，恢复原路径、原配置和固定的旧文件。再次核对摘要、实际依赖、握手、服务端结果和进程退出。若发生不可逆数据变更，先按迁移说明恢复相容数据。不要移动或覆盖已发布标签。
-5. 本次参照组合是 `v0.17.0 / v0.12.0 → 本地候选 / v0.13.0 → v0.17.0 / v0.12.0`。回退后应恢复原摘要及原有的静默行为。分别记录三个阶段的控制接口与协议观察结果。
+5. 以旧版升级协议库为例，参照组合是 `v0.17.0 / v0.12.0 → 本地候选 / v0.13.0 → v0.17.0 / v0.12.0`。回退后应恢复原摘要及原有的静默行为。分别记录三个阶段的控制接口与协议观察结果。
 
 若旧文件丢失，可按原平台重新下载相同的发布产物。下面的 PowerShell 示例只在新建的临时目录中保存和校验文件。
 

@@ -1,6 +1,12 @@
+---
+slug: /publishing
+sidebar_label: 可信发布
+sidebar_position: 2
+---
+
 # 手动可信发布
 
-维护者在 [release.yml](../.github/workflows/release.yml) 中从 `main` 选择渠道。默认只预演，包渠道默认关闭。合并和 PR 检查没有包写权限或 OIDC 身份。[版本选择与恢复](distribution.md#手动发布与恢复)沿用 Go 标签和 GitHub Release 的规则。
+维护者在 [release.yml](../../.github/workflows/release.yml) 中从 `main` 选择渠道。默认只预演，包渠道默认关闭。合并和 PR 检查没有包写权限或 OIDC 身份。[版本选择与恢复](distribution.md#手动发布与恢复)沿用 Go 标签和 GitHub Release 的规则。
 
 ## 公共 npm 首次接入
 
@@ -16,7 +22,11 @@
 - 勾选公共 npm 后先选 `preview`，检查包归属、版本冲突和已有包的证明。预演不申请发布身份，无法证明 npm 后台绑定正确。若预演的是已有的人工建包版本，会因缺少对应证明而失败。
 - 选择 `publish` 时，主线提交、已验证清单和 GitHub Release 标签必须一致。GitHub 托管 Linux 运行器使用 Node.js 24.24.0 及其自带 npm 11。仅公共源写入任务使用 `release` 环境与 `id-token: write`。交互式配置、用户 npmrc 和备用令牌不会传给发布命令。npm 要求公共包与公开仓库才能生成此类来源证明。
 - 从 `@wcpe/mcbot` 的一份版本表预检[全部六个版本](distribution.md#npm-cli)。五个 `X.Y.Z-<os>-<cpu>` 版本分别使用 `platform-<os>-<cpu>` 标签。平台发布期间 `latest` 应保持原值，发生变化时先检查注册表。工作流用精确别名将不同平台的文件安装到隔离目录，逐个检查锁文件、源地址与 SHA-512。此时关闭安装脚本，不运行其他平台的文件。通过 [npm audit signatures](https://docs.npmjs.com/cli/v11/commands/npm-audit/) 校验签名后，逐一核对证书身份、声明中的工作流、仓库、提交和 tarball 摘要，全部成功、再次核对版本表后才发布 `X.Y.Z` 入口并更新 `latest`。无写权限的消费任务再复核全套，在新目录正常安装主包和本机依赖，核对锁文件、版本、mcproto 和 IPC。工作流摘要记录版本、清单、包摘要及对应证明的运行链接。
-- 发布失败时保留既有内容。若已产生标签，在同一提交选择 `resume`、对应原标签和渠道。只补缺失版本，不覆盖冲突内容，不自动重发失败的写请求。恢复和发布入口前会再次核对已有平台版本的标签。若标签缺失或指向其他版本，先等待注册表同步并确认归属，工作流不会强行改写标签。OIDC 证明绑定工作流触发提交，主线推进后不能用新提交为旧版本补签。历史 GitHub Release 可单独恢复，不勾选需新证明的渠道。
+- 发布失败时保留既有内容。若已产生标签，在同一提交选择 `resume`、对应原标签和渠道。只补缺失版本，不覆盖冲突内容，不自动重发失败的写请求。恢复和发布入口前会再次核对已有平台版本的标签。若标签缺失或指向其他版本，先等待注册表同步并确认归属，工作流不会强行改写标签。npm provenance 和 GHCR 来源证明绑定工作流触发提交，主线推进后不能用新提交为旧版本补签。历史 GitHub Release 可单独恢复，GitHub Packages 也可以在只勾选该渠道时补齐同一版本归档。旧版本不能通过该流程补发 npm provenance 或 GHCR 证明。
+
+### 仅恢复历史 GitHub Packages
+
+先核对已有标签、目标提交、发行清单和平台摘要。在 `main` 手动选择 `mode=resume`，将 `version` 设为原标签（含 `v`），只勾选 `github_packages`，保持 `npm` 和 `ghcr` 关闭。核对工作流摘要中的历史版本和提交，再从 [GitHub Packages](distribution.md#github-packages) 安装固定入口，检查本机版本和 IPC。遇到同版本内容冲突时先停止，保留已发布内容供核对。
 
 ## GitHub 发布身份与可见性
 
@@ -33,9 +43,9 @@
 
 - 保持普通 Actions 的默认权限只读。组织策略需允许工作流声明上述权限，允许使用固定提交的 Actions。源仓库必须公开，以便 npm 生成公开来源证明。GitHub 的包发布不需要手工添加 PAT、npm 令牌或签名私钥。
 - [GitHub Packages 的 npm 源](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry)使用 `npm.pkg.github.com`，包名同为 `@wcpe/mcbot`。两个注册表的版本号相同，压缩包内的源配置不同，摘要分别计算。工作流按版本、源、提交和摘要检查。GitHub 源依靠已签名的归档和安装锁文件核对，不假定该源提供 npmjs 的 provenance。
-- [GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) 使用 `ghcr.io/wcpe/mcbot:X.Y.Z`。ORAS 从已测试归档按摘要复制多架构索引，未写入 `latest`。同名标签已经指向其他摘要时会停止。消费端用 `@sha256:…` 拉取，分别在两种 Linux 原生运行器上执行[容器验收](../container/README.md)。
+- [GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) 使用 `ghcr.io/wcpe/mcbot:X.Y.Z`。ORAS 从已测试归档按摘要复制多架构索引，未写入 `latest`。同名标签已经指向其他摘要时会停止。消费端用 `@sha256:…` 拉取，分别在两种 Linux 原生运行器上执行[容器验收](../../container/README.md)。
 - 新包默认私有，公开仓库的可见性不会自动替你公开这些包。首次发布后按需求在每个包的设置里选择可见性。若以前手工创建过同名包，先确认已关联 `wcpe/mcbot`，在 Manage Actions access 中给该仓库写入权限。其他消费仓库仅需要读取权限。即使包公开，GitHub npm 源也需要认证，公开容器允许匿名拉取。详见[包访问控制](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)。
-- GitHub 的证明涵盖本次构建产物，包含待选渠道的归档和索引摘要。没有将签名另推到容器注册表，验证时不要指定 `--bundle-from-oci`。历史版本缺少证明时应报告不可验证，不能用新提交代签。
+- GitHub 的证明涵盖本次构建产物，包含待选渠道的归档和索引摘要。没有将签名另推到容器注册表，验证时不要指定 `--bundle-from-oci`。历史版本缺少证明时应报告不可验证，不能用新提交代签。历史 GitHub Packages 归档恢复依赖包内容、版本标签和清单校验，不等于补发旧版本的来源证明。
 
 ## 核验 GitHub 来源和物料
 
