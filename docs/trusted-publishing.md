@@ -18,6 +18,10 @@
 - 从 `@wcpe/mcbot` 的一份版本表预检[全部六个版本](distribution.md#npm-cli)。五个 `X.Y.Z-<os>-<cpu>` 版本分别使用 `platform-<os>-<cpu>` 标签。平台发布期间 `latest` 应保持原值，发生变化时先检查注册表。工作流用精确别名将不同平台的文件安装到隔离目录，逐个检查锁文件、源地址与 SHA-512。此时关闭安装脚本，不运行其他平台的文件。通过 [npm audit signatures](https://docs.npmjs.com/cli/v11/commands/npm-audit/) 校验签名后，逐一核对证书身份、声明中的工作流、仓库、提交和 tarball 摘要，全部成功、再次核对版本表后才发布 `X.Y.Z` 入口并更新 `latest`。无写权限的消费任务再复核全套，在新目录正常安装主包和本机依赖，核对锁文件、版本、mcproto 和 IPC。工作流摘要记录版本、清单、包摘要及对应证明的运行链接。
 - 发布失败时保留既有内容。若已产生标签，在同一提交选择 `resume`、对应原标签和渠道。只补缺失版本，不覆盖冲突内容，不自动重发失败的写请求。恢复和发布入口前会再次核对已有平台版本的标签。若标签缺失或指向其他版本，先等待注册表同步并确认归属，工作流不会强行改写标签。npm provenance 和 GHCR 来源证明绑定工作流触发提交，主线推进后不能用新提交为旧版本补签。历史 GitHub Release 可单独恢复，GitHub Packages 也可以在只勾选该渠道时补齐同一版本归档。旧版本不能通过该流程补发 npm provenance 或 GHCR 证明。
 
+### 仅恢复历史 GitHub Packages
+
+先核对已有标签、目标提交、发行清单和平台摘要。在 `main` 手动选择 `mode=resume`，将 `version` 设为原标签（含 `v`），只勾选 `github_packages`，保持 `npm` 和 `ghcr` 关闭。核对工作流摘要中的历史版本和提交，再从 [GitHub Packages](distribution.md#github-packages) 安装固定入口，检查本机版本和 IPC。遇到同版本内容冲突时先停止，保留已发布内容供核对。
+
 ## GitHub 发布身份与可见性
 
 每次在当前提交正式发布时都会核验五个程序、两个元数据文件、六份 GitHub Packages 归档和双架构镜像索引的来源与物料。**签名不代表已经上架**。只有显式勾选 `github_packages` 或 `ghcr` 才会向相应注册表写入。可以先运行 `preview`，在同一主线提交上再选 `publish` 或用原标签 `resume`。同一版本只补缺，不更新已有的不同内容。

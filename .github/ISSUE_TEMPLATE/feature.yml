@@ -1,21 +1,30 @@
 name: 需求登记
 description: 新行为、新编排能力、对接需求
 title: "feat: "
-labels: ["feat"]
+labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        此表单内容公开。请用示例数据替换账号、UUID、地址和本机路径，移除凭据与完整日志。
+        涉及安全问题请改用[私密报告](https://github.com/wcpe/mcbot/security/advisories/new)。
   - type: textarea
     id: goal
     attributes:
       label: 目标与动机
-      description: 解决什么测试/压测场景的问题
+      description: 描述现有用法、遇到的限制及希望支持的场景。
     validations:
       required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: 兼容范围
+      description: 涉及的 CLI 参数、IPC 或 Worker 契约、平台和旧版行为。
   - type: textarea
     id: acceptance
     attributes:
       label: 验收标准
       description: 逐条列出可机判的验收点（真机压测数字/行为断言）
-      value: |
-        - [ ] 
+      placeholder: 请写出操作、期望结果和验证方式。
     validations:
       required: true

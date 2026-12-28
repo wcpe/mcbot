@@ -4,6 +4,7 @@
 
 - [根目录 README](../README.md) 了解项目定位、安装方式和最小命令
 - [安装指南](installation.md) 选择 Release、Go、npm 或 GitHub Packages，并完成校验、升级和回退
+- [命令行参考](cli.md) 查看版本字段、参数表、画像、认证和分片用法
 - [发行指南](distribution.md) 了解五平台程序、npm 包、清单和离线验收
 - [普通 JSON IPC](ipc.md) 了解版本协商、请求关联、异步动作和退出事件
 - [动作执行语义](action-contract.md) 了解 CLI、IPC、Worker 和场景动作的共用边界
@@ -13,7 +14,9 @@
 
 - [依赖升级与回退](dependency-upgrades.md) 维护 mcproto 兼容矩阵和版本切换流程
 - [可信发布](trusted-publishing.md) 配置 npm、GitHub Packages、GHCR 和来源证明
+- [包边界与协作规范](CONVENTIONS.md) 了解 Go 包、性能和崩溃隔离要求
 - [贡献指南](../CONTRIBUTING.md) 了解代码、测试、PR 和隐私规则
+- [使用支持](../SUPPORT.md) 定位安装、连接和动作问题
 - [安全政策](../SECURITY.md) 报告安全问题
 - [变更记录](../CHANGELOG.md) 查看已发布版本和 Unreleased 内容
 

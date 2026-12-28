@@ -3,6 +3,11 @@ description: 报告文档缺失、过时、链接错误或示例无法运行
 title: "docs: "
 labels: ["documentation"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        此表单内容公开。请用示例数据替换账号、UUID、地址和本机路径，移除凭据与完整日志。
+        涉及安全问题请改用[私密报告](https://github.com/wcpe/mcbot/security/advisories/new)。
   - type: input
     id: location
     attributes:

@@ -232,7 +232,7 @@ fi
 
 1. **定位旧版本**。检查首个命中项及 `version`、`build`、`mcprotoVersion`。若命中别名、函数、npm 启动器或旧的 Go 目录，先用绝对路径确认目标文件，再调整相应配置并重新打开终端。PowerShell 可执行 `& $exe version --json`，Bash 用 `"$bin/mcbot" version --json`。
 2. **升级**。例如正在使用 v0.24.0，先保留旧版和原配置，设置 `v` 为 `v0.25.0`，重做同一渠道的选择、安装和校验。停止旧进程再切换 PATH 或服务启动路径，重启并核对命中路径和版本。
-3. **回退**。选择 `v0.24.0`，重新核验原缓存和安装副本，或复用旧版 `GOBIN`。重新切换路径并启动，确认显示 `v0.24.0`。更换程序不会改变已运行的进程。Worker 和真实连接另见[切换检查](dependency-upgrades.md#固定版本切换与回退)。
+3. **回退**。选择 `v0.24.0`，重新核验原缓存和安装副本，或复用旧版 `GOBIN`。重新切换路径并启动，确认显示 `v0.24.0`。更换程序不会改变已运行的进程。旧版仅支持原有逐行 JSON 命令，回退时暂停 IPC v1 的协商、取消和终态等待，按[版本差异](ipc.md#版本与兼容)检查退出。Worker 和真实连接另见[切换检查](dependency-upgrades.md#固定版本切换与回退)。
 
 ## 卸载 CLI
 
@@ -265,20 +265,54 @@ go mod init example.org/mcbotdemo
 go get github.com/wcpe/mcbot/bot@v0.25.0
 ```
 
-保存为 `main.go`，只创建本地对象，无需游戏服务器。
+
+保存为 `main.go`。示例用 mcproto 的回环测试服完成 1.21.1 离线登录与配置，检查对端实际收到的配置确认。它不需要外部游戏服或账号。
 
 ```go
 package main
 
 import (
+	"context"
 	"fmt"
+	"net"
+	"time"
 
 	"github.com/wcpe/mcbot/bot"
+	"github.com/wcpe/mcproto/testkit"
 )
 
 func main() {
-	b := &bot.Bot{Protocol: 763}
-	fmt.Println(b.Protocol)
+	finished := make(chan struct{}, 1)
+	server := &testkit.MockServer{
+		Addr: "127.0.0.1:0", Configuration: true,
+		OnConfigurationFrame: func(_ net.Conn, frame []byte) {
+			// 协议 767 的配置完成确认只有一个字节。
+			if len(frame) == 1 && frame[0] == 0x03 {
+				select {
+				case finished <- struct{}{}:
+				default:
+				}
+			}
+		},
+	}
+	if err := server.Listen(); err != nil {
+		panic(err)
+	}
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	b := &bot.Bot{Protocol: 767, Username: "DemoBot", ViewDistance: 4}
+	if err := b.ConnectContext(ctx, server.BoundAddr().String()); err != nil {
+		panic(err)
+	}
+	defer b.Close()
+	select {
+	case <-finished:
+		fmt.Println("服务端收到配置完成确认")
+	case <-ctx.Done():
+		panic(ctx.Err())
+	}
 }
 ```
 
@@ -288,4 +322,6 @@ go list -m github.com/wcpe/mcbot github.com/wcpe/mcproto
 go run .
 ```
 
-空项目预期选中 `v0.25.0` 和 `v0.13.0`，最后打印 `763`。已有项目的其他依赖可能选中更高版本。升级前保存 `go.mod` 与 `go.sum`，回退时一起恢复，重新构建并检查实际依赖。移除 SDK 时删除相关导入和调用，再运行 `go mod tidy` 并检查差异。
+空项目预期选中 `v0.25.0` 和 `v0.13.0`，最后打印 `服务端收到配置完成确认`。这一步只检查握手。长连接应用还需要运行 `Bot.Run` 处理入站消息，并在退出时调用 `Close`。插件业务结果由真实服务端判定。
+
+已有项目的其他依赖可能选中更高版本。升级前保存 `go.mod` 与 `go.sum`，回退时一起恢复，重新构建并检查实际依赖。移除 SDK 时删除相关导入和调用，再运行 `go mod tidy` 并检查差异。

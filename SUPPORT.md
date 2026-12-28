@@ -1,19 +1,18 @@
-# 使用支持
+# mcbot 使用支持
 
-## 先查哪里
+## 常见问题
 
-- 快速上手和项目边界看 [README.md](README.md)
-- 安装、升级和回退看 [安装指南](docs/installation.md)
-- 普通 IPC 和动作语义看 [IPC 契约](docs/ipc.md) 与 [动作契约](docs/action-contract.md)
-- 发行渠道和离线校验看 [发行指南](docs/distribution.md)
-- 可信发布和来源核验看 [可信发布指南](docs/trusted-publishing.md)
-- 依赖版本切换看 [依赖升级与回退](docs/dependency-upgrades.md)
-- 贡献方式看 [CONTRIBUTING.md](CONTRIBUTING.md)
-
-## 提问前准备
-
-请提供 mcbot 版本或提交、目标游戏版本和协议号、服务器类型、运行平台、启动参数、最小复现和 `version --json` 结果。日志、IPC 输出和指标要先脱敏，避免包含令牌、用户名、UUID、内网地址和本机路径。
+| 现象 | 先检查 |
+| --- | --- |
+| 安装后仍是旧版本 | 用 `Get-Command mcbot -All` 或 `type -a mcbot` 检查 PATH。直接调用目标文件执行 `version --json`。参见[切换版本](docs/installation.md#切换版本与排查-path) |
+| npm 找不到本机程序 | 只安装入口 `@wcpe/mcbot`。检查 Node.js 架构、锁文件、可选依赖和[注册表](docs/distribution.md#npm-cli)。GitHub Packages 还要检查读权限 |
+| 版本不匹配、登录失败 | 对照[命令行参考](docs/cli.md)，检查游戏版本、`-protocol` 和登录模式。加载器画像与游戏版本分开选择 |
+| 收到 `ready` 但没有玩家 | `ready` 仅表示进程已启动。按 [IPC 契约](docs/ipc.md)发送 `spawn`，区分 `connected`、`connect_failed` 和 `disconnected` |
+| 已收到 `completed` 但世界未变化 | 核对[动作参数](docs/action-contract.md)、服务端权限、对应事件和 harness 结果。请勿自动重放有副作用的动作 |
+| 升级后旧控制端异常 | 核对[兼容矩阵](docs/dependency-upgrades.md)及控制协议。v0.24.0 不输出 `exiting`，退出时检查进程状态码 |
 
 ## 提交问题
 
-可以使用仓库的 [问题模板](https://github.com/wcpe/mcbot/issues/new/choose) 登记缺陷、需求或文档问题。安全问题请使用 [SECURITY.md](SECURITY.md) 的私密报告入口。
+在[问题模板](https://github.com/wcpe/mcbot/issues/new/choose)中选择使用问题、缺陷、需求或文档问题。请摘录版本、平台、安装渠道和最小命令。涉及真实连接时，注明服务端类型、游戏版本、bot 数量和登录速率。把客户端输出和服务端观察分开描述。
+
+公开前替换账号、UUID、真实地址和路径，移除凭据。涉及漏洞或泄露请按[安全政策](SECURITY.md)私下报告。欢迎按[贡献指南](CONTRIBUTING.md)提交修复。

@@ -2,21 +2,23 @@
 
 ## Unreleased（未发布）
 
-- 暂无已合并但未发布的变更。
+- 在 `main` 上恢复历史 GitHub Packages 时，核对原始标签和提交，允许已验证的历史发布身份，并将恢复模式传入包校验步骤。详见[仅恢复历史 GitHub Packages](docs/trusted-publishing.md#仅恢复历史-github-packages)。
 
 ## [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0)（2026-12-27）
 
 - 定义普通 stdin/stdout JSON IPC v1，提供版本协商、请求关联字段、游戏协议字段和明确退出事件，同时保留旧命令兼容。
-- 为协商后的普通 IPC 动作增加 accepted、completed、failed、cancelled 和 timeout 生命周期事件，支持超时、取消、断线释放等待者及 Bot 连接代次隔离。completed 只代表本地动作执行完成，不替代服务端 Harness 判定。
+- 为协商后的普通 IPC 动作增加 `accepted` 受理事件和 `completed`、`failed`、`cancelled`、`timeout` 四种终态，支持超时、取消、断线释放等待者及 bot 连接代次隔离。`completed` 只代表本地动作执行完成，业务结果由服务端判定。
+- 统一普通 IPC、Worker 脚本与场景 `bot_op` 的共用动作校验和错误分类，补充[动作入口对照表](docs/action-contract.md)。
+- 协议库保持 mcproto v0.13.0，Worker 仍为 0.2.0。可核对[发行摘要](https://github.com/wcpe/mcbot/releases/download/v0.25.0/checksums.txt)。回退到 v0.24.0 时按[旧版退出语义](docs/ipc.md#版本与兼容)验收。
 
 ## [v0.24.0](https://github.com/wcpe/mcbot/releases/tag/v0.24.0)（2026-12-27）
 
 - 增加真实渠道消费验收，覆盖 GitHub Release、Go module、公共 npm 和可选的 GitHub Packages 或 GHCR。
-- 发布后在独立目录核对版本、清单、校验和、来源证明、安装、IPC 和平台程序。
+- 提供 `consume` 工具，可在独立目录检查清单、校验和、安装、IPC 和平台程序。各渠道分别报告结果。
 
 ## [v0.23.0](https://github.com/wcpe/mcbot/releases/tag/v0.23.0)（2026-12-27）
 
-- 公共 npm 与 GitHub Packages 统一使用 `@wcpe/mcbot` 一个包名和五个平台版本。
+- 公共 npm 与 GitHub Packages 统一使用 `@wcpe/mcbot` 一个包名和五个平台版本。旧布局用户请改装正式入口，按[分发指南](docs/distribution.md#npm-cli)更新锁文件。
 - macOS x64 与 arm64 保留交叉编译和分发，CI 不申请 macOS 运行器。Windows x64 和 Linux 双架构继续在对应系统验收。
 - 可信发布只需绑定入口包名，发布前后核对完整版本、下载摘要、来源证明和 `latest`，恢复时只补缺失版本。
 
@@ -56,3 +58,38 @@
 
 - Windows amd64 产物内嵌 mcproto v0.12.0。普通 IPC 使用逐行 JSON，Worker 版本为 0.2.0。
 - 直连 CLI 可按游戏版本或协议号连接，支持模组画像参数校验与失败退出码。此版本没有离线版本子命令。
+
+## 早期版本
+
+按 [GitHub Releases](https://github.com/wcpe/mcbot/releases) 的 UTC 发布日期列出各版主要变化。
+
+| 版本 | 日期 | 主要变化 |
+| --- | --- | --- |
+| [v0.16.2](https://github.com/wcpe/mcbot/releases/tag/v0.16.2) | 2026-12-23 | 修复游走与战斗追击同时写入造成的移动抖动 |
+| [v0.16.1](https://github.com/wcpe/mcbot/releases/tag/v0.16.1) | 2026-12-23 | 为 IPC 创建的机器人补齐世界状态，恢复重力和碰撞 |
+| [v0.16.0](https://github.com/wcpe/mcbot/releases/tag/v0.16.0) | 2026-12-21 | 增加射程外追击怪物的行为 |
+| [v0.15.1](https://github.com/wcpe/mcbot/releases/tag/v0.15.1) | 2026-12-21 | 重生时清空旧维度的实体记录 |
+| [v0.15.0](https://github.com/wcpe/mcbot/releases/tag/v0.15.0) | 2026-12-21 | 支持优先选择怪物作为战斗目标 |
+| [v0.14.0](https://github.com/wcpe/mcbot/releases/tag/v0.14.0) | 2026-12-21 | 增加跳跃和自动放置角色 |
+| [v0.13.0](https://github.com/wcpe/mcbot/releases/tag/v0.13.0) | 2026-12-21 | 普通 IPC 增加 `behave` 角色指令 |
+| [v0.12.0](https://github.com/wcpe/mcbot/releases/tag/v0.12.0) | 2026-12-20 | 允许用 `-index-offset` 区分多批玩家序号 |
+| [v0.11.0](https://github.com/wcpe/mcbot/releases/tag/v0.11.0) | 2026-12-20 | 支持通过 `-move-hz` 调节移动包频率 |
+| [v0.10.1](https://github.com/wcpe/mcbot/releases/tag/v0.10.1) | 2026-12-20 | 修复高度图未覆盖区域的落地状态 |
+| [v0.10.0](https://github.com/wcpe/mcbot/releases/tag/v0.10.0) | 2026-12-20 | 增加行为配比、径向散布和挖掘循环 |
+| [v0.9.0](https://github.com/wcpe/mcbot/releases/tag/v0.9.0) | 2026-12-20 | 根据高度图处理水平碰撞和沿墙移动 |
+| [v0.8.0](https://github.com/wcpe/mcbot/releases/tag/v0.8.0) | 2026-12-20 | 增加背包拖拽、合成、交易和附魔操作 |
+| [v0.7.1](https://github.com/wcpe/mcbot/releases/tag/v0.7.1) | 2026-12-20 | 改善停止机器人群后的内存释放 |
+| [v0.7.0](https://github.com/wcpe/mcbot/releases/tag/v0.7.0) | 2026-12-20 | 使用静态生成的实体移动消息解码器 |
+| [v0.6.0](https://github.com/wcpe/mcbot/releases/tag/v0.6.0) | 2026-12-20 | 增加高度图、重力和落地状态 |
+| [v0.5.0](https://github.com/wcpe/mcbot/releases/tag/v0.5.0) | 2026-12-20 | 调整移动状态机、朝向和速度 |
+| [v0.4.0](https://github.com/wcpe/mcbot/releases/tag/v0.4.0) | 2026-12-20 | 增加生命状态、容器和战斗行为 |
+| [v0.3.3](https://github.com/wcpe/mcbot/releases/tag/v0.3.3) | 2026-12-20 | 等待服务端首次传送后发送移动包 |
+| [v0.3.2](https://github.com/wcpe/mcbot/releases/tag/v0.3.2) | 2026-12-20 | 修复 IPC 事件中的无效 UTF-8 字符串 |
+| [v0.3.1](https://github.com/wcpe/mcbot/releases/tag/v0.3.1) | 2026-12-20 | 修复连接失败、容量释放和关闭时的记账 |
+| [v0.3.0](https://github.com/wcpe/mcbot/releases/tag/v0.3.0) | 2026-12-20 | 增加 Bot Worker gRPC 模式 |
+| [v0.2.2](https://github.com/wcpe/mcbot/releases/tag/v0.2.2) | 2026-12-20 | 修复配置哈希、事件序号和迁移上报 |
+| [v0.2.1](https://github.com/wcpe/mcbot/releases/tag/v0.2.1) | 2026-12-19 | 对齐 Worker 就绪事件的能力列表 |
+| [v0.2.0](https://github.com/wcpe/mcbot/releases/tag/v0.2.0) | 2026-12-19 | 增加 JianManager Worker 兼容模式 |
+| [v0.1.2](https://github.com/wcpe/mcbot/releases/tag/v0.1.2) | 2026-12-19 | 调整首次传送后的通道宣告顺序 |
+| [v0.1.1](https://github.com/wcpe/mcbot/releases/tag/v0.1.1) | 2026-12-19 | 修正玩家实体识别和 NeoForge 协商 |
+| [v0.1.0](https://github.com/wcpe/mcbot/releases/tag/v0.1.0) | 2026-12-19 | 首次公开发行 |
