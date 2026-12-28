@@ -1,6 +1,6 @@
 # mcbot
 
-[中文文档](https://wcpe.github.io/mcbot/) · [快速上手](https://wcpe.github.io/mcbot/#先跑一次) · [变更记录](CHANGELOG.md)
+[中文文档](https://mcbot.wcpe.top/) · [快速上手](https://mcbot.wcpe.top/#先跑一次) · [变更记录](CHANGELOG.md)
 
 [![Release](https://img.shields.io/github/v/release/wcpe/mcbot)](https://github.com/wcpe/mcbot/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)

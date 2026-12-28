@@ -1,5 +1,7 @@
 # mcbot 文档
 
+[在线阅读](https://mcbot.wcpe.top/) · [mcproto 文档](https://mcproto.wcpe.top/)
+
 ## 使用者入口
 
 - [根目录 README](../README.md) 了解项目定位、安装方式和最小命令

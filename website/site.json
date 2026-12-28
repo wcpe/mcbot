@@ -2,7 +2,7 @@
   "name": "mcbot",
   "kind": "无头机器人与压测编排",
   "peer": "mcproto",
-  "focus": "installation.html",
+  "focus": "installation",
   "action": "查看安装指南",
   "jump": "先跑一次",
   "nav": {
