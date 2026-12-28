@@ -222,6 +222,11 @@ jobs:
         with:
           node-version: '24.24.0'
           package-manager-cache: false
+      - name: Go 和 Node.js 回放普通 IPC 契约
+        if: env.CHANNEL_ROOT == '.'
+        env:
+          MCBOT_TEST_DIST: ${{ github.workspace }}/dist
+        run: go test -mod=readonly -count=1 -tags=ipccompat -timeout=3m -v ./internal/ipccompat
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.bundle.outputs.npm-artifact-id }}

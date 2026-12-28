@@ -1,0 +1,7 @@
+{"cmd":"ping","future_option":{"enabled":true}}
+{"cmd":"negotiate","request_id":"version-99","ipc_versions":[99]}
+{"cmd":"ping"}
+{"cmd":"negotiate","request_id":"version-1","ipc_versions":[99,1]}
+{"cmd":"future_action","id":"b1","request_id":"unknown","ipc_version":1}
+{"cmd":"ping","request_id":"探活-1","ipc_version":1,"future_option":42}
+{"cmd":"quit","request_id":"stop","ipc_version":1}

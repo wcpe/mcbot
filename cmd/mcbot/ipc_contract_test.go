@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,6 +82,27 @@ func eventNames(events []ipcclient.Event) string {
 		names = append(names, event.Event)
 	}
 	return strings.Join(names, ",")
+}
+
+func TestIPCCompatibilityExample(t *testing.T) {
+	input, err := os.ReadFile("testdata/ipc-compat.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := runIPCTranscript(t, string(input))
+	if got := eventNames(events); got != "ready,pong,protocol_error,pong,negotiated,action_error,pong,exiting" {
+		t.Fatalf("兼容样例的事件顺序不符: %s", got)
+	}
+	if events[1].RequestID != "" || events[2].ErrorCode != "ipc_version_unsupported" ||
+		events[2].RequestID != "version-99" || events[3].RequestID != "" ||
+		events[4].IPCVersion != 1 || events[4].RequestID != "version-1" {
+		t.Fatalf("版本不兼容后未保留旧命令或无法重新协商: %+v", events[1:5])
+	}
+	if events[5].ErrorCode != "ACTION_UNSUPPORTED" || events[5].ID != "b1" ||
+		events[5].RequestID != "unknown" || events[6].RequestID != "探活-1" ||
+		events[7].Reason != "quit" || events[7].RequestID != "stop" {
+		t.Fatalf("未知动作、可选字段或退出事件不符: %+v", events[5:])
+	}
 }
 
 func TestIPCVersionNegotiationAndLegacyCommands(t *testing.T) {
@@ -191,7 +211,7 @@ func TestIPCInvalidActionsUseSharedErrorsAndWriteNoActionPacket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("装载协议失败: %v", err)
 	}
-	var actionPackets atomic.Int32
+	firstAction := make(chan string, 1)
 	server := &testkit.MockServer{
 		Addr: "127.0.0.1:0",
 		OnServerboundFrame: func(_ net.Conn, frame []byte) {
@@ -200,8 +220,11 @@ func TestIPCInvalidActionsUseSharedErrorsAndWriteNoActionPacket(t *testing.T) {
 				return
 			}
 			name, ok := reg.PacketName("play", "toServer", int32(id))
-			if ok && (name == "held_item_change" || name == "block_dig") {
-				actionPackets.Add(1)
+			if ok && (name == "held_item_slot" || name == "block_dig" || name == "use_item") {
+				select {
+				case firstAction <- name:
+				default:
+				}
 			}
 		},
 	}
@@ -210,23 +233,44 @@ func TestIPCInvalidActionsUseSharedErrorsAndWriteNoActionPacket(t *testing.T) {
 	}
 	defer server.Close()
 
-	input := fmt.Sprintf(
-		"{\"cmd\":\"spawn\",\"id\":\"b1\",\"addr\":%q,\"protocol\":763,\"username\":\"contract\"}\n"+
-			"{\"cmd\":\"switch_item\",\"id\":\"b1\",\"slot\":9}\n"+
-			"{\"cmd\":\"dig\",\"id\":\"b1\",\"x\":0.5,\"y\":64,\"z\":0,\"face\":1}\n"+
-			"{\"cmd\":\"quit\"}\n", server.BoundAddr().String())
-	events := runIPCTranscript(t, input)
+	client, err := ipcclient.Spawn(buildIPCTestBinary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.SpawnBot("b1", server.BoundAddr().String(), "contract", 763); err != nil {
+		t.Fatal(err)
+	}
+	// 旧模式同步处理同一连接的动作。先等对端收到合法帧，避免 quit 丢弃待写包而误判。
+	for _, cmd := range []ipcclient.Command{
+		{Cmd: "switch_item", ID: "b1", Slot: 9},
+		{Cmd: "dig", ID: "b1", X: 0.5, Y: 64, Face: 1},
+		{Cmd: "move_to", ID: "b1", Radius: -1},
+		{Cmd: "use_item", ID: "b1"},
+	} {
+		if err := client.SendCommand(cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case name := <-firstAction:
+		if name != "use_item" {
+			t.Fatalf("参数拒绝后服务端仍收到 %s", name)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("服务端未收到合法的 use_item")
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var codes []string
-	for _, event := range events {
+	for event := range client.Events() {
 		if event.Event == "action_error" {
 			codes = append(codes, event.ErrorCode)
 		}
 	}
-	if strings.Join(codes, ",") != "ACTION_INVALID_ARGUMENT,ACTION_INVALID_ARGUMENT" {
-		t.Fatalf("动作错误码不一致: %v, 事件=%+v", codes, events)
-	}
-	if got := actionPackets.Load(); got != 0 {
-		t.Fatalf("参数拒绝后服务端仍收到动作包: %d", got)
+	if strings.Join(codes, ",") != "ACTION_INVALID_ARGUMENT,ACTION_INVALID_ARGUMENT,ACTION_INVALID_ARGUMENT" {
+		t.Fatalf("动作错误码不一致: %v", codes)
 	}
 }
 

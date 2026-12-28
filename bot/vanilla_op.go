@@ -171,7 +171,7 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err
 		}
-		if a.Radius <= 0 {
+		if a.Radius == 0 {
 			a.Radius = .6
 		}
 		return opAck(name, nil), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionMoveTo, X: a.X, Y: a.Y, Z: a.Z, Radius: a.Radius})
