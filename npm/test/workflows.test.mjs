@@ -47,6 +47,7 @@ test('所有 PR 和可复用检查保持只读，发布权限按任务白名单�
   assert.match(release.jobs.publish.if, /inputs\.github_packages/);
   assert.match(release.jobs['packages-publish'].steps.find(s => s.name === '写入前再次确认主线和已发布标签').run, /CHANNEL.*github/);
   assert.match(release.jobs['packages-publish'].steps.find(s => s.name === '写入前再次确认主线和已发布标签').run, /REVISION/);
+  assert.equal(release.jobs['packages-publish'].env.MCBOT_RELEASE_MODE, '${{ inputs.mode }}');
   assert.equal(release.jobs.attest.environment, 'release');
   const proofs = release.jobs.attest.steps.filter(s => s.uses?.startsWith('actions/attest@'));
   assert.equal(proofs.length, 4);

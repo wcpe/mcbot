@@ -19,7 +19,8 @@ export function requireMatch(value, message) {
 }
 
 export function checkWorkflow(env, revision, mode = 'publish', channel = '') {
-  const historicalPackageResume = mode === 'resume' && channel === 'github';
+  const historicalPackageResume = channel === 'github' &&
+    (mode === 'resume' || (mode === 'publish' && env.MCBOT_RELEASE_MODE === 'resume'));
   requireMatch(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' &&
     env.GITHUB_SERVER_URL === 'https://github.com' && env.GITHUB_REPOSITORY === 'wcpe/mcbot' &&
     env.GITHUB_WORKFLOW_REF === `wcpe/mcbot/${workflow}@${ref}` && env.GITHUB_REF === ref &&

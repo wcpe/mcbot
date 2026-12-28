@@ -306,7 +306,9 @@ test('仅 GitHub 托管的指定工作流可申请 OIDC，不继承开发机配�
   checkWorkflow(env, sha, 'resume', 'github');
   assert.throws(() => checkWorkflow({ ...env, GITHUB_SHA: 'b'.repeat(40) }, sha));
   checkWorkflow({ ...env, GITHUB_SHA: 'b'.repeat(40) }, sha, 'resume', 'github');
+  checkWorkflow({ ...env, GITHUB_SHA: 'b'.repeat(40), MCBOT_RELEASE_MODE: 'resume' }, sha, 'publish', 'github');
   assert.throws(() => checkWorkflow({ ...env, GITHUB_SHA: 'b'.repeat(40) }, sha, 'resume', 'npm'));
+  assert.throws(() => checkWorkflow({ ...env, GITHUB_SHA: 'b'.repeat(40), MCBOT_RELEASE_MODE: 'resume' }, sha, 'publish', 'npm'));
   for (const key of Object.keys(env)) assert.throws(() => checkIdentity({ ...env, [key]: '' }, sha));
   for (const key of ['NPM_TOKEN', 'NODE_AUTH_TOKEN', 'NPM_ID_TOKEN']) {
     assert.throws(() => checkIdentity({ ...env, [key]: 'fixture' }, sha));
