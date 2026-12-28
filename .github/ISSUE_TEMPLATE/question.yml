@@ -1,0 +1,31 @@
+name: 使用问题
+description: 询问安装、IPC、编排、平台或发布渠道
+title: "question: "
+labels: ["question"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题范围
+      options:
+        - 安装和版本校验
+        - CLI 和普通 IPC
+        - JianManager Worker 或场景编排
+        - Paper、Folia 或 mod 客户端画像
+        - npm、GitHub Packages、GHCR 或 Release
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 背景和已尝试内容
+      description: 请给出版本、平台、服务器类型、最小命令和脱敏后的结果。不要粘贴凭据、内网地址或本机绝对路径。
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: 具体问题
+    validations:
+      required: true

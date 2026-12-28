@@ -11,7 +11,7 @@
 
 ## 准备下载版
 
-从空目录开始。以下两版均使用 mcproto v0.13.0，支持 `version --json`。示例默认安装 [v0.20.0](https://github.com/wcpe/mcbot/releases/tag/v0.20.0)，回退选 [v0.19.0](https://github.com/wcpe/mcbot/releases/tag/v0.19.0)。每个版本单独存放，配置、凭据和指标文件另存。
+从空目录开始。以下两版均使用 mcproto v0.13.0，支持 `version --json`。示例默认安装 [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0)，回退选 [v0.24.0](https://github.com/wcpe/mcbot/releases/tag/v0.24.0)。每个版本单独存放，配置、凭据和指标文件另存。
 
 | 系统 | 机器架构 | 下载文件 |
 | --- | --- | --- |
@@ -19,9 +19,9 @@
 | Linux | x86_64 / aarch64 | `mcbot-linux-amd64` / `mcbot-linux-arm64` |
 | macOS | Intel / Apple Silicon | `mcbot-darwin-amd64` / `mcbot-darwin-arm64` |
 
-**离线安装**只需要把目标文件、`manifest.json` 和 `checksums.txt` 原样放到 `cache/<版本>/<系统>-<架构>/`，例如 `cache/v0.20.0/linux-arm64/`。可在联网机器按表手动下载。离线机器先准备好下文的系统工具，执行对应的“选择版本”和“校验并安装”，跳过“联网下载”。不需要仓库、校验器、模块缓存或网络。
+**离线安装**只需要把目标文件、`manifest.json` 和 `checksums.txt` 原样放到 `cache/<版本>/<系统>-<架构>/`，例如 `cache/v0.25.0/linux-arm64/`。可在联网机器按表手动下载。离线机器先准备好下文的系统工具，执行对应的“选择版本”和“校验并安装”，跳过“联网下载”。不需要仓库、校验器、模块缓存或网络。
 
-先核对校验文件本身，再用它核对清单和所选程序。下列摘要来自 GitHub 发行资产元数据（[v0.20.0](https://api.github.com/repos/wcpe/mcbot/releases/tags/v0.20.0)、[v0.19.0](https://api.github.com/repos/wcpe/mcbot/releases/tags/v0.19.0)）。换其他版本时，从可信发布记录取对应 `checksums.txt` 的 SHA-256，去掉 `sha256:` 前缀。不要从待验目录自行生成预期值。任一步失败就停止，保留原版本，在新目录重新取齐三个文件。
+先核对校验文件本身，再用它核对清单和所选程序。下列摘要来自 GitHub 发行资产元数据（[v0.25.0](https://api.github.com/repos/wcpe/mcbot/releases/tags/v0.25.0)、[v0.24.0](https://api.github.com/repos/wcpe/mcbot/releases/tags/v0.24.0)）。换其他版本时，从可信发布记录取对应 `checksums.txt` 的 SHA-256，去掉 `sha256:` 前缀。不要从待验目录自行生成预期值。任一步失败就停止，保留原版本，在新目录重新取齐三个文件。
 
 ## Windows
 
@@ -31,10 +31,10 @@
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$v = 'v0.20.0'
+$v = 'v0.25.0'
 $pin = switch ($v) {
-    'v0.20.0' { '01bd3007ff08f36ad1db5fd798cd6c2cfd52b4fd712701f416f88b59075499cb' }
-    'v0.19.0' { 'b7ac920fcb1389c9fb72c5d895a8952af7309516543ea89803f20402f9377f2c' }
+    'v0.25.0' { 'bc00b49d4fa361594562cb59ebc013c2c331ef783ada177b18dbfebe23bb1246' }
+    'v0.24.0' { '16e13af12155360a32f86fc8e7be6cc5e52b9fb6c7a757f6e48530cda77fc4bb' }
     default { throw '请先核对该版本的发行记录' }
 }
 if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') { throw '需要 Windows x64' }
@@ -88,10 +88,10 @@ $info
 **选择版本**
 
 ```bash
-v=v0.20.0
+v=v0.25.0
 case "$v" in
-  v0.20.0) pin=01bd3007ff08f36ad1db5fd798cd6c2cfd52b4fd712701f416f88b59075499cb ;;
-  v0.19.0) pin=b7ac920fcb1389c9fb72c5d895a8952af7309516543ea89803f20402f9377f2c ;;
+  v0.25.0) pin=bc00b49d4fa361594562cb59ebc013c2c331ef783ada177b18dbfebe23bb1246 ;;
+  v0.24.0) pin=16e13af12155360a32f86fc8e7be6cc5e52b9fb6c7a757f6e48530cda77fc4bb ;;
   *) echo '请先核对该版本的发行记录' >&2; exit 1 ;;
 esac
 case "$(uname -s)/$(uname -m)" in
@@ -157,7 +157,7 @@ bin="$HOME/.local/opt/mcbot/release/$v"
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$v = 'v0.20.0'
+$v = 'v0.25.0'
 $bin = Join-Path $env:LOCALAPPDATA "mcbot/go/$v"
 $exe = Join-Path $bin 'mcbot.exe'
 if (!(Test-Path -LiteralPath $exe)) {
@@ -180,7 +180,7 @@ $info
 **Linux 与 macOS**
 
 ```bash
-v=v0.20.0
+v=v0.25.0
 bin="$HOME/.local/opt/mcbot/go/$v"
 (
   set -euo pipefail
@@ -231,8 +231,8 @@ fi
 ```
 
 1. **定位旧版本**。检查首个命中项及 `version`、`build`、`mcprotoVersion`。若命中别名、函数、npm 启动器或旧的 Go 目录，先用绝对路径确认目标文件，再调整相应配置并重新打开终端。PowerShell 可执行 `& $exe version --json`，Bash 用 `"$bin/mcbot" version --json`。
-2. **升级**。例如正在使用 v0.19.0，先保留旧版和原配置，设置 `v` 为 `v0.20.0`，重做同一渠道的选择、安装和校验。停止旧进程再切换 PATH 或服务启动路径，重启并核对命中路径和版本。
-3. **回退**。选择 `v0.19.0`，重新核验原缓存和安装副本，或复用旧版 `GOBIN`。重新切换路径并启动，确认显示 `v0.19.0`。更换程序不会改变已运行的进程。Worker 和真实连接另见[切换检查](dependency-upgrades.md#固定版本切换与回退)。
+2. **升级**。例如正在使用 v0.24.0，先保留旧版和原配置，设置 `v` 为 `v0.25.0`，重做同一渠道的选择、安装和校验。停止旧进程再切换 PATH 或服务启动路径，重启并核对命中路径和版本。
+3. **回退**。选择 `v0.24.0`，重新核验原缓存和安装副本，或复用旧版 `GOBIN`。重新切换路径并启动，确认显示 `v0.24.0`。更换程序不会改变已运行的进程。Worker 和真实连接另见[切换检查](dependency-upgrades.md#固定版本切换与回退)。
 
 ## 卸载 CLI
 
@@ -262,7 +262,7 @@ type -a -p mcbot || true
 
 ```sh
 go mod init example.org/mcbotdemo
-go get github.com/wcpe/mcbot/bot@v0.20.0
+go get github.com/wcpe/mcbot/bot@v0.25.0
 ```
 
 保存为 `main.go`，只创建本地对象，无需游戏服务器。
@@ -288,4 +288,4 @@ go list -m github.com/wcpe/mcbot github.com/wcpe/mcproto
 go run .
 ```
 
-空项目预期选中 `v0.20.0` 和 `v0.13.0`，最后打印 `763`。已有项目的其他依赖可能选中更高版本。升级前保存 `go.mod` 与 `go.sum`，回退时一起恢复，重新构建并检查实际依赖。移除 SDK 时删除相关导入和调用，再运行 `go mod tidy` 并检查差异。
+空项目预期选中 `v0.25.0` 和 `v0.13.0`，最后打印 `763`。已有项目的其他依赖可能选中更高版本。升级前保存 `go.mod` 与 `go.sum`，回退时一起恢复，重新构建并检查实际依赖。移除 SDK 时删除相关导入和调用，再运行 `go mod tidy` 并检查差异。

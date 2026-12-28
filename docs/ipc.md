@@ -18,7 +18,7 @@
 | `request_id` | 请求 | 由消费端生成的请求标识。协商、探测和已产生事件的命令会原样带回 |
 | `ipc_version` | 控制协议 | 当前是 `1`。它不是 Minecraft 游戏协议号 |
 | `game_protocol` | Minecraft 连接 | 例如 `763` 或 `767`。它不是 IPC 版本，也不是 mcbot 应用版本 |
-| `application_version` | mcbot 进程 | 来自 mcbot 构建信息，例如 `v0.24.0`、`dev` 或 `module` |
+| `application_version` | mcbot 进程 | 来自 mcbot 构建信息，例如 `v0.25.0`、`dev` 或 `module` |
 
 旧版 `spawn` 的 `protocol` 字段继续接受。新客户端在协商后使用 `game_protocol`，避免把两个版本概念混在一起。
 

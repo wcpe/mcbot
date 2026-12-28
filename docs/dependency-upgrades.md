@@ -10,6 +10,11 @@ mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库�
 | [v0.18.0](https://github.com/wcpe/mcbot/releases/tag/v0.18.0) | [v0.13.0](https://github.com/wcpe/mcproto/releases/tag/v0.13.0) | 逐行 JSON，无版本协商 / 0.2.0 | Windows amd64 发布包、Go SDK、固定版本安装、JSON 与 gRPC Worker。Linux amd64、macOS amd64 和 arm64 核对嵌入信息和[发布摘要](https://api.github.com/repos/wcpe/mcbot/releases/tags/v0.18.0) |
 | [v0.19.0](https://github.com/wcpe/mcbot/releases/tag/v0.19.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 五平台清单校验。Windows 和 Linux amd64 下载版安装与回退 |
 | [v0.20.0](https://github.com/wcpe/mcbot/releases/tag/v0.20.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 五平台清单校验。Windows 和 Linux amd64 下载版安装。Linux 容器连接 Folia 1.20.1 和 Paper 1.21.1，amd64 原生、arm64 模拟 |
+| [v0.21.0](https://github.com/wcpe/mcbot/releases/tag/v0.21.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 多架构 OCI 归档、五平台安装文档和 Linux 容器验收 |
+| [v0.22.0](https://github.com/wcpe/mcbot/releases/tag/v0.22.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | GitHub 来源证明、CycloneDX 物料和公共 npm 可信发布流程 |
+| [v0.23.0](https://github.com/wcpe/mcbot/releases/tag/v0.23.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 单一 npm 包名、五个平台版本和 macOS 交叉编译分发 |
+| [v0.24.0](https://github.com/wcpe/mcbot/releases/tag/v0.24.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 真实渠道消费验收和独立安装核对 |
+| [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0) | v0.13.0 | IPC v1、版本协商和异步动作生命周期 / 0.2.0 | accepted、completed、failed、cancelled、timeout 终态，连接代次隔离和取消语义 |
 
 候选 SDK 在 Folia 1.20.1（协议 763）与 Paper 1.21.1（协议 767）上覆盖原版、Fabric、Forge、NeoForge。服务端检查登录、品牌、通道、持续在线和两轮双向插件消息。原版用例通过公开 API 声明 vanilla 品牌和测试通道。此矩阵只覆盖普通服务端上的客户端画像，未验证完整模组服务端或图形界面。
 

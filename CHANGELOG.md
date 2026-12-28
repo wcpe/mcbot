@@ -2,12 +2,23 @@
 
 ## Unreleased（未发布）
 
+- 暂无已合并但未发布的变更。
+
+## [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0)（2026-12-27）
+
 - 定义普通 stdin/stdout JSON IPC v1，提供版本协商、请求关联字段、游戏协议字段和明确退出事件，同时保留旧命令兼容。
 - 为协商后的普通 IPC 动作增加 accepted、completed、failed、cancelled 和 timeout 生命周期事件，支持超时、取消、断线释放等待者及 Bot 连接代次隔离。completed 只代表本地动作执行完成，不替代服务端 Harness 判定。
-- 统一普通 IPC、Worker 脚本与场景 `bot_op` 的共用动作校验和错误分类，补充动作入口对照表。
-- macOS x64 和 arm64 保留交叉编译与分发，CI 改为校验架构、包选择和程序摘要，不依赖 macOS 运行器。Windows x64 和 Linux 双架构继续在对应系统验收。
-- 公共 npm 与 GitHub Packages 改用 `@wcpe/mcbot` 同名多版本。安装正式版入口即可，五个平台版本使用精确别名与独立标签。此前手工安装独立平台包的用户请改装入口，并按[分发指南](docs/distribution.md#npm-cli)更新锁文件。
-- 可信发布只需绑定入口包名，发布前后核对完整版本、下载摘要、来源证明及 `latest`，恢复时仅补缺失版本。
+
+## [v0.24.0](https://github.com/wcpe/mcbot/releases/tag/v0.24.0)（2026-12-27）
+
+- 增加真实渠道消费验收，覆盖 GitHub Release、Go module、公共 npm 和可选的 GitHub Packages 或 GHCR。
+- 发布后在独立目录核对版本、清单、校验和、来源证明、安装、IPC 和平台程序。
+
+## [v0.23.0](https://github.com/wcpe/mcbot/releases/tag/v0.23.0)（2026-12-27）
+
+- 公共 npm 与 GitHub Packages 统一使用 `@wcpe/mcbot` 一个包名和五个平台版本。
+- macOS x64 与 arm64 保留交叉编译和分发，CI 不申请 macOS 运行器。Windows x64 和 Linux 双架构继续在对应系统验收。
+- 可信发布只需绑定入口包名，发布前后核对完整版本、下载摘要、来源证明和 `latest`，恢复时只补缺失版本。
 
 ## [v0.22.0](https://github.com/wcpe/mcbot/releases/tag/v0.22.0)（2026-12-27）
 

@@ -1,0 +1,22 @@
+# mcbot 文档
+
+## 使用者入口
+
+- [根目录 README](../README.md) 了解项目定位、安装方式和最小命令
+- [安装指南](installation.md) 选择 Release、Go、npm 或 GitHub Packages，并完成校验、升级和回退
+- [发行指南](distribution.md) 了解五平台程序、npm 包、清单和离线验收
+- [普通 JSON IPC](ipc.md) 了解版本协商、请求关联、异步动作和退出事件
+- [动作执行语义](action-contract.md) 了解 CLI、IPC、Worker 和场景动作的共用边界
+- [容器说明](../container/README.md) 了解 OCI 构建、摘要运行和只读容器验收
+
+## 维护者入口
+
+- [依赖升级与回退](dependency-upgrades.md) 维护 mcproto 兼容矩阵和版本切换流程
+- [可信发布](trusted-publishing.md) 配置 npm、GitHub Packages、GHCR 和来源证明
+- [贡献指南](../CONTRIBUTING.md) 了解代码、测试、PR 和隐私规则
+- [安全政策](../SECURITY.md) 报告安全问题
+- [变更记录](../CHANGELOG.md) 查看已发布版本和 Unreleased 内容
+
+## 验收边界
+
+协议连接和本地动作属于客户端验证。服务端业务结果、方块变化、伤害、窗口状态和压测 PASS 或 FAIL 需要由真实服务端或 harness 产生结果文件。临时日志、指标、截图和发行产物放在 `.tmp/` 或库外，不放入长期文档。

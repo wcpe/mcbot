@@ -4,6 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/wcpe/mcbot)](https://github.com/wcpe/mcbot/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Security](https://img.shields.io/badge/security-policy-blue)](SECURITY.md)
 
 ## 特性
 
@@ -15,21 +16,25 @@
 - **IPC 模式**：stdin/stdout JSON 行协议，任意语言脚本可远程驱动 bot 群，协议见 [普通 JSON IPC 契约](docs/ipc.md)，动作参数见 [动作执行语义](docs/action-contract.md)
 - **崩溃隔离**：单 bot panic 不拖垮整群——压测数据始终有效
 
+## 项目边界
+
+mcbot 是应用层机器人和编排工具。它使用 [mcproto](https://github.com/wcpe/mcproto) 完成 Minecraft 协议连接，负责 bot 生命周期、动作、普通 IPC、Worker 和场景调度。服务端业务结果、方块变化、伤害、窗口状态和压测 PASS 或 FAIL 需要由真实服务端或 harness 判定，客户端动作完成事件不替代服务端判定。
+
 ## 安装
 
-推荐从 [v0.20.0 Release](https://github.com/wcpe/mcbot/releases/tag/v0.20.0) 下载本机程序、`manifest.json` 和 `checksums.txt`，按 [Windows](docs/installation.md#windows) 或 [Linux 与 macOS](docs/installation.md#linux-与-macos) 的步骤校验后运行。下载版无需 Go 或 Node.js，三个文件即可带到离线机器。
+推荐从 [v0.25.0 Release](https://github.com/wcpe/mcbot/releases/tag/v0.25.0) 下载本机程序、`manifest.json` 和 `checksums.txt`，按 [Windows](docs/installation.md#windows) 或 [Linux 与 macOS](docs/installation.md#linux-与-macos) 的步骤校验后运行。下载版无需 Go 或 Node.js，三个文件即可带到离线机器。
 
 已有 Go 1.26.2 或更高版本时，可固定 CLI 版本安装到 Go 的默认命令目录。若需保留旧版，请先按[分目录安装](docs/installation.md#用-go-安装-cli)指定 `GOBIN`。
 
 ```bash
-go install github.com/wcpe/mcbot/cmd/mcbot@v0.20.0
+go install github.com/wcpe/mcbot/cmd/mcbot@v0.25.0
 ```
 
 在 Go 应用中调用机器人请看 [Go SDK](docs/installation.md#go-sdk)。[安装指南](docs/installation.md)还提供渠道选择、PATH 排查、升级、回退和卸载步骤。公共 npm 与 GitHub Packages 统一使用 [`@wcpe/mcbot` 一个包名](docs/distribution.md#npm-cli)，入口自动选择系统对应的版本。两个 npm 源和 GHCR 可按[可信发布指南](docs/trusted-publishing.md)分别手动启用。选择包源或[双架构镜像](container/README.md)前先核对该渠道的已发布版本与摘要。
 
 ## 查询版本
 
-下列命令适用于包含版本查询功能的构建。已发布的 v0.17.0 请直接用 `go version -m <可执行文件>` 核对协议库，旧版会将位置参数当作普通启动参数。
+下列命令适用于包含版本查询功能的构建。已发布的 v0.25.0 可直接用 `version --json` 或 `go version -m <可执行文件>` 核对协议库，旧版会将位置参数当作普通启动参数。
 
 ```bash
 mcbot version
@@ -128,6 +133,14 @@ PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `
 从 v0.19.0 起提供 Windows amd64、Linux 和 macOS 的 amd64 与 arm64 共五个程序，以及 `manifest.json` 和 `checksums.txt`。详见[平台映射与离线校验](docs/distribution.md)。
 
 查看[兼容矩阵、依赖升级与回退](docs/dependency-upgrades.md)及[变更记录](CHANGELOG.md)。需要复现某个组合时请固定 mcbot 标签或二进制摘要。
+
+## 文档与协作
+
+- [文档索引](docs/README.md)
+- [贡献指南](CONTRIBUTING.md)
+- [安全政策](SECURITY.md)
+- [支持说明](SUPPORT.md)
+- [变更记录](CHANGELOG.md)
 
 ## License
 
