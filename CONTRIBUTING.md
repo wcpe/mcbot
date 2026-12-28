@@ -25,6 +25,8 @@ git diff --check
 | 分发或可信发布 | 按[发行指南](docs/distribution.md)构建本地产物。准备 Node.js 24、npm 11 和 yq v4，执行 `npm --prefix npm run test:publish` 和 `node --test internal/release/inventory.test.mjs` |
 | 行为或性能 | 在受控的 Paper 或 Folia 上核对服务端状态。报告游戏版本、人数、登录速率、持续时间及单 bot 开销。mc-testkit 场景以服务端 harness 结果文件为准 |
 
+文档站直接使用仓库中的 Markdown。新增指南或调整导航时请按[站点维护说明](website/README.md)登记页面并在本地预览。
+
 ## 提交和评审
 
 - 注释和提交说明用中文，标题采用 `<type>(<scope>): <中文描述>`，例如 `fix(ipc): 避免重复发送动作终态`。正文说明原因和影响，不附工具署名。
