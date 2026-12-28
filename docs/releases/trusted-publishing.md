@@ -47,6 +47,8 @@ sidebar_position: 2
 - 新包默认私有，公开仓库的可见性不会自动替你公开这些包。首次发布后按需求在每个包的设置里选择可见性。若以前手工创建过同名包，先确认已关联 `wcpe/mcbot`，在 Manage Actions access 中给该仓库写入权限。其他消费仓库仅需要读取权限。即使包公开，GitHub npm 源也需要认证，公开容器允许匿名拉取。详见[包访问控制](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)。
 - GitHub 的证明涵盖本次构建产物，包含待选渠道的归档和索引摘要。没有将签名另推到容器注册表，验证时不要指定 `--bundle-from-oci`。历史版本缺少证明时应报告不可验证，不能用新提交代签。历史 GitHub Packages 归档恢复依赖包内容、版本标签和清单校验，不等于补发旧版本的来源证明。
 
+GHCR 验收使用运行器提供的本地 Docker 套接字。拉取时通过临时配置隔离登录信息，按摘要检查和运行容器时仍连接同一守护进程。本地直接调用 `container/registry.sh verify` 时，需将 `DOCKER_HOST` 指向测试实例的 Unix 套接字。仅设置 Docker 上下文会在切换配置目录时丢失连接选择。
+
 ## 核验 GitHub 来源和物料
 
 使用最新版 [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) 与 jq。先从受信任的受保护主线或发布审批记录取得期望的完整提交号，避免从待检查文件反推期望值。使用有仓库及证明读取权限的登录身份。下例在下载目录中执行，可将 `file` 替换为同版其他程序、`manifest.json`、`checksums.txt`、从 GitHub Packages 取出的原始 `.tgz` 或 `oci://ghcr.io/wcpe/mcbot@sha256:…`。私有容器需要先用只读身份登录。

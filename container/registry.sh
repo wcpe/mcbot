@@ -27,6 +27,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 if [[ $mode == verify ]]; then
   [[ $TARGET == linux/amd64 || $TARGET == linux/arm64 ]] || fail '消费平台错误'
+  # --config 会切换上下文存储。先锁定运行器的本地套接字，让拉取和后续验收使用同一实例。
+  [[ ${DOCKER_HOST:-} == unix:///* ]] || fail 'GHCR 验收需要显式指定本地 Docker 套接字 DOCKER_HOST'
+  unset DOCKER_CONTEXT
   printf '%s' "$GHCR_TOKEN" | docker --config "$tmp" login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
   unset GHCR_TOKEN
   docker --config "$tmp" pull --platform "$TARGET" "$ref" >/dev/null
