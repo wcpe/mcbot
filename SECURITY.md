@@ -19,5 +19,5 @@
 ## 安全使用
 
 - 只在获授权的环境运行机器人。在线认证材料通过受控环境变量传入，不写入命令行、配置示例或日志。
-- 按[安装指南](docs/installation.md)校验平台文件、清单与摘要。按[可信发布说明](docs/trusted-publishing.md)核对渠道、签发身份和来源。
+- 按[安装指南](docs/installation/README.md)校验平台文件、清单与摘要。按[可信发布说明](docs/releases/trusted-publishing.md)核对渠道、签发身份和来源。
 - 仅向受信任的控制端开放 IPC 和 Worker。不要将来自不可信来源的指令直接交给机器人执行。

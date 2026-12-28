@@ -1,6 +1,6 @@
 const {themes} = require('prism-react-renderer')
 const site = require('./site.json')
-const {sources, parseFrontMatter, repositoryLinks} = require('./src/documents')
+const {sources, parseFrontMatter, sidebarItemsGenerator, repositoryLinks} = require('./src/documents')
 
 const repo = 'https://github.com/wcpe/' + site.name
 const peer = 'https://' + site.peer + '.wcpe.top/'
@@ -15,6 +15,7 @@ module.exports = {
   trailingSlash: false,
   i18n: {defaultLocale: 'zh-Hans', locales: ['zh-Hans']},
   onBrokenLinks: 'throw',
+  onDuplicateRoutes: 'throw',
   onBrokenAnchors: 'throw',
   markdown: {
     format: 'md',
@@ -30,6 +31,8 @@ module.exports = {
         include: sources,
         routeBasePath: '/',
         sidebarPath: './sidebars.js',
+        sidebarItemsGenerator,
+        sidebarCollapsed: false,
         editUrl: ({docPath}) => repo + '/edit/main/' + docPath,
         beforeDefaultRemarkPlugins: [repositoryLinks],
       },

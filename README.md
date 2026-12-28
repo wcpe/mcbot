@@ -20,10 +20,10 @@ npx --yes @wcpe/mcbot@0.25.0 version --json
 
 | 使用环境 | 安装方式 |
 | --- | --- |
-| 无 Go 或 Node.js、需要离线部署 | 下载 [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0) 的平台程序、`manifest.json` 和 `checksums.txt`，按 [Windows](docs/installation.md#windows) 或 [Linux 与 macOS](docs/installation.md#linux-与-macos) 指南校验 |
+| 无 Go 或 Node.js、需要离线部署 | 下载 [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0) 的平台程序、`manifest.json` 和 `checksums.txt`，按 [Windows](docs/installation/README.md#windows) 或 [Linux 与 macOS](docs/installation/README.md#linux-与-macos) 指南校验 |
 | 公共 npm | `npm install -g --include=optional @wcpe/mcbot@0.25.0` |
-| GitHub Packages | [在独立项目中配置源和读取权限](docs/distribution.md#github-packages)，本地安装后用 `npx --no mcbot` |
-| Go 1.26.2 或更高版本 | `go install github.com/wcpe/mcbot/cmd/mcbot@v0.25.0`。嵌入应用请看 [Go SDK](docs/installation.md#go-sdk) |
+| GitHub Packages | [在独立项目中配置源和读取权限](docs/releases/distribution.md#github-packages)，本地安装后用 `npx --no mcbot` |
+| Go 1.26.2 或更高版本 | `go install github.com/wcpe/mcbot/cmd/mcbot@v0.25.0`。嵌入应用请看 [Go SDK](docs/installation/README.md#go-sdk) |
 | Linux 容器 | 按[容器指南](container/README.md)验证 OCI 归档或已发布的镜像摘要 |
 
 ## 检查 IPC
@@ -44,9 +44,9 @@ printf '%s\n' '{"cmd":"ping"}' '{"cmd":"quit"}' | mcbot -ipc
 echo $?
 ```
 
-`ready` 表示进程可以接收指令。要创建机器人，请按 [IPC 契约](docs/ipc.md)发送 `spawn` 并等待 `connected`。需要请求关联、超时和取消时先协商 IPC v1。
+`ready` 表示进程可以接收指令。要创建机器人，请按 [IPC 契约](docs/ipc/README.md)发送 `spawn` 并等待 `connected`。需要请求关联、超时和取消时先协商 IPC v1。
 
-如果 `mcbot -h` 已列出 `capabilities`，还可以在启动场景前[离线预检必需动作](docs/cli.md#检查场景所需的动作)，连接后按 Bot 的当前状态查询可用性。
+如果 `mcbot -h` 已列出 `capabilities`，还可以在启动场景前[离线预检必需动作](docs/cli/README.md#检查场景所需的动作)，连接后按 Bot 的当前状态查询可用性。
 
 ## 连接本地服务器
 
@@ -60,8 +60,8 @@ mcbot -addr 127.0.0.1:25565 -protocol 1.21.1 -count 1 -move=false
 
 ## 下一步
 
-- [CLI 参数、加载器画像和分片](docs/cli.md) · [动作执行语义](docs/action-contract.md) · [文档索引](docs/README.md)
-- [安装、回退与卸载](docs/installation.md) · [兼容矩阵](docs/dependency-upgrades.md) · [问题排查](SUPPORT.md)
+- [CLI 参数、加载器画像和分片](docs/cli/README.md) · [动作执行语义](docs/ipc/action-contract.md) · [文档索引](docs/README.md)
+- [安装、回退与卸载](docs/installation/README.md) · [兼容矩阵](docs/development/dependency-upgrades.md) · [问题排查](SUPPORT.md)
 - [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [私密安全报告](SECURITY.md) · [MIT 许可证](LICENSE)
 
 ## 独立构建检查
@@ -78,10 +78,10 @@ PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `
 
 要验证冷缓存，将 `GOMODCACHE` 和 `GOCACHE` 分别指向两个空的绝对目录，再运行检查。首次运行需能访问已声明的依赖。复用这两个目录再次执行可验证已有缓存路径。
 
-[PR 工作流](.github/workflows/ci.yml)使用只读仓库权限，依次检查格式、静态分析、独立消费、全量和竞态测试，再生成五个平台的候选文件。Windows x64、Linux x64 和 Linux arm64 在对应系统上运行验收。两个 macOS 版本由 Linux 交叉编译，保留下载和包管理器分发，CI 只做[文件与安装选择校验](docs/distribution.md#pr-检查与原生运行)。
+[PR 工作流](.github/workflows/ci.yml)使用只读仓库权限，依次检查格式、静态分析、独立消费、全量和竞态测试，再生成五个平台的候选文件。Windows x64、Linux x64 和 Linux arm64 在对应系统上运行验收。两个 macOS 版本由 Linux 交叉编译，保留下载和包管理器分发，CI 只做[文件与安装选择校验](docs/releases/distribution.md#pr-检查与原生运行)。
 
 ## 版本与发布
 
 合并 PR 或上游发布 mcproto 均不会自动发布 mcbot。维护者在 `main` 手动运行 [release](.github/workflows/release.yml)，默认 `preview` 预演，`publish` 正式发布，`resume` 恢复已有标签。各包渠道单独选择。
 
-[变更记录](CHANGELOG.md) · [发行与恢复](docs/distribution.md#手动发布与恢复) · [可信发布](docs/trusted-publishing.md)
+[变更记录](CHANGELOG.md) · [发行与恢复](docs/releases/distribution.md#手动发布与恢复) · [可信发布](docs/releases/trusted-publishing.md)

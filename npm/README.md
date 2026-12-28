@@ -14,6 +14,6 @@ npx @wcpe/mcbot --help
 
 项目内安装可使用 `npm install --save-exact @wcpe/mcbot`，然后运行 `npx --no mcbot version --json`。使用 `mcbot -ipc` 时标准输入和输出是逐行 JSON，发送 `{"cmd":"quit"}` 可正常退出。
 
-使用 GitHub Packages 时，请按[分发指南](https://github.com/wcpe/mcbot/blob/main/docs/distribution.md#github-packages)在独立项目中配置 `@wcpe` 的注册表和读取权限，然后在项目内安装。`npm install -g` 不读取项目级 `.npmrc`。入口和平台版本应来自同一渠道，切换源时要核对锁文件。
+使用 GitHub Packages 时，请按[分发指南](https://github.com/wcpe/mcbot/blob/main/docs/releases/distribution.md#github-packages)在独立项目中配置 `@wcpe` 的注册表和读取权限，然后在项目内安装。`npm install -g` 不读取项目级 `.npmrc`。入口和平台版本应来自同一渠道，切换源时要核对锁文件。
 
 支持 Linux 和 macOS 的 x64、arm64 以及 Windows x64。缺少平台版本时请核对注册表、读取权限和版本，并使用 `--include=optional` 重新安装。程序会校验原生文件的 SHA-256，校验失败时停止，不会改用 PATH 中的其他版本。

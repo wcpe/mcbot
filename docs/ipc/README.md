@@ -1,3 +1,9 @@
+---
+slug: /ipc
+sidebar_label: JSON IPC
+sidebar_position: 1
+---
+
 # 普通 JSON IPC 契约
 
 普通 IPC 通过 `mcbot -ipc` 使用标准输入和标准输出通信。每行必须是一个 UTF-8 JSON 对象。标准输出只承载协议事件，诊断日志写入标准错误。协议不绑定 JianManager，父进程可以用任意语言实现控制端。

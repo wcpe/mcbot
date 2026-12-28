@@ -1,3 +1,9 @@
+---
+slug: /installation
+sidebar_label: 安装与回退
+sidebar_position: 1
+---
+
 # 安装、升级与回退
 
 | 使用场景 | 入口 | 版本选择 |
@@ -5,9 +11,9 @@
 | 运行 CLI、IPC 或 Worker，含离线机器 | [Windows](#windows) 或 [Linux 与 macOS](#linux-与-macos) 的预编译程序 | 固定 GitHub Release 的 `vX.Y.Z` 和校验文件摘要，无需 Go、Node.js |
 | 用本机 Go 工具链安装 CLI | [go install](#用-go-安装-cli) | `cmd/mcbot@vX.Y.Z`，与下载版分目录存放 |
 | 在 Go 代码中使用机器人 | [Go SDK](#go-sdk) | 在应用模块中固定 `github.com/wcpe/mcbot/bot@vX.Y.Z` |
-| Node.js 项目、全局命令或 npx | [公共 npm](distribution.md#npm-cli) | `@wcpe/mcbot@X.Y.Z`，先核对公共源已发布版本 |
-| 需要按仓库管理读取权限 | [GitHub Packages](distribution.md#github-packages) | 同名同版本，先确认可见性和读取权限，再配置项目级源 |
-| Linux 容器或流水线 | [多架构 OCI 归档](../container/README.md) | 按已核验的索引摘要运行，使用 GHCR 前确认已发布 |
+| Node.js 项目、全局命令或 npx | [公共 npm](../releases/distribution.md#npm-cli) | `@wcpe/mcbot@X.Y.Z`，先核对公共源已发布版本 |
+| 需要按仓库管理读取权限 | [GitHub Packages](../releases/distribution.md#github-packages) | 同名同版本，先确认可见性和读取权限，再配置项目级源 |
+| Linux 容器或流水线 | [多架构 OCI 归档](../../container/README.md) | 按已核验的索引摘要运行，使用 GHCR 前确认已发布 |
 
 ## 准备下载版
 
@@ -232,7 +238,7 @@ fi
 
 1. **定位旧版本**。检查首个命中项及 `version`、`build`、`mcprotoVersion`。若命中别名、函数、npm 启动器或旧的 Go 目录，先用绝对路径确认目标文件，再调整相应配置并重新打开终端。PowerShell 可执行 `& $exe version --json`，Bash 用 `"$bin/mcbot" version --json`。
 2. **升级**。例如正在使用 v0.24.0，先保留旧版和原配置，设置 `v` 为 `v0.25.0`，重做同一渠道的选择、安装和校验。停止旧进程再切换 PATH 或服务启动路径，重启并核对命中路径和版本。
-3. **回退**。选择 `v0.24.0`，重新核验原缓存和安装副本，或复用旧版 `GOBIN`。重新切换路径并启动，确认显示 `v0.24.0`。更换程序不会改变已运行的进程。旧版仅支持原有逐行 JSON 命令，回退时暂停 IPC v1 的协商、取消和终态等待，按[版本差异](ipc.md#版本与兼容)检查退出。Worker 和真实连接另见[切换检查](dependency-upgrades.md#固定版本切换与回退)。
+3. **回退**。选择 `v0.24.0`，重新核验原缓存和安装副本，或复用旧版 `GOBIN`。重新切换路径并启动，确认显示 `v0.24.0`。更换程序不会改变已运行的进程。旧版仅支持原有逐行 JSON 命令，回退时暂停 IPC v1 的协商、取消和终态等待，按[版本差异](../ipc/README.md#版本与兼容)检查退出。Worker 和真实连接另见[切换检查](../development/dependency-upgrades.md#固定版本切换与回退)。
 
 ## 卸载 CLI
 

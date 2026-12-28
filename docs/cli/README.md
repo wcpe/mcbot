@@ -1,6 +1,12 @@
+---
+slug: /cli
+sidebar_label: 命令行参考
+sidebar_position: 1
+---
+
 # 命令行参考
 
-除单独注明外，以下示例基于 v0.25.0。先按[安装指南](installation.md)准备可执行文件，用 `mcbot -h` 查看本机参数。仅在获授权的测试环境使用，先确认单个客户端能进服，再调整并发数。
+除单独注明外，以下示例基于 v0.25.0。先按[安装指南](../installation/README.md)准备可执行文件，用 `mcbot -h` 查看本机参数。仅在获授权的测试环境使用，先确认单个客户端能进服，再调整并发数。
 
 ## 查询版本
 
@@ -34,13 +40,13 @@ v0.25.0 及更早版本没有这条命令。先确认 `mcbot -h` 的用法中列
 mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 ```
 
-离线预检通过时退出码为 0。协议或动作不受支持时退出码为 2。连接后可以通过普通 IPC 的 `capabilities` 指定 Bot 的 `id` 和 `required_actions`，检查当前能否发起动作。详见[场景开始前的能力查询](ipc.md#场景开始前的能力查询)。
+离线预检通过时退出码为 0。协议或动作不受支持时退出码为 2。连接后可以通过普通 IPC 的 `capabilities` 指定 Bot 的 `id` 和 `required_actions`，检查当前能否发起动作。详见[场景开始前的能力查询](../ipc/README.md#场景开始前的能力查询)。
 
 ## 选择入口
 
 - **直连 CLI** 按 `-count`、`-ramp`、`-protocol` 和行为参数直接启动机器人。
-- **普通 IPC** 用 `mcbot -ipc` 启动进程。由父进程逐行发送 JSON，创建机器人时在 `spawn` 中提供地址和游戏协议。详见 [IPC 契约](ipc.md)。
-- **JianManager Worker** 由控制端按 Worker 契约启动，支持 stdio 和 gRPC。普通 IPC 的 `negotiate` 与 Worker 握手不能互换。动作差异见[动作对照表](action-contract.md)。
+- **普通 IPC** 用 `mcbot -ipc` 启动进程。由父进程逐行发送 JSON，创建机器人时在 `spawn` 中提供地址和游戏协议。详见 [IPC 契约](../ipc/README.md)。
+- **JianManager Worker** 由控制端按 Worker 契约启动，支持 stdio 和 gRPC。普通 IPC 的 `negotiate` 与 Worker 握手不能互换。动作差异见[动作对照表](../ipc/action-contract.md)。
 
 ## 直连示例
 
@@ -93,7 +99,7 @@ mcbot -protocol 1.21.1 -count 6 -shard-count 2 -shard-index 1 -ramp 1
 
 ## 在线认证
 
-直连时使用 `-auth online`，Worker 使用 `auth: "online"`。在进程启动前通过受控环境注入 `MCBOT_ONLINE_ACCESS_TOKEN` 和 `MCBOT_ONLINE_SELECTED_PROFILE`。请勿把值写入命令、示例文件或日志。只有在使用合成测试数据时才将 `MCBOT_SESSION_JOIN_ENDPOINT` 指向本地测试替身。详见[安全政策](../SECURITY.md)。
+直连时使用 `-auth online`，Worker 使用 `auth: "online"`。在进程启动前通过受控环境注入 `MCBOT_ONLINE_ACCESS_TOKEN` 和 `MCBOT_ONLINE_SELECTED_PROFILE`。请勿把值写入命令、示例文件或日志。只有在使用合成测试数据时才将 `MCBOT_SESSION_JOIN_ENDPOINT` 指向本地测试替身。详见[安全政策](../../SECURITY.md)。
 
 ## 验收
 

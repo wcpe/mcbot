@@ -2,16 +2,16 @@
 
 ## Unreleased（未发布）
 
-- [文档站](https://mcbot.wcpe.top/) 迁移到 Docusaurus，保留原有页面地址和标题锚点，支持中英文搜索和直达 [mcproto 文档](https://mcproto.wcpe.top/)。
+- [文档站](https://mcbot.wcpe.top/) 迁移到 Docusaurus，按功能目录自动生成侧边栏，保留原有页面地址和标题锚点，支持中英文搜索和直达 [mcproto 文档](https://mcproto.wcpe.top/)。
 - 增加 `mcbot capabilities` 和普通 IPC v1 能力查询，支持按游戏协议离线预检必需动作，并按 Bot 连接、位置和落地状态报告当前可用性。
-- 在 `main` 上恢复历史 GitHub Packages 时，核对原始标签和提交，允许已验证的历史发布身份，并将恢复模式传入包校验步骤。详见[仅恢复历史 GitHub Packages](docs/trusted-publishing.md#仅恢复历史-github-packages)。
+- 在 `main` 上恢复历史 GitHub Packages 时，核对原始标签和提交，允许已验证的历史发布身份，并将恢复模式传入包校验步骤。详见[仅恢复历史 GitHub Packages](docs/releases/trusted-publishing.md#仅恢复历史-github-packages)。
 
 ## [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0)（2026-12-27）
 
 - 定义普通 stdin/stdout JSON IPC v1，提供版本协商、请求关联字段、游戏协议字段和明确退出事件，同时保留旧命令兼容。
 - 为协商后的普通 IPC 动作增加 `accepted` 受理事件和 `completed`、`failed`、`cancelled`、`timeout` 四种终态，支持超时、取消、断线释放等待者及 bot 连接代次隔离。`completed` 只代表本地动作执行完成，业务结果由服务端判定。
-- 统一普通 IPC、Worker 脚本与场景 `bot_op` 的共用动作校验和错误分类，补充[动作入口对照表](docs/action-contract.md)。
-- 协议库保持 mcproto v0.13.0，Worker 仍为 0.2.0。可核对[发行摘要](https://github.com/wcpe/mcbot/releases/download/v0.25.0/checksums.txt)。回退到 v0.24.0 时按[旧版退出语义](docs/ipc.md#版本与兼容)验收。
+- 统一普通 IPC、Worker 脚本与场景 `bot_op` 的共用动作校验和错误分类，补充[动作入口对照表](docs/ipc/action-contract.md)。
+- 协议库保持 mcproto v0.13.0，Worker 仍为 0.2.0。可核对[发行摘要](https://github.com/wcpe/mcbot/releases/download/v0.25.0/checksums.txt)。回退到 v0.24.0 时按[旧版退出语义](docs/ipc/README.md#版本与兼容)验收。
 
 ## [v0.24.0](https://github.com/wcpe/mcbot/releases/tag/v0.24.0)（2026-12-27）
 
@@ -20,7 +20,7 @@
 
 ## [v0.23.0](https://github.com/wcpe/mcbot/releases/tag/v0.23.0)（2026-12-27）
 
-- 公共 npm 与 GitHub Packages 统一使用 `@wcpe/mcbot` 一个包名和五个平台版本。旧布局用户请改装正式入口，按[分发指南](docs/distribution.md#npm-cli)更新锁文件。
+- 公共 npm 与 GitHub Packages 统一使用 `@wcpe/mcbot` 一个包名和五个平台版本。旧布局用户请改装正式入口，按[分发指南](docs/releases/distribution.md#npm-cli)更新锁文件。
 - macOS x64 与 arm64 保留交叉编译和分发，CI 不申请 macOS 运行器。Windows x64 和 Linux 双架构继续在对应系统验收。
 - 可信发布只需绑定入口包名，发布前后核对完整版本、下载摘要、来源证明和 `latest`，恢复时只补缺失版本。
 
@@ -32,7 +32,7 @@
 ## [v0.21.0](https://github.com/wcpe/mcbot/releases/tag/v0.21.0)（2026-12-27）
 
 - 复用发行清单中的 Linux amd64 和 arm64 程序生成多架构 OCI 归档。CI 按摘要核对程序、版本、IPC、只读挂载和终止信号。GHCR 尚未发布。
-- 补充[安装指南](docs/installation.md)，涵盖五个平台的离线校验、固定版本 CLI、Go SDK、PATH 排查、升级、回退与卸载。
+- 补充[安装指南](docs/installation/README.md)，涵盖五个平台的离线校验、固定版本 CLI、Go SDK、PATH 排查、升级、回退与卸载。
 
 ## [v0.20.0](https://github.com/wcpe/mcbot/releases/tag/v0.20.0)（2026-12-27）
 
@@ -54,7 +54,7 @@
 - 将直接依赖 mcproto 从 v0.12.0 升至 v0.13.0。公开的 `bot.ValidateModProfile` 继续保留，加载器、通道分隔符与模组标识统一由协议库校验。已有 CLI 画像参数和控制接口保持兼容。
 - 增加原版 1.21.1 配置阶段回归，服务端分别核对配置确认和首条游戏阶段消息。继续保留独立读帧的加载器画像测试。
 - Forge 画像在游戏阶段会对注册表和配置消息返回 FML3 确认，必要确认发送失败时关闭该连接。模组数据消息保持静默。已有依赖静默行为的探针需更新预期。
-- 手动发布时，明确要求交付的纯依赖提交 `build(deps):` 参与补丁版本推导，`chore(deps):` 单独出现时跳过。详见[升级与回退流程](docs/dependency-upgrades.md)。
+- 手动发布时，明确要求交付的纯依赖提交 `build(deps):` 参与补丁版本推导，`chore(deps):` 单独出现时跳过。详见[升级与回退流程](docs/development/dependency-upgrades.md)。
 
 ## [v0.17.0](https://github.com/wcpe/mcbot/releases/tag/v0.17.0)（2026-12-25）
 

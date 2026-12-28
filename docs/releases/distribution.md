@@ -1,6 +1,12 @@
+---
+slug: /distribution
+sidebar_label: 发行与校验
+sidebar_position: 1
+---
+
 # 发行文件与离线校验
 
-只安装一个平台时，直接按[安装与回退指南](installation.md)核对三份文件。下文面向需要构建、打包或验证整套发行资产的维护者。
+只安装一个平台时，直接按[安装与回退指南](../installation/README.md)核对三份文件。下文面向需要构建、打包或验证整套发行资产的维护者。
 
 带版本化清单的发行包在同一目录提供五个原生程序和两个元数据文件。v0.18.0 及更早版本仍以各自的 GitHub Release 为准，不会补写旧资产。
 
@@ -82,7 +88,7 @@ npx --yes @wcpe/mcbot@X.Y.Z version --json
 
 手动工作流支持独立启用[GitHub Packages 发布](trusted-publishing.md#github-发布身份与可见性)。运行真实源命令前，先确认入口和五个平台版本均可从该源读取。
 
-在独立消费项目中，将[配置模板](../npm/github.npmrc)的两行合并到项目根目录的 `.npmrc`。保留环境变量占位符，不要将真实凭据写进文件。此映射影响项目内所有 `@wcpe` 包，其余作用域继续使用原来的源。请在项目内安装，`npm install -g` 不读取[项目级配置](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc/#per-project-config-file)，可能从其他源安装同名包。无需修改用户全局设置。
+在独立消费项目中，将[配置模板](../../npm/github.npmrc)的两行合并到项目根目录的 `.npmrc`。保留环境变量占位符，不要将真实凭据写进文件。此映射影响项目内所有 `@wcpe` 包，其余作用域继续使用原来的源。请在项目内安装，`npm install -g` 不读取[项目级配置](https://docs.npmjs.com/cli/v11/configuring-npm/npmrc/#per-project-config-file)，可能从其他源安装同名包。无需修改用户全局设置。
 
 ```ini
 @wcpe:registry=https://npm.pkg.github.com/
@@ -113,7 +119,7 @@ GOWORK=off go run -mod=readonly ./internal/release consume \
   -report .tmp/consumer-v0.25.0.json
 ```
 
-`-revision` 填目标版本的完整提交号，可从对应 Release 的 `manifest.json` 核对。只有当前检出与标签指向同一提交时才可使用 `git rev-parse HEAD`。示例不传 `-previous`，因此**不覆盖旧版回退**。当前工具会对旧版也要求 `exiting`，而 v0.24.0 没有该事件。验证这一组合时请按[回退流程](installation.md#切换版本与排查-path)单独启动旧版，检查 `ready`、`pong` 和退出码 0，并分别记录两项结果。
+`-revision` 填目标版本的完整提交号，可从对应 Release 的 `manifest.json` 核对。只有当前检出与标签指向同一提交时才可使用 `git rev-parse HEAD`。示例不传 `-previous`，因此**不覆盖旧版回退**。当前工具会对旧版也要求 `exiting`，而 v0.24.0 没有该事件。验证这一组合时请按[回退流程](../installation/README.md#切换版本与排查-path)单独启动旧版，检查 `ready`、`pong` 和退出码 0，并分别记录两项结果。
 
 验证内容包括公开 Release 的七项资产、清单依赖和 SHA-256、本机程序版本与 IPC，Go 模块的冷缓存 `go install` 和可选的旧版本回退，以及 npm 的项目安装、离线锁文件重装、npx、全局安装、平台归档摘要和 IPC。`-previous` 是可选的旧版本回退检查。报告只保存渠道、来源、版本、检查项和错误摘要，不保存消费目录或凭据。短暂的网络错误、传播中的缺失资产和可恢复的注册表状态最多重查一次，权限错误、配置缺失和校验不符会直接归为永久失败。
 
@@ -121,13 +127,13 @@ GitHub Packages 需要在命令启动前设置具有读取权限的 `GITHUB_PACK
 
 ## PR 检查与原生运行
 
-[CI](../.github/workflows/ci.yml) 使用 `go.mod` 指定的 Go 版本和 `GOWORK=off`。PR 使用临时版本 `v0.0.0`，只读检出源码，禁用凭据持久化。检查不需要生产凭据、包写入权限或受控服务器。
+[CI](../../.github/workflows/ci.yml) 使用 `go.mod` 指定的 Go 版本和 `GOWORK=off`。PR 使用临时版本 `v0.0.0`，只读检出源码，禁用凭据持久化。检查不需要生产凭据、包写入权限或受控服务器。
 
-1. 在 Linux amd64 检查受控 Go 文件的 `gofmt`、`go vet`、[独立构建与全量测试](../README.md#独立构建检查)，再执行 `go test -mod=readonly -race -count=1 ./...`。本地复现格式检查时使用 LF 检出。
+1. 在 Linux amd64 检查受控 Go 文件的 `gofmt`、`go vet`、[独立构建与全量测试](../../README.md#独立构建检查)，再执行 `go test -mod=readonly -race -count=1 ./...`。本地复现格式检查时使用 LF 检出。
 2. 由 Linux amd64 生成五个平台的候选文件，核对清单、目标架构、嵌入的 Go 构建信息与 `sha256sum`。在副本中损坏一个程序并确认校验失败。macOS x64 和 arm64 保留交叉编译文件，CI 不申请 macOS 运行器。
 3. Windows amd64、Linux amd64 和 Linux arm64 三个[托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)按本次运行的产物 ID 下载同一批文件，分别校验本机程序，运行 `version --json`，向 `-ipc` 发送 `ping`、`quit`，核对 `ready`、`pong` 和正常退出。平台不匹配或超时均失败。Linux amd64 在第一步执行[竞态检测](https://go.dev/doc/articles/race_detector)，另两个平台分别在本机执行同一条竞态检测命令。
 4. Linux 打包任务复用同一份发行目录，另存 npm 压缩包。三个运行器按本次产物 ID 下载这些包，在本地只读注册表验证全局安装、项目内安装、锁文件重装、npx、进程退出和缺失依赖，同时检查验签安装能保留全部六个版本。两个源还用 npm 的 `--os=darwin` 和 `--cpu` 指定架构，核对实际下载的入口与平台归档、锁文件、文件大小和 SHA-256。Linux 上同时检查执行位。这些静态检查不覆盖 macOS 上的启动、IPC 或竞态行为。测试不需要 npm 账号或发布权限。
-5. 从同一份发行目录生成[多架构 OCI 归档](../container/README.md)，由两台 Linux 运行器按产物 ID 获取。各自按同一个索引摘要启动本机架构，核对文件、进程退出和标准流。验证使用本地镜像，发布后拉取需另行记录。
+5. 从同一份发行目录生成[多架构 OCI 归档](../../container/README.md)，由两台 Linux 运行器按产物 ID 获取。各自按同一个索引摘要启动本机架构，核对文件、进程退出和标准流。验证使用本地镜像，发布后拉取需另行记录。
 
 仅在可信的候选文件上使用 `smoke`。例如在 Linux amd64 上执行以下命令。
 
@@ -158,12 +164,12 @@ bin/release verify -dir downloads -target linux/arm64
 
 ## 手动发布与恢复
 
-从 `main` 手动运行 [release](../.github/workflows/release.yml)。同一时间只运行一条发布工作流，不取消正在执行的发布。规划时固定触发提交和目标提交。若写入前远端 `main` 已推进，请从新主线重新运行。
+从 `main` 手动运行 [release](../../.github/workflows/release.yml)。同一时间只运行一条发布工作流，不取消正在执行的发布。规划时固定触发提交和目标提交。若写入前远端 `main` 已推进，请从新主线重新运行。
 
 | 模式 | version 输入 | 行为 |
 | --- | --- | --- |
 | `preview`（默认） | 留空，或指定已有标签 | 推导或定位目标版本，执行全部检查，只读核对可见的远端资产。只读身份可能看不到草稿 |
-| `publish` | 留空 | 按[版本规则](dependency-upgrades.md#发布决策)决定是否发布。已有同提交标签时按该版本补齐，已完整时零写入 |
+| `publish` | 留空 | 按[版本规则](../development/dependency-upgrades.md#发布决策)决定是否发布。已有同提交标签时按该版本补齐，已完整时零写入 |
 | `resume` | 原标签 `vX.Y.Z` | 解析已存在的主线标签，重新校验该提交并补齐缺项。历史版本恢复时保留最新版本指向 |
 
 用完整历史、完整标签的本地检出预览版本选择，无须工作流身份。

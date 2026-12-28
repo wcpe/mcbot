@@ -3,27 +3,48 @@ const path = require('node:path')
 const site = require('../site.json')
 
 const root = path.resolve(__dirname, '../..')
-const pages = Object.values(site.nav).flat()
-const sources = pages.map(([source]) => source)
-const routes = new Map(pages.map(([source, slug]) => [source, slug === 'index' ? '/' : '/' + slug]))
 
-// 只发布清单里的 Markdown，新增指南漏登时仍然阻止部署。
-for (const name of fs.readdirSync(path.join(root, 'docs'))) {
-  if (name.endsWith('.md') && !routes.has('docs/' + name)) {
-    throw new Error('请在 website/site.json 登记 docs/' + name)
-  }
+// 只收录公开指南和明确指定的仓库入口。下划线、隐藏目录与代理说明不参与发布。
+function guides(dir) {
+  return fs.readdirSync(path.join(root, dir), {withFileTypes: true}).flatMap(entry => {
+    if (/^[._]/.test(entry.name) || /^(AGENTS|CLAUDE)\.md$/i.test(entry.name)) return []
+    const source = dir + '/' + entry.name
+    if (entry.isDirectory()) return guides(source)
+    return entry.isFile() && source.endsWith('.md') ? [source] : []
+  })
 }
+
+const sources = [...guides('docs'), ...Object.keys(site.external)]
+const published = new Set(sources)
 
 function sourcePath(filePath) {
   return path.relative(root, filePath).split(path.sep).join('/')
 }
 
-// 旧地址由清单决定，Markdown 不需要添加专用于站点的元数据。
+// 仓库入口还供 GitHub 和包管理器展示，站点元数据只在构建时补入。
 async function parseFrontMatter(params) {
   const result = await params.defaultParseFrontMatter(params)
-  const slug = routes.get(sourcePath(params.filePath))
-  if (slug) result.frontMatter.slug = slug
+  const extra = site.external[sourcePath(params.filePath)]
+  if (extra) {
+    result.frontMatter.slug = extra.slug
+    result.frontMatter.sidebar_label = extra.label
+    result.frontMatter.sidebar_position = extra.position
+  }
   return result
+}
+
+// 将仓库入口放入对应分类。不同目录的 README 在同一分类里需要独立文件名。
+function sidebarItemsGenerator({defaultSidebarItemsGenerator, docs, ...options}) {
+  const entries = docs.map(doc => {
+    const extra = site.external[doc.id + '.md']
+    if (!extra) return doc
+    return {
+      ...doc,
+      sourceDirName: path.posix.join('docs', extra.category),
+      source: '_external-' + doc.id.replaceAll('/', '-') + '.md',
+    }
+  })
+  return defaultSidebarItemsGenerator({...options, docs: entries})
 }
 
 function repositoryLinks() {
@@ -50,7 +71,7 @@ function repositoryLinks() {
             throw new Error(source + ' 链接不存在或指向仓库外部：' + href)
           }
           // 文档间链接交给 Docusaurus 校验。源码和未收录的文件只链接到仓库。
-          if (!routes.has(relative)) {
+          if (!published.has(relative)) {
             const kind = fs.statSync(target).isDirectory() ? 'tree' : 'blob'
             node.url = 'https://github.com/wcpe/' + site.name + '/' + kind + '/main/' +
               relative.split('/').map(encodeURIComponent).join('/') + (fragment ? '#' + fragment : '')
@@ -63,4 +84,4 @@ function repositoryLinks() {
   }
 }
 
-module.exports = {sources, parseFrontMatter, repositoryLinks}
+module.exports = {sources, parseFrontMatter, sidebarItemsGenerator, repositoryLinks}

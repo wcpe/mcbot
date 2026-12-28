@@ -17,10 +17,23 @@ corepack pnpm serve --host 127.0.0.1 --no-open
 
 ## 维护文档
 
-1. 修改原始 Markdown 文件。同站链接使用相对路径和标题锚点。链接到仓库源码的相对路径会转换成 GitHub 链接。
-2. 在 [site.json](site.json) 的 `nav` 中登记要公开的页面。每项依次填写仓库相对路径、稳定的页面名、导航标题。首页使用 `index`，其他页面名不含扩展名。已有页面改名时保留原页面名，旧书签才能继续使用。
-3. 新增文档目录时同步更新 [Docs Sync](../.github/workflows/docs-sync.yml) 的 PR 和推送触发路径。只登记适合公开的内容。
-4. 运行 `corepack pnpm build`。Docusaurus 检查页面和正文链接，[产物检查](scripts/check-site.mjs) 核对自定义域名、站点互链、旧页面文件、搜索索引和锚点。只提交源文件和锁文件。
+- 公开指南放在 [docs](../docs/) 的功能目录下，目录首页使用 `README.md`。[文档索引](../docs/README.md) 供 GitHub 读者快速查找常用入口。
+- [侧边栏](sidebars.js) 根据目录自动生成。增加指南时直接添加带一级标题的 `.md` 文件。新分类可在目录里放 `_category_.json`，用 `label` 和 `position` 指定中文名称和顺序。
+- 在 Markdown 顶部用 `slug` 固定已经公开的网址。移动文件时保持该值，更新所有引用它的相对链接。可用 `sidebar_label` 和 `sidebar_position` 调整标题和顺序。普通指南无需修改站点配置。
+- 根目录等其他位置的公开入口在 [site.json](site.json) 的 `external` 中指定。它们与原文共用一份内容。新增此类入口时核对 [Docs Sync](../.github/workflows/docs-sync.yml) 的触发路径。
+- `docs/` 内的 Markdown 默认公开。以点或下划线开头的文件及目录、`AGENTS.md` 和 `CLAUDE.md` 不参与收录。临时材料放在被忽略的 `.tmp/`，敏感信息不得入库。
+
+以下是一篇指南的文件头示例，`slug` 从站点根路径开始。
+
+```yaml
+---
+slug: /example
+sidebar_label: 示例指南
+sidebar_position: 3
+---
+```
+
+新增或删除文件后重新启动开发服务器。提交前运行 `corepack pnpm build`，[产物检查](scripts/check-site.mjs) 会核对公开页面、侧边栏、搜索索引、旧页面、锚点和站点互链。
 
 ## 发布
 
