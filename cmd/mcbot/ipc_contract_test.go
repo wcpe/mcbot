@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -51,7 +50,7 @@ func runIPCTranscript(t *testing.T, input string) []ipcclient.Event {
 	}
 
 	var events []ipcclient.Event
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
+	scanner := ipcclient.NewEventScanner(strings.NewReader(string(data)))
 	for scanner.Scan() {
 		var event ipcclient.Event
 		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {

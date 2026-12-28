@@ -4,7 +4,7 @@
 package ipcclient
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,24 +12,29 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Client 一个 mcbot IPC 子进程的控制端。
 type Client struct {
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	mu        sync.Mutex
-	events    chan Event
-	closing   chan struct{}
-	done      chan struct{}
-	closeOnce sync.Once
-	waitErr   error
-	closeErr  error
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	mu         sync.Mutex
+	events     chan Event
+	closing    chan struct{}
+	done       chan struct{}
+	closeOnce  sync.Once
+	waitErr    error
+	closeErr   error
+	diagnostic ipcDiagnostic
 }
 
 // Spawn 启动 mcbot 二进制进入 IPC 模式。
 func Spawn(binaryPath string) (*Client, error) {
-	cmd := exec.Command(binaryPath, "-ipc")
+	return startClient(exec.Command(binaryPath, "-ipc"))
+}
+
+func startClient(cmd *exec.Cmd) (*Client, error) {
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -39,53 +44,58 @@ func Spawn(binaryPath string) (*Client, error) {
 		_ = stdin.Close()
 		return nil, err
 	}
+	c := &Client{cmd: cmd, stdin: stdin, events: make(chan Event, MaxBufferedEvents), closing: make(chan struct{}), done: make(chan struct{})}
+	cmd.Stderr = &c.diagnostic
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
 		_ = stdout.Close()
 		return nil, fmt.Errorf("启动 mcbot 失败: %w", err)
 	}
-	c := &Client{cmd: cmd, stdin: stdin, events: make(chan Event, 256), closing: make(chan struct{}), done: make(chan struct{})}
 	go c.readLoop(stdout)
 	return c, nil
 }
 
 func (c *Client) readLoop(stdout io.ReadCloser) {
 	var readErr error
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 65536), 65536)
+	var budget eventBudget
+	sc := NewEventScanner(stdout)
 	for sc.Scan() {
+		if readErr != nil {
+			// 已经明确报告失败，继续排空管道，给子进程机会正常处理 quit 和回收连接。
+			continue
+		}
 		var ev Event
-		if err := json.Unmarshal(sc.Bytes(), &ev); err == nil {
-			select {
-			case c.events <- ev:
-				continue
-			default:
-			}
-			// Close 不能等待一个已经停止读取事件的调用者。仅在关闭且队列已满时放弃交付并显式报错。
-			select {
-			case c.events <- ev:
-			case <-c.closing:
-				if readErr == nil {
-					readErr = errors.New("IPC 关闭时事件队列已满，部分事件未交付")
-				}
-			}
+		line := sc.Bytes()
+		if !utf8.Valid(line) || json.Unmarshal(line, &ev) != nil || ev.Event == "" {
+			readErr = ErrInvalidEvent
+		} else {
+			readErr = budget.deliver(c, ev, len(line))
+		}
+		if readErr != nil {
+			// Close 等待 readLoop 完成，不能在本协程中同步调用。
+			go c.Close()
 		}
 	}
 	if sc.Err() != nil {
-		readErr = fmt.Errorf("IPC 事件读取失败: %w", sc.Err())
+		if readErr == nil {
+			readErr = fmt.Errorf("IPC 事件读取失败: %w", sc.Err())
+			go c.Close()
+		}
 		_ = stdout.Close()
-		_ = c.stdin.Close()
 	}
 	close(c.events)
 	// StdoutPipe 必须读到末尾后再 Wait，否则末行和最后的动作终态可能被截断。
 	c.waitErr = c.cmd.Wait()
+	if c.waitErr != nil && c.diagnostic.code != "" {
+		c.waitErr = fmt.Errorf("IPC %s: %w", c.diagnostic.code, c.waitErr)
+	}
 	if readErr != nil {
 		c.waitErr = errors.Join(readErr, c.waitErr)
 	}
 	close(c.done)
 }
 
-// Events 事件流通道。
+// Events 返回有界事件流。消费端应持续读取，通道关闭后用 Close 核对交付结果。
 func (c *Client) Events() <-chan Event { return c.events }
 
 // Send 发命令（任意 json 结构——契约见 mcbot ipc.go）。
@@ -107,8 +117,40 @@ func (c *Client) sendLine(data []byte) error {
 		return io.ErrClosedPipe
 	default:
 	}
-	_, err := c.stdin.Write(append(data, '\n'))
+	if len(data) > MaxCommandBytes {
+		return ErrFrameTooLarge
+	}
+	n, err := c.stdin.Write(append(data, '\n'))
+	if err == nil && n != len(data)+1 {
+		return io.ErrShortWrite
+	}
 	return err
+}
+
+// 只保留进程自己的固定分类，避免向 SDK 调用者回显 stderr 中的环境和私有内容。
+type ipcDiagnostic struct {
+	prefix [32]byte
+	n      int
+	code   string
+}
+
+func (d *ipcDiagnostic) Write(data []byte) (int, error) {
+	size := len(data)
+	for len(data) > 0 {
+		line, rest, complete := bytes.Cut(data, []byte{'\n'})
+		d.n += copy(d.prefix[d.n:], line)
+		if !complete {
+			break
+		}
+		word, _, _ := bytes.Cut(d.prefix[:d.n], []byte{' '})
+		switch string(word) {
+		case "input_error", "output_error", "output_timeout", "output_overflow", "output_frame_too_large", "shutdown_timeout":
+			d.code = string(word)
+		}
+		d.n = 0
+		data = rest
+	}
+	return size, nil
 }
 
 // SpawnBot 便捷：spawn 一个 bot。

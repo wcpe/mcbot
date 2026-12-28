@@ -49,6 +49,11 @@ type ipcSession struct {
 }
 
 func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
+	subscription := c.Cmd == "subscribe" || c.Cmd == "unsubscribe"
+	if !subscription && (c.SubscriptionID != "" || c.Category != "" || c.Generation != 0) {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
+			ErrorCode: "ipc_invalid_field", Error: "订阅字段仅适用于 subscribe 和 unsubscribe"}
+	}
 	if c.RequiredActions != nil && c.Cmd != "capabilities" {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
 			ErrorCode: "ipc_invalid_field", Error: "required_actions 仅适用于 capabilities"}
@@ -56,7 +61,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	if c.Cmd == "negotiate" {
 		return nil
 	}
-	if s.negotiatedVersion == 0 && (c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
+	if s.negotiatedVersion == 0 && (subscription || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
 		return &ipcEvent{
 			Event:     "protocol_error",
 			RequestID: c.RequestID,
@@ -71,6 +76,10 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 			ErrorCode: "ipc_version_mismatch",
 			Error:     "命令中的 IPC 版本与已协商版本不符",
 		}
+	}
+	if subscription && !validSubscription(c) {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
+			ErrorCode: "ipc_invalid_field", Error: "请检查机器人、请求标识、订阅标识和事件类别"}
 	}
 	return nil
 }
@@ -111,6 +120,7 @@ type ipcBot struct {
 	done       chan struct{}
 	generation uint64
 	actions    *ipcActionRegistry
+	observers  ipcObservers
 
 	// 注册表保证唯一终态，额外的锁保证定时器发布、事件写出与断线按相同次序发生。
 	mu       sync.Mutex
@@ -154,6 +164,7 @@ func (x *ipcBot) serve(ev ipcEvent) {
 	x.mu.Lock()
 	expected := x.stopping || x.process.ctx.Err() != nil
 	x.stopping = true
+	x.detachObservers()
 	x.cancelPending(ipcActionErrorConnectionEnded, "机器人连接已结束")
 	x.mu.Unlock()
 
@@ -222,12 +233,24 @@ func (x *ipcBot) startAsyncAction(c ipcCommand, actions ipcActionSet) error {
 		cancel()
 		return err
 	}
-	if c.TimeoutMS > 0 {
-		action.timer = time.AfterFunc(time.Duration(c.TimeoutMS)*time.Millisecond, func() {
+	x.emitAction(action, ipcclient.IPCActionStatusAccepted, false, nil, "")
+	// 等待受理回执入队也占用动作预算。输出失败或超时后不再启动有副作用的动作。
+	if x.process.ctx.Err() != nil {
+		cancel()
+		x.completeLocked(action.requestID, ipcclient.IPCActionStatusCancelled, &ipcActionError{code: ipcActionErrorConnectionEnded, message: "进程正在退出"}, "")
+		return nil
+	}
+	if !action.deadline.IsZero() {
+		remaining := time.Until(action.deadline)
+		if remaining <= 0 {
+			cancel()
+			x.completeLocked(action.requestID, ipcclient.IPCActionStatusTimeout, &ipcActionError{code: ipcActionErrorTimeout, message: "动作执行超时"}, "")
+			return nil
+		}
+		action.timer = time.AfterFunc(remaining, func() {
 			x.timeoutActions(time.Now())
 		})
 	}
-	x.emitAction(action, ipcclient.IPCActionStatusAccepted, false, nil, "")
 	x.workers.Add(1)
 	go func() {
 		defer x.workers.Done()

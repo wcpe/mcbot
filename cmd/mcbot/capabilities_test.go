@@ -45,8 +45,14 @@ func TestRunCapabilitiesOffline(t *testing.T) {
 				!slices.Equal(caps.IPCSpawnProfiles, []string{"vanilla"}) || len(caps.WorkerFeatures) == 0 {
 				t.Fatalf("画像或 Worker 作用域错误 %+v", caps)
 			}
-			if strings.Join(caps.Events, ",") != "action,action_error,behavior_changed,capabilities,connect_failed,connected,disconnected,exiting,negotiated,pong,protocol_error,ready" {
+			if strings.Join(caps.Events, ",") != "action,action_error,behavior_changed,capabilities,connect_failed,connected,disconnected,exiting,negotiated,pong,protocol_error,ready,subscribed,telemetry,unsubscribed" {
 				t.Fatalf("事件清单错误 %v", caps.Events)
+			}
+			stream := caps.EventStream
+			if stream == nil || !slices.Equal(stream.Categories, []string{"block_change", "position_correction"}) ||
+				stream.MaxCommandBytes != 1<<20 || stream.MaxEventBytes != 2<<20 || stream.MaxControlFrames != 128 ||
+				stream.MaxControlBytes != 4<<20 || stream.MaxSubscriptions != 4096 || stream.MaxSubscriptionsPerBot != 8 || stream.MaxSubscriptionIDBytes != 128 {
+				t.Fatalf("事件类别或帧与队列上限错误 %+v", stream)
 			}
 			var names []string
 			for _, a := range caps.Actions {

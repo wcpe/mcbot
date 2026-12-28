@@ -202,7 +202,8 @@ func TestProcessExitContract(t *testing.T) {
 	})
 	t.Run("input-error", func(t *testing.T) {
 		p := startProcessProbe(t, bin, "-ipc")
-		p.send(strings.Repeat("x", 1<<20))
+		// 约定上限只计 JSON 字节，行尾不再占用配额。
+		p.send(strings.Repeat("x", (1<<20)+1))
 		p.wait(1, "input_error")
 		events := p.events()
 		if eventNames(events) != "ready,action_error,exiting" || !events[1].Fatal || events[1].ErrorCode != "input_error" || events[2].Reason != "input_error" || !events[2].Fatal {

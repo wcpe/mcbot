@@ -31,4 +31,6 @@ type Capabilities struct {
 	WorkerFeatures         []string           `json:"worker_features"`
 	Actions                []CapabilityAction `json:"actions"`
 	Events                 []string           `json:"events"`
+	// EventStream 给出普通 IPC 的可订阅类别和输出预算。旧版进程不返回该字段。
+	EventStream *EventStream `json:"event_stream,omitempty"`
 }
