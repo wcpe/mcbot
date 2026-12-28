@@ -1,0 +1,40 @@
+:root {
+  --ifm-color-primary: #4f46c8;
+  --ifm-color-primary-dark: #473fb4;
+  --ifm-color-primary-darker: #433caa;
+  --ifm-color-primary-darkest: #37318c;
+  --ifm-color-primary-light: #6159ce;
+  --ifm-color-primary-lighter: #6961d0;
+  --ifm-color-primary-lightest: #847dd8;
+  --ifm-font-family-base: system-ui, "Microsoft YaHei", sans-serif;
+  --ifm-line-height-base: 1.75;
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #afaaff;
+}
+
+.project-kind {
+  color: var(--ifm-color-primary);
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.markdown h1 {
+  font-size: 2.35rem;
+  overflow-wrap: anywhere;
+}
+
+.markdown h2 {
+  font-size: 1.65rem;
+}
+
+.markdown table {
+  font-size: 0.94rem;
+}
+
+@media (max-width: 576px) {
+  .markdown h1 {
+    font-size: 1.85rem;
+  }
+}

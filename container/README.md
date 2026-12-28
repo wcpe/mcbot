@@ -1,10 +1,10 @@
 # mcbot Linux 容器
 
-提供本地 OCI 归档与 CI 验证。启用[手动 GHCR 发布](../docs/trusted-publishing.md#github-发布身份与可见性)后，镜像名为 `ghcr.io/wcpe/mcbot:X.Y.Z`。版本标签对应 CLI 的 `vX.Y.Z`。服务管理和流水线用 `ghcr.io/wcpe/mcbot@sha256:…` 固定多架构索引，回退时改回上次验证过的摘要。
+提供本地 OCI 归档与 CI 验证。启用[手动 GHCR 发布](../docs/releases/trusted-publishing.md#github-发布身份与可见性)后，镜像名为 `ghcr.io/wcpe/mcbot:X.Y.Z`。版本标签对应 CLI 的 `vX.Y.Z`。服务管理和流水线用 `ghcr.io/wcpe/mcbot@sha256:…` 固定多架构索引，回退时改回上次验证过的摘要。
 
 ## 构建一次
 
-在仓库根目录准备[完整发行目录](../docs/distribution.md#从源码构建)。需要本机 Linux Docker、Buildx、Bash、GNU coreutils、tar、jq 和项目要求的 Go 工具链。使用支持多架构导入的 [containerd 镜像存储](https://docs.docker.com/engine/storage/containerd/)，CI 选用 Docker 29.7.2。输出目录必须尚不存在。
+在仓库根目录准备[完整发行目录](../docs/releases/distribution.md#从源码构建)。需要本机 Linux Docker、Buildx、Bash、GNU coreutils、tar、jq 和项目要求的 Go 工具链。使用支持多架构导入的 [containerd 镜像存储](https://docs.docker.com/engine/storage/containerd/)，CI 选用 Docker 29.7.2。输出目录必须尚不存在。
 
 ```bash
 bash container/build.sh dist .tmp/mcbot-image v0.0.0 "$(git rev-parse HEAD)"
@@ -45,7 +45,7 @@ printf '%s\n' '{"cmd":"ping"}' '{"cmd":"quit"}' |
 
 ## GHCR 启用后的复验
 
-普通 CI 只读。发布工作流用 ORAS 按原索引摘要复制两个架构。构建阶段固定时间，GitHub 另为索引签发[来源证明和物料清单](../docs/trusted-publishing.md#核验-github-来源和物料)。镜像的 `org.opencontainers.image.source` 指向 `wcpe/mcbot`。正式启用时按 [GitHub 容器注册表权限](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)核对已有包的归属与仓库写权限。仅专用发布作业使用关联仓库的 `GITHUB_TOKEN` 和 `contents: read`、`packages: write`。公开镜像可匿名拉取，私有镜像需另有读取权限。
+普通 CI 只读。发布工作流用 ORAS 按原索引摘要复制两个架构。构建阶段固定时间，GitHub 另为索引签发[来源证明和物料清单](../docs/releases/trusted-publishing.md#核验-github-来源和物料)。镜像的 `org.opencontainers.image.source` 指向 `wcpe/mcbot`。正式启用时按 [GitHub 容器注册表权限](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)核对已有包的归属与仓库写权限。仅专用发布作业使用关联仓库的 `GITHUB_TOKEN` 和 `contents: read`、`packages: write`。公开镜像可匿名拉取，私有镜像需另有读取权限。
 
 在干净的原生运行器上准备已核验的对应发行文件。`digest` 须取自正式发布记录。在两个 Linux 平台分别执行以下命令，逐一保留平台、索引摘要、版本、修订和信号耗时。只有从注册表实际拉取并通过的结果才能记为发布后验证。
 

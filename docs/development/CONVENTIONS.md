@@ -1,3 +1,9 @@
+---
+slug: /conventions
+sidebar_label: 编码规范
+sidebar_position: 2
+---
+
 # 编码与协作规范
 
 ## 提交信息
