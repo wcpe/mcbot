@@ -21,7 +21,7 @@ corepack pnpm serve --host 127.0.0.1 --no-open
 - [侧边栏](sidebars.js) 根据目录自动生成。增加指南时直接添加带一级标题的 `.md` 文件。新分类可在目录里放 `_category_.json`，用 `label` 和 `position` 指定中文名称和顺序。
 - 在 Markdown 顶部用 `slug` 固定已经公开的网址。移动文件时保持该值，更新所有引用它的相对链接。可用 `sidebar_label` 和 `sidebar_position` 调整标题和顺序。普通指南无需修改站点配置。
 - 根目录等其他位置的公开入口在 [site.json](site.json) 的 `external` 中指定。它们与原文共用一份内容。新增此类入口时核对 [Docs Sync](../.github/workflows/docs-sync.yml) 的触发路径。
-- `docs/` 内的 Markdown 默认公开。以点或下划线开头的文件及目录、`AGENTS.md` 和 `CLAUDE.md` 不参与收录。临时材料放在被忽略的 `.tmp/`，敏感信息不得入库。
+- `docs/` 内的 Markdown 默认公开。[旧版 npm 的 GitHub 入口](../docs/distribution.md)仅用于兼容历史链接，网站只收录[完整发行指南](../docs/releases/distribution.md)。以点或下划线开头的文件及目录、`AGENTS.md` 和 `CLAUDE.md` 不参与收录。临时材料放在被忽略的 `.tmp/`，敏感信息不得入库。
 
 以下是一篇指南的文件头示例，`slug` 从站点根路径开始。
 

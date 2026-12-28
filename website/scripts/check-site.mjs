@@ -46,6 +46,18 @@ assert.deepEqual(new Set(links), new Set(anchors.keys()), '侧边栏未覆盖全
 assert.equal(links.length, anchors.size, '侧边栏出现重复页面')
 assert(anchors.get('/').has(site.jump), '首页快速上手锚点不存在')
 
+// 旧版 npm README 直接指向 GitHub 文件，新版使用不随仓库目录变化的站点地址。
+const entry = read('../docs/distribution.md')
+const packagesURL = home + '/distribution#github-packages'
+assert.match(entry, /^## GitHub Packages\s*$/m, '旧版 npm 入口缺少 GitHub Packages 标题')
+assert(entry.includes('](releases/distribution.md#github-packages)'), '旧版 npm 入口缺少仓库指南链接')
+assert(!published.has('docs/distribution.md'), '兼容入口不应重复收录')
+assert(published.has('docs/releases/distribution.md'), '缺少完整发行指南')
+assert(anchors.get('/distribution').has('github-packages'), '发行指南缺少 GitHub Packages 小节')
+for (const text of [entry, read('../npm/README.md')]) {
+  assert(text.includes('](' + packagesURL + ')'), 'npm 安装说明缺少稳定的站点链接')
+}
+
 // 断链检查不会涵盖搜索插件异步生成的索引，单独检查每条记录的页面和锚点。
 const indexes = JSON.parse(read('build/search-index.json'))
 const indexed = new Set(indexes[0].documents.map(doc => doc.u))

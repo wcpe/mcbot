@@ -9,6 +9,8 @@ function guides(dir) {
   return fs.readdirSync(path.join(root, dir), {withFileTypes: true}).flatMap(entry => {
     if (/^[._]/.test(entry.name) || /^(AGENTS|CLAUDE)\.md$/i.test(entry.name)) return []
     const source = dir + '/' + entry.name
+    // 已发布的 npm 包仍指向此 GitHub 入口，文档站只收录迁移后的完整指南。
+    if (source === 'docs/distribution.md') return []
     if (entry.isDirectory()) return guides(source)
     return entry.isFile() && source.endsWith('.md') ? [source] : []
   })
