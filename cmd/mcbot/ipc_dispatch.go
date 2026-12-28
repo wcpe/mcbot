@@ -85,7 +85,7 @@ var ipcActions = ipcActionSet{
 	}},
 	bot.ActionMoveTo: {"position_look", func(c ipcCall) error {
 		radius := c.Radius
-		if radius <= 0 {
+		if radius == 0 {
 			radius = .6
 		}
 		return c.execute(bot.ActionRequest{X: c.X, Y: c.Y, Z: c.Z, Radius: radius})

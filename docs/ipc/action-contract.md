@@ -26,7 +26,7 @@ sidebar_position: 2
 | 共用动作 | Go 能力 | 普通 IPC | Worker `run-script` | 场景 `bot_op` | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `move` | `SendPosition` | `move` | `move` 继续表示走向目标，保持旧消息语义 | `move` | 旧 IPC 与旧 Worker 的同名动作历史语义不同，继续兼容 |
-| `move_to` | `WalkToward` | `move_to` | `move_to` | `move_to` | 新入口统一使用走向目标语义，实际位置仍由物理循环发送 |
+| `move_to` | `WalkToward` | `move_to` | `move_to` | `move_to` | IPC、Worker 与场景中省略半径或填 0 时使用 0.6，负值返回 `ACTION_INVALID_ARGUMENT`。实际位置由物理循环发送 |
 | `look_move` | `SendPositionLook` | `look_move` | 支持带 `pos` 的脚本步骤 | `look_move` | 坐标和俯仰角共用有限值检查 |
 | `look` | `Look` | `look` | `look` | `look` | 俯仰角范围为 -90 到 90 |
 | `use_item` | `UseHand` | `use_item` | `use_item` | `use_item` | 手为 0 或 1 |
