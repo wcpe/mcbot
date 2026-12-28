@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { checkLock, oidcEnvironment, publishArgs, readPackage } from '../client.mjs';
 import {
-  RegistryPending, checkAudit, checkIdentity, checkStatement, checkVersion, githubRegistry, main, reconcile, registry, source,
+  RegistryPending, checkAudit, checkIdentity, checkStatement, checkVersion, checkWorkflow, githubRegistry, main, reconcile, registry, source,
 } from '../publishing.mjs';
 
 const sha = 'a'.repeat(40);
@@ -303,6 +303,10 @@ test('仅 GitHub 托管的指定工作流可申请 OIDC，不继承开发机配�
     ACTIONS_ID_TOKEN_REQUEST_URL: 'https://example.invalid',
   };
   checkIdentity(env, sha);
+  checkWorkflow(env, sha, 'resume', 'github');
+  assert.throws(() => checkWorkflow({ ...env, GITHUB_SHA: 'b'.repeat(40) }, sha));
+  checkWorkflow({ ...env, GITHUB_SHA: 'b'.repeat(40) }, sha, 'resume', 'github');
+  assert.throws(() => checkWorkflow({ ...env, GITHUB_SHA: 'b'.repeat(40) }, sha, 'resume', 'npm'));
   for (const key of Object.keys(env)) assert.throws(() => checkIdentity({ ...env, [key]: '' }, sha));
   for (const key of ['NPM_TOKEN', 'NODE_AUTH_TOKEN', 'NPM_ID_TOKEN']) {
     assert.throws(() => checkIdentity({ ...env, [key]: 'fixture' }, sha));

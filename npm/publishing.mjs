@@ -18,11 +18,13 @@ export function requireMatch(value, message) {
   if (!value) throw new ChannelError(message);
 }
 
-export function checkWorkflow(env, revision) {
+export function checkWorkflow(env, revision, mode = 'publish', channel = '') {
+  const historicalPackageResume = mode === 'resume' && channel === 'github';
   requireMatch(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' &&
     env.GITHUB_SERVER_URL === 'https://github.com' && env.GITHUB_REPOSITORY === 'wcpe/mcbot' &&
     env.GITHUB_WORKFLOW_REF === `wcpe/mcbot/${workflow}@${ref}` && env.GITHUB_REF === ref &&
-    env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_SHA === revision,
+    env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+    (env.GITHUB_SHA === revision || historicalPackageResume),
   '仅允许源仓库 main 的手动工作流在托管运行器发布当前提交');
 }
 
