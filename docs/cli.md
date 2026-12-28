@@ -89,7 +89,18 @@ mcbot -protocol 1.21.1 -count 6 -shard-count 2 -shard-index 1 -ramp 1
 
 `-modsim` 选择的是客户端画像，不会改变协议号或安装模组。普通 Bukkit/Paper/Folia 不发加载器握手时，三种画像均可在 play 阶段宣告 `minecraft:brand` 和对应通道。763 直接进入 play。764 起 Fabric（配置通道时）和 NeoForge 还会在 configuration 阶段注册通道。仅在收到服务端相应请求时才进行专属协商。`-mods`、`-modchannels` 需配合 `-modsim` 使用。
 
-直连 CLI 接受数字协议号或精确游戏版本，不自动猜测目标版本。参数或画像无效返回退出码 2，连接失败或意外掉线返回 1，正常结束返回 0。
+直连 CLI 接受数字协议号或精确游戏版本。地址需带主机和有效端口。错误诊断写入标准错误，父进程可用下表区分失败阶段。
+
+## 退出码
+
+| 退出码 | 条件 | 处理方式 |
+| --- | --- | --- |
+| 0 | 查询成功、直连按计划结束、普通 IPC 的 `quit` 或 EOF、JSON Worker 的 EOF | 另行核对各 Bot 的事件和服务端结果 |
+| 1 | 直连出现连接失败、超时或意外断线，控制管道失败，或 Worker 无法启动 | 核对 `CONNECT_FAILED`、`CONNECT_TIMEOUT`、`CONNECT_ENDED`、`input_error`、`output_error`、`shutdown_timeout`、`WORKER_LISTEN_FAILED` 或 `WORKER_SERVE_FAILED` |
+| 2 | 参数缺失或配置无效，包括不支持的协议和离线能力预检失败 | 按 `CLI_INVALID_ARGUMENT`、`game_protocol_unsupported` 或预检错误码修正输入，再启动 |
+| 130 / 143 | 进程收到可捕获的中断 / 终止信号 | Unix 上分别对应 SIGINT 和 SIGTERM。Windows 强制结束进程时无法保证有收尾事件 |
+
+直连模式会等其余 Bot 结束后汇总退出码。普通 IPC 和 Worker 允许独立管理多个 Bot，某个连接失败或动作被拒绝时进程继续运行。普通 IPC 的最后一行、请求关联和关闭时限见[错误与退出](ipc.md#错误与退出)。
 
 ## 在线认证
 

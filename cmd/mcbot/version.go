@@ -109,7 +109,7 @@ func isVersionArg(arg string) bool {
 func runVersion(args []string, out, errOut io.Writer) int {
 	asJSON := len(args) == 1 && args[0] == "--json"
 	if len(args) != 0 && !asJSON {
-		fmt.Fprintln(errOut, "用法：mcbot version [--json] 或 mcbot --version [--json]")
+		fmt.Fprintln(errOut, "CLI_INVALID_ARGUMENT 用法：mcbot version [--json] 或 mcbot --version [--json]")
 		return 2
 	}
 	info, _ := debug.ReadBuildInfo()
@@ -127,7 +127,7 @@ func runVersion(args []string, out, errOut io.Writer) int {
 			v.IPC.Transport, v.IPC.Version, v.IPC.WorkerVersion, strings.Join(v.IPC.WorkerTransports, ", "), strings.Join(v.IPC.WorkerFeatures, ", "))
 	}
 	if err != nil {
-		fmt.Fprintln(errOut, "输出版本信息失败")
+		fmt.Fprintln(errOut, "output_error 输出版本信息失败")
 		return 1
 	}
 	return 0

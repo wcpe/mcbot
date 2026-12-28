@@ -125,7 +125,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 {"cmd":"spawn","request_id":"spawn-1","ipc_version":1,"id":"b1","addr":"127.0.0.1:25565","game_protocol":767,"username":"bot1"}
 ```
 
-连接成功事件包含 `id` 和 `game_protocol`。连接失败事件包含 `error`，可能同时包含 `error_code`。连接断开事件包含 `reason`。
+连接成功事件包含 `id`、`game_protocol` 和 `generation`。连接失败事件包含 `error` 和 `error_code`。断线事件沿用创建连接时的 `request_id` 和 `generation`，通过 `reason` 说明原因。主动 `disconnect` 和进程正常收尾不附带断线错误码。
 
 ## 异步动作
 
@@ -157,11 +157,40 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 ## 错误与退出
 
-协议错误使用 `protocol_error`。当前稳定错误码包括 `ipc_version_unsupported`、`ipc_negotiation_required`、`ipc_version_mismatch` 和 `invalid_json`。动作失败使用 `action_error`，其中 `error_code` 可为 `ACTION_UNSUPPORTED`、`ACTION_INVALID_ARGUMENT`、`ACTION_NOT_CONNECTED`、`ACTION_EXECUTION_FAILED`、`DUPLICATE_REQUEST_ID` 或 `ACTION_REQUEST_ID_REQUIRED`。异步取消还会使用 `ACTION_REQUEST_NOT_FOUND`、`ACTION_CANCELLED`、`ACTION_TIMEOUT` 和 `ACTION_CONNECTION_ENDED`。旧客户端可以继续按事件名称处理。
+### 判断影响范围
 
-`quit` 会在关闭前输出 `exiting`，其中 `reason` 为 `quit`。输入管道正常结束时输出 `exiting`，其中 `reason` 为 `eof`。发生输入读取失败时输出 `action_error` 和 `input_error`，然后结束进程。请求标识只表示控制请求的关联关系，不代表服务端业务动作已经成功。
+以下收尾和分类规则适用于当前开发版。对接 v0.26.0 及更早版本时，父进程仍需处理没有错误码的连接事件、`exiting` 后出现的断线事件，以及输入错误后进程返回 0 的情况。
 
-当前版本不会把网络写入成功解释为服务端业务成功，也不会自动重试带副作用的动作。
+优先按 `event`、`error_code` 和 `request_id` 处理。错误文本只给人阅读。合法 JSON 的其他字段类型有误时仍会带回可解析的字符串请求标识。无法解析整行时可能没有标识。请勿在 Bot 或请求标识里放入地址、账号、令牌等私有信息。
+
+| 事件 | 错误码与处理方式 |
+| --- | --- |
+| `protocol_error` | `ipc_version_unsupported`、`ipc_negotiation_required`、`ipc_version_mismatch`、`ipc_invalid_field`、`game_protocol_unsupported`、`game_protocol_mismatch`。修正协议或字段，进程继续运行 |
+| `connect_failed` | `INVALID_CONFIG`、`DUPLICATE_ID`、`game_protocol_unsupported` 需修正输入。`CONNECT_FAILED` 表示拨号、登录或配置协商失败，`CONNECT_TIMEOUT` 表示超时，`CONNECT_CANCELLED` 表示收尾中取消登录 |
+| `disconnected` | `CONNECT_ENDED` 表示连接意外中断。先核实踢出或断线原因，再决定是否重连 |
+| `action_error` | `invalid_json` 表示单行格式或字段类型错误。`COMMAND_CANCELLED` 表示进程退出时此命令仍在队列中，尚未执行。动作准入失败见[共用错误分类](action-contract.md#共用错误分类)，另有 `DUPLICATE_REQUEST_ID` 和 `ACTION_REQUEST_ID_REQUIRED`。`fatal: true` 表示需要停止使用该进程 |
+| `action` 终态 | 除共用错误码外，可能出现 `ACTION_REQUEST_NOT_FOUND`、`ACTION_CANCELLED`、`ACTION_TIMEOUT` 和 `ACTION_CONNECTION_ENDED`。按请求与连接代次结束等待 |
+
+`fatal` 和 `retryable` 省略时均视为 false。拨号失败、连接超时、`ipc_busy`、`ACTION_NOT_CONNECTED` 和 `ACTION_NOT_READY` 会提示 `retryable: true`。应先等待网络恢复、队列腾出空间、连接完成或动作条件满足，再用新请求标识尝试。超时或断线时动作可能已经发出，自动重放可能造成重复操作。
+
+```jsonl
+{"event":"connect_failed","id":"b1","request_id":"spawn-1","game_protocol":767,"error_code":"CONNECT_FAILED","error":"无法连接服务器","retryable":true}
+{"event":"action_error","request_id":"move-1","error_code":"invalid_json","error":"命令必须是字段类型正确的 UTF-8 JSON 对象"}
+```
+
+### 结束进程
+
+1. 父进程停止发送新命令，发送合法 `quit` 或关闭标准输入，并继续读取标准输出。程序给前序同步命令最多 1 秒完成，随后取消仍在阻塞的登录或同步动作。SIGINT、SIGTERM 直接开始收尾。
+2. 程序取消未完成的异步动作，回收各 Bot 的连接与行为。每个已受理动作最多交付一个终态。同一连接的未完成动作先收到 `ACTION_CONNECTION_ENDED`，随后才是 `disconnected`。
+3. 标准输出可写时，`exiting` 是最后一行。`reason` 为 `quit`、`eof`、`sigint`、`sigterm` 或 `input_error`。只有 `quit` 可以带回退出命令的请求标识。开始清理后最多等待 3 秒，超时写出 `shutdown_timeout` 并以非零状态结束。
+
+批量发送时应限制在途命令数，尤其要等 `spawn` 应答再向该 Bot 发送操作。输入端最多预读 32 条排队命令。队列满且连续 1 秒无法入队时，后续未入队命令收到 `action_error` 和错误码 `ipc_busy`，直至有空位。这些请求尚未执行，拒绝通知可以先于队列中的响应返回。父进程应按 `request_id` 关联。合法 `quit` 和 EOF 仍会被读取。退出时已入队的探活和校验结果会按序交付，未启动的操作收到 `COMMAND_CANCELLED`。
+
+输入读取失败或单行触及扫描上限时，进程通过带 `fatal: true` 的 `action_error` 报告 `input_error`，随后清理并返回 1。输出管道断开或满载时连拒绝通知也无法在 1 秒内写出，父进程可能收不到最后一行，应同时读取标准错误并等待[进程退出码](cli.md#退出码)。控制进程退出码不代替服务端验收结论。
+
+Go 客户端可并发或重复调用 `Client.Close()`，各调用者获得同一结果。关闭时仍应消费 `Events()`。关闭期间队列已满导致无法交付事件时，`Close` 会报错。超过 5 秒仍不退出时，客户端终止子进程并报告超时。关闭后发送返回 `io.ErrClosedPipe`。
+
+JianManager JSON Worker 的 `bot-error` 通过 `requestId` 和 `errorCode` 关联命令失败。gRPC Worker 保留现有消息类型。连接失败在 Worker 状态中以 `CONNECT_FAILED`、`CONNECT_TIMEOUT` 或 `CONNECT_ENDED` 表达。JSON Worker 通过 EOF 结束，不发送普通 IPC 的 `exiting`。父进程应持续读取输出。如果后续输入无法交给 Worker 处理，且同一次输出持续阻塞超过 1 秒，进程会启动限时清理并返回 1。
 
 ## 最小回放
 

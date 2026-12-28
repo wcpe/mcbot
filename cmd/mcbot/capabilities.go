@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -19,6 +20,7 @@ const ipcActionNotReady = "ACTION_NOT_READY"
 
 func newIPCSession() *ipcSession {
 	return &ipcSession{
+		ctx:        context.Background(),
 		registry:   version.NewRegistry(),
 		byProtocol: make(map[int32]ipcActionSet),
 	}
@@ -161,15 +163,15 @@ func runCapabilities(args []string, out, errOut io.Writer) int {
 			flags.Usage()
 			return 0
 		}
-		fmt.Fprintln(errOut, "capabilities 参数无效，请使用 --help 查看用法")
+		fmt.Fprintln(errOut, "CLI_INVALID_ARGUMENT capabilities 参数无效，请使用 --help 查看用法")
 		return 2
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintln(errOut, "capabilities 不接受位置参数")
+		fmt.Fprintln(errOut, "CLI_INVALID_ARGUMENT capabilities 不接受位置参数")
 		return 2
 	}
 	if i := slices.Index(required, ""); i >= 0 {
-		fmt.Fprintf(errOut, "required_actions[%d] 必需动作名不能为空\n", i)
+		fmt.Fprintf(errOut, "CLI_INVALID_ARGUMENT required_actions[%d] 必需动作名不能为空\n", i)
 		return 2
 	}
 	protocol, ok := version.Resolve(*protocolArg)
@@ -203,7 +205,7 @@ func runCapabilities(args []string, out, errOut io.Writer) int {
 			strings.Join(caps.IPCSpawnProfiles, ", "), strings.Join(caps.WorkerFeatures, ", "))
 	}
 	if err != nil {
-		fmt.Fprintln(errOut, "输出能力信息失败")
+		fmt.Fprintln(errOut, "output_error 输出能力信息失败")
 		return 1
 	}
 	return 0

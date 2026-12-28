@@ -43,22 +43,13 @@ func (rt *jmRuntime) handleJSON(sink jsonEventSink, cmd string, raw json.RawMess
 	switch cmd {
 	case "set-behavior":
 		if err := rt.setBehavior(c.BotID, c.Behavior, c.Target, c.Config); err != nil {
-			rt.emitBotErrorFor(err, c.BotID)
-			return nil
+			return err
 		}
 		sink.BotEvent(c.BotID, "behavior-changed", map[string]any{"behavior": c.Behavior, "target": c.Target})
 	case "run-script":
-		if err := rt.runScript(c.ScriptID, c.BotIDs, c.Steps); err != nil {
-			rt.emitBotErrorFor(err, "")
-			return nil
-		}
-		return nil
+		return rt.runScript(c.ScriptID, c.BotIDs, c.Steps)
 	case "stop-script":
-		if err := rt.stopScript(c.ScriptID); err != nil {
-			rt.emitBotErrorFor(err, "")
-			return nil
-		}
-		return nil
+		return rt.stopScript(c.ScriptID)
 	case "signal-actions":
 		receipts := rt.signalBatch(c.Signals)
 		sink.emit(map[string]any{"evt": "signal-result", "requestId": c.RequestID, "signalResults": receipts})

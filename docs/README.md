@@ -6,7 +6,7 @@
 - [安装指南](installation.md) 选择 Release、Go、npm 或 GitHub Packages，并完成校验、升级和回退
 - [命令行参考](cli.md) 查看版本字段、参数表、画像、认证和分片用法
 - [发行指南](distribution.md) 了解五平台程序、npm 包、清单和离线验收
-- [普通 JSON IPC](ipc.md) 了解版本协商、请求关联、异步动作和退出事件
+- [普通 JSON IPC](ipc.md) 了解版本协商、请求关联、异步动作、错误分类和[关闭次序](ipc.md#错误与退出)
 - [动作执行语义](action-contract.md) 了解 CLI、IPC、Worker 和场景动作的共用边界
 - [容器说明](../container/README.md) 了解 OCI 构建、摘要运行和只读容器验收
 
