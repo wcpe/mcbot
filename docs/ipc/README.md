@@ -59,6 +59,33 @@ sidebar_position: 1
 {"event":"protocol_error","request_id":"hello-1","error_code":"ipc_version_unsupported","error":"没有可用的 IPC 协议版本","supported_ipc_versions":[1]}
 ```
 
+### Bot 生命周期事件
+
+进程 `ready` 只表示 mcbot 可以接收命令。没有启动 Bot 时不会产生登录或出生事件。旧客户端继续等待原有的 `connected`，协商 IPC v1 的客户端还可以使用以下字段观察完整生命周期：
+
+| 事件 | 含义 |
+|---|---|
+| `connected` | 保留的连接交付事件。它表示登录和配置协商已经完成，可以继续等待出生位置 |
+| `login` | 明确标记登录阶段完成，紧跟 `connected` 交付。用于需要区分连接交付和登录阶段的编排器 |
+| `spawned` | 第一次收到服务端权威位置，`spawn_round` 为 1 |
+| `respawned` | 重生后第一次收到新的服务端权威位置，`spawn_round` 从 2 开始递增 |
+| `disconnected` | 当前连接的终态事件，`terminal` 为 true。每个连接代次只交付一次 |
+
+同一 Bot 的生命周期事件带有从 1 开始的 `sequence`。该序号按 Bot 独立维护，不在多个 Bot 之间共享。`generation` 标识连接代次，重新 `spawn` 同一个 Bot 标识会递增，两个不同 Bot 可以同时从代次 1 开始。
+
+典型的协商后顺序如下：
+
+```jsonl
+{"event":"ready"}
+{"event":"connected","id":"b1","generation":1,"sequence":1}
+{"event":"login","id":"b1","generation":1,"sequence":2}
+{"event":"spawned","id":"b1","generation":1,"sequence":3,"spawn_round":1}
+{"event":"respawned","id":"b1","generation":1,"sequence":4,"spawn_round":2}
+{"event":"disconnected","id":"b1","generation":1,"sequence":5,"terminal":true}
+```
+
+登录失败只产生 `connect_failed`，不会产生 `spawned` 或 `respawned`。连接在进入世界前断开时不会补发出生事件。普通位置校正不会增加 `spawn_round`，旧连接的事件也不会混入新的 `generation`。
+
 ## 命令与事件
 
 使用 `negotiate` 协商版本后，可用 `capabilities` 检查动作条件，用 `cancel` 取消待处理动作。原有的 `ping`、`spawn`、`disconnect` 和 `quit` 仍兼容旧客户端。普通 IPC 的动作清单以当前程序的查询结果为准。

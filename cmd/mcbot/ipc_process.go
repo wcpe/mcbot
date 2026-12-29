@@ -165,9 +165,9 @@ func (p *processControl) runIPC() int {
 	p.ipc = newIPCOutput(p, os.Stdout)
 	go p.ipc.run()
 	bots := make(map[string]*ipcBot)
+	generations := make(map[string]uint64)
 	session := newIPCSession()
 	session.ctx = p.ctx
-	var nextGeneration uint64
 	p.emit(ipcEvent{
 		Event: "ready", Transport: ipcclient.TransportName, ApplicationVersion: ipcApplicationVersion(),
 		SupportedIPCVersions: []int{ipcclient.ProtocolVersion},
@@ -209,8 +209,9 @@ func (p *processControl) runIPC() int {
 		case "capabilities":
 			p.emit(session.capabilities(c, x))
 		case "spawn":
-			nextGeneration++
-			if inst := p.spawn(session, c, x != nil, nextGeneration); inst != nil {
+			generation := generations[c.ID] + 1
+			if inst := p.spawn(session, c, x != nil, generation); inst != nil {
+				generations[c.ID] = generation
 				bots[c.ID] = inst
 			}
 		case "disconnect":
@@ -281,11 +282,27 @@ func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, gene
 			ev.ErrorCode, ev.Error, ev.Retryable = connectionFailure(err)
 			break
 		}
-		inst := &ipcBot{process: p, b: b, done: make(chan struct{}), generation: generation, actions: newIPCActionRegistry(generation)}
+		inst := &ipcBot{
+			process: p, b: b, done: make(chan struct{}), generation: generation,
+			versioned: s.negotiatedVersion != 0, spawnEvents: make(chan uint64, 32),
+			actions: newIPCActionRegistry(generation),
+		}
 		b.OnBlockChange = inst.blockChanged
 		b.OnPositionCorrection = inst.corrected
+		b.OnSpawnRound = func(round int64) {
+			if round <= 0 {
+				return
+			}
+			select {
+			case inst.spawnEvents <- uint64(round):
+			case <-p.ctx.Done():
+			}
+		}
 		ev.Event, ev.Generation = "connected", generation
-		p.emit(ev)
+		p.emit(inst.lifecycle(ev))
+		if inst.versioned {
+			p.emit(inst.lifecycle(ipcEvent{Event: "login", ID: c.ID, GameProtocol: c.Protocol, Generation: generation}))
+		}
 		go inst.serve(ev)
 		return inst
 	}

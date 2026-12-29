@@ -51,6 +51,9 @@ type Bot struct {
 	OnDisconnect func(reason string)
 	// OnSpawn 进图回调：首次传送确认（首批世界数据到达）触发一次。
 	OnSpawn func()
+	// OnSpawnRound 在每个连接轮次首次收到权威位置时触发，轮次从 1 开始。
+	// 普通位置校正不会触发该回调。回调在收包循环内执行，应快速返回。
+	OnSpawnRound func(round int64)
 	// OnPayload 自定义负载观察钩子（调试用）。
 	OnPayload func(channel string, data []byte)
 	// OnSystemMessage 旁观已解码的普通系统消息，忽略动作栏。回调不得阻塞收包。

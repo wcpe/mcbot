@@ -114,18 +114,29 @@ var ipcApplicationVersion = sync.OnceValue(func() string {
 })
 
 type ipcBot struct {
-	process    *processControl
-	b          *bot.Bot
-	d          driver
-	done       chan struct{}
-	generation uint64
-	actions    *ipcActionRegistry
-	observers  ipcObservers
+	process     *processControl
+	b           *bot.Bot
+	d           driver
+	done        chan struct{}
+	generation  uint64
+	versioned   bool
+	spawnEvents chan uint64
+	actions     *ipcActionRegistry
+	observers   ipcObservers
 
 	// 注册表保证唯一终态，额外的锁保证定时器发布、事件写出与断线按相同次序发生。
 	mu       sync.Mutex
 	stopping bool
+	sequence uint64
 	workers  sync.WaitGroup
+}
+
+func (x *ipcBot) lifecycle(ev ipcEvent) ipcEvent {
+	x.mu.Lock()
+	x.sequence++
+	ev.Sequence = x.sequence
+	x.mu.Unlock()
+	return ev
 }
 
 func (x *ipcBot) stop() {
@@ -160,7 +171,25 @@ func (x *ipcBot) endingLocked() bool {
 
 func (x *ipcBot) serve(ev ipcEvent) {
 	defer close(x.done)
+	emitterDone := make(chan struct{})
+	go func() {
+		defer close(emitterDone)
+		for round := range x.spawnEvents {
+			if !x.versioned {
+				continue
+			}
+			name := "spawned"
+			if round > 1 {
+				name = "respawned"
+			}
+			x.process.emit(x.lifecycle(ipcEvent{
+				Event: name, ID: ev.ID, Generation: x.generation, SpawnRound: round,
+			}))
+		}
+	}()
 	err := x.b.Run()
+	close(x.spawnEvents)
+	<-emitterDone
 	x.mu.Lock()
 	expected := x.stopping || x.process.ctx.Err() != nil
 	x.stopping = true
@@ -171,11 +200,11 @@ func (x *ipcBot) serve(ev ipcEvent) {
 	// 等待已受理的动作返回后再停行为，避免晚启动的行为遗漏在清理之外。
 	x.workers.Wait()
 	x.d.halt()
-	ev.Event, ev.Reason = "disconnected", "disconnect"
+	ev.Event, ev.Reason, ev.Terminal = "disconnected", "disconnect", true
 	if !expected && err != nil {
 		ev.ErrorCode, ev.Reason = "CONNECT_ENDED", "连接意外中断"
 	}
-	x.process.emit(ev)
+	x.process.emit(x.lifecycle(ev))
 }
 
 func (x *ipcBot) cancelPending(code, message string) {

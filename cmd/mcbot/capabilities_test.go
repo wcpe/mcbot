@@ -45,7 +45,7 @@ func TestRunCapabilitiesOffline(t *testing.T) {
 				!slices.Equal(caps.IPCSpawnProfiles, []string{"vanilla"}) || len(caps.WorkerFeatures) == 0 {
 				t.Fatalf("画像或 Worker 作用域错误 %+v", caps)
 			}
-			if strings.Join(caps.Events, ",") != "action,action_error,behavior_changed,capabilities,connect_failed,connected,disconnected,exiting,negotiated,pong,protocol_error,ready,subscribed,telemetry,unsubscribed" {
+			if strings.Join(caps.Events, ",") != "action,action_error,behavior_changed,capabilities,connect_failed,connected,disconnected,exiting,login,negotiated,pong,protocol_error,ready,respawned,spawned,subscribed,telemetry,unsubscribed" {
 				t.Fatalf("事件清单错误 %v", caps.Events)
 			}
 			stream := caps.EventStream

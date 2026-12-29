@@ -54,10 +54,14 @@ func TestIPCSubscriptionRouting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	read := func(name, req string) ipcEvent {
+	var read func(name, req string) ipcEvent
+	read = func(name, req string) ipcEvent {
 		t.Helper()
 		select {
 		case ev, ok := <-c.Events():
+			if ok && (ev.Event == "login" || ev.Event == "spawned" || ev.Event == "respawned") && ev.Event != name {
+				return read(name, req)
+			}
 			if !ok || ev.Event != name || ev.RequestID != req {
 				t.Fatalf("等待 %s/%s，实际 %s/%s，错误 %s，订阅 %s，通道可读 %v", name, req, ev.Event, ev.RequestID, ev.ErrorCode, ev.SubscriptionID, ok)
 			}
@@ -275,6 +279,7 @@ func TestIPCSlowOutputDoesNotBlockKeepAlive(t *testing.T) {
 	x.workers.Wait()
 	q := p.ipc
 	readQueued(t, q, "connected")
+	readQueued(t, q, "login")
 	readQueued(t, q, "subscribed")
 	accepted, terminal := readQueued(t, q, "action"), readQueued(t, q, "action")
 	ev := readQueued(t, q, "telemetry")
@@ -305,6 +310,7 @@ func TestIPCOutputActionAdmission(t *testing.T) {
 	defer x.close()
 	q := p.ipc
 	readQueued(t, q, "connected")
+	readQueued(t, q, "login")
 	executed := make(chan struct{}, 2)
 	actions := ipcActionSet{"switch_item": {run: func(ipcCall) error {
 		executed <- struct{}{}
