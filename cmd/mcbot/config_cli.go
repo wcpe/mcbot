@@ -24,6 +24,7 @@ var exampleJSON []byte
 const defaultConfigPath = "scenario.yaml"
 
 type configReport struct {
+	Summary       *runSummary     `json:"summary,omitempty"`
 	Schedule      []launchSlot    `json:"schedule,omitempty"`
 	MaxConcurrent int             `json:"maxConcurrent,omitempty"`
 	Branches      []branchOutcome `json:"branches,omitempty"`
@@ -46,6 +47,15 @@ func (p *processControl) runConfigCLI(command string, args []string, out, errOut
 	asJSON := slices.Contains(args, "--json")
 	report := configReport{Command: command}
 	status, problem := p.configCommand(&report, args)
+	if report.Summary != nil && p.ctx != nil {
+		if exit := p.exit(); exit != nil {
+			report.Summary.ExitCode = exit.code
+			if problem == nil {
+				problem = runContextError(p.ctx)
+				status = exit.code
+			}
+		}
+	}
 	report.OK = status == 0
 	if problem != nil {
 		report.Code, report.At, report.Message = problem.Code, problem.At, problem.Message
@@ -74,7 +84,19 @@ func (p *processControl) runConfigCLI(command string, args []string, out, errOut
 		if problem != nil {
 			dest = errOut
 		}
+		if report.Summary != nil {
+			for _, m := range report.Summary.Members {
+				if m.Cleanup.Code != "" || m.OnFailure.Code != "" {
+					if _, err = fmt.Fprintf(dest, "Bot %d 失败分支 %s %s，清理 %s %s\n", m.Bot, m.OnFailure.Status, m.OnFailure.Code, m.Cleanup.Status, m.Cleanup.Code); err != nil {
+						break
+					}
+				}
+			}
+		}
 		for _, branch := range report.Branches {
+			if err != nil {
+				break
+			}
 			if _, err = fmt.Fprintf(dest, "Bot %d %s %s\n", branch.Bot, branch.At, branch.Status); err != nil {
 				break
 			}
@@ -132,7 +154,7 @@ func (p *processControl) configCommand(r *configReport, args []string) (int, *co
 			"init":     "创建本地演示文件，已有文件保持不变",
 			"validate": "离线检查全部配置、协议动作和 wait_response 字段绑定",
 			"doctor":   "离线诊断平台和配置，无默认文件时检查内嵌示例",
-			"run":      "按计划分批连接并运行场景，默认串行。使用 validate --json 查看启动顺序",
+			"run":      "按计划运行场景，支持 onFailure 和 cleanup。使用 --json 读取客户端执行摘要，业务结果由服务端判定",
 		}
 		r.Message = fmt.Sprintf("用法：mcbot %s [文件] [--json]\n%s。默认 scenario.yaml，支持 .yaml、.yml 和 .json。", r.Command, description[r.Command])
 		if r.Command != "init" {

@@ -28,6 +28,8 @@ mcbot run scenario.yaml --json
 
 ## 输出和退出码
 
+运行场景时，`--json` 输出的 `summary` 会记录成员、步骤、请求和收尾结果。配置 `onFailure`、`cleanup` 或查询重试前，先阅读[失败处理与执行摘要](failure.md)。
+
 四个子命令均支持 `--help` 和 `--json`。普通模式将错误写入标准错误流。JSON 模式向标准输出写一条结果，包含 `command`、`ok`、`message`。失败时另含 `code` 和 `at`，数组下标从 0 开始，重复键按字节或行列定位。输出不回显文件路径、用户名、地址、命令或服务端拒绝原文。
 
 | 退出码 | 含义 |

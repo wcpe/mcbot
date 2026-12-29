@@ -38,13 +38,18 @@ type responseCapture struct {
 }
 
 type responsePlan struct {
-	Source    string            `json:"source"`
-	Channel   string            `json:"channel"`
-	Request   string            `json:"request"`
-	TimeoutMS int64             `json:"timeoutMs"`
-	Match     []responseMatch   `json:"match"`
-	Capture   []responseCapture `json:"capture"`
-	template  boundCommand
+	Source    string `json:"source"`
+	Channel   string `json:"channel"`
+	Request   string `json:"request"`
+	TimeoutMS int64  `json:"timeoutMs"`
+	Retry     *struct {
+		MaxAttempts int   `json:"maxAttempts"`
+		BackoffMS   int64 `json:"backoffMs"`
+		Idempotent  bool  `json:"idempotent"`
+	} `json:"retry"`
+	Match    []responseMatch   `json:"match"`
+	Capture  []responseCapture `json:"capture"`
+	template boundCommand
 }
 
 func selectResponseField(source, field string) (responseField, bool) {
@@ -82,6 +87,16 @@ func (b *stepBuilder) response(raw json.RawMessage, id, at string) (scenarioStep
 	s.TimeoutMS = p.TimeoutMS
 	if s.TimeoutMS == 0 {
 		s.TimeoutMS = 10000
+	}
+	if retry := p.Retry; retry != nil {
+		if p.Request != "" && !retry.Idempotent {
+			return s, invalidConfig(at+".retry.idempotent", "重发请求必须显式声明幂等")
+		}
+		s.MaxAttempts = retry.MaxAttempts
+		s.RetryBackoffMS = retry.BackoffMS
+		if s.RetryBackoffMS == 0 {
+			s.RetryBackoffMS = 100
+		}
 	}
 	if p.Request != "" {
 		if err := b.actions.check("command", bot.ActionReadiness{}, "offline"); err != nil {

@@ -68,6 +68,8 @@ mcbot -addr 127.0.0.1:25565 -protocol 1.21.1 -count 1 -move=false
 
 测试服能返回选项或确认消息时，可用[等待响应与提取字段](docs/cli/responses.md)把每名 Bot 收到的值传给后续动作。用 `mcbot validate --help` 确认当前程序支持 `wait_response`。
 
+需要在异常退出前清理测试状态时，参阅[失败处理与执行摘要](docs/cli/failure.md)。可以为幂等查询设置重试上限，分别检查主场景和清理结果。业务成败仍由服务端判定。
+
 - [CLI 参数、加载器画像和分片](docs/cli/README.md) · [动作执行语义](docs/ipc/action-contract.md) · [文档索引](docs/README.md)
 - [安装、回退与卸载](docs/installation/README.md) · [兼容矩阵](docs/development/dependency-upgrades.md) · [问题排查](SUPPORT.md)
 - [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [私密安全报告](SECURITY.md) · [MIT 许可证](LICENSE)

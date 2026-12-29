@@ -556,7 +556,8 @@ func (r *scenarioRunner) completeAttemptLocked(status string, result scenarioAct
 	if r.cancelToken.cancelled {
 		return
 	}
-	if effectiveStatus != "succeeded" && r.attempt < step.MaxAttempts && result.JumpToStepID == "" {
+	// 文件请求只重试等待超时。绑定、解码和提交错误均不能证明服务端未执行请求。
+	if effectiveStatus != "succeeded" && step.Type != "wait_response" && r.attempt < step.MaxAttempts && result.JumpToStepID == "" {
 		r.retryAt = now + step.RetryBackoffMS
 		r.retryPending = true
 		return

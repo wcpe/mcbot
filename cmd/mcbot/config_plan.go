@@ -31,12 +31,15 @@ type fileConfig struct {
 	Profile json.RawMessage `json:"profile"`
 	Groups  []fileGroup     `json:"groups"`
 	Run     struct {
-		TimeoutMS     int64 `json:"timeoutMs"`
-		MaxConcurrent int   `json:"maxConcurrent"`
+		TimeoutMS        int64 `json:"timeoutMs"`
+		MaxConcurrent    int   `json:"maxConcurrent"`
+		CleanupTimeoutMS int64 `json:"cleanupTimeoutMs"`
 	} `json:"run"`
 	Scenario struct {
-		Key   string            `json:"key"`
-		Steps []json.RawMessage `json:"steps"`
+		Key       string            `json:"key"`
+		Steps     []json.RawMessage `json:"steps"`
+		OnFailure []json.RawMessage `json:"onFailure"`
+		Cleanup   []json.RawMessage `json:"cleanup"`
 	} `json:"scenario"`
 }
 
@@ -64,18 +67,20 @@ type filePlan struct {
 }
 
 type groupPlan struct {
-	together          int
-	Name              string
-	Usernames         []string
-	Profile           *modproto.SimProfile
-	Scenario          scenarioPlan
-	Sources           map[string]string
-	controls          map[string]*controlPlan
-	barriers          map[string]int
-	responses         map[string]*responsePlan
-	bindings          map[string]*boundStep
-	reconnectAttempts int
-	reconnectDelayMS  int64
+	together           int
+	Name               string
+	Usernames          []string
+	Profile            *modproto.SimProfile
+	Scenario           scenarioPlan
+	Sources            map[string]string
+	controls           map[string]*controlPlan
+	barriers           map[string]int
+	responses          map[string]*responsePlan
+	bindings           map[string]*boundStep
+	reconnectAttempts  int
+	reconnectDelayMS   int64
+	onFailure, cleanup *scenarioPlan
+	cleanupTimeoutMS   int64
 }
 
 func (v fileProfile) build(at string) (*modproto.SimProfile, *configError) {
@@ -216,6 +221,16 @@ func (lib *configLibrary) plan(c *fileConfig, options fileOptions) (*filePlan, *
 			g.Scenario.Seed = *group.Seed
 		}
 		builder := stepBuilder{lib: lib, vars: scope, actions: actions, group: &g, maxConcurrent: p.MaxConcurrent}
+		g.cleanupTimeoutMS = c.Run.CleanupTimeoutMS
+		if g.cleanupTimeoutMS == 0 {
+			g.cleanupTimeoutMS = 1000
+		}
+		if g.onFailure, problem = builder.finalSteps("onFailure", c.Scenario.OnFailure); problem != nil {
+			return nil, problem
+		}
+		if g.cleanup, problem = builder.finalSteps("cleanup", c.Scenario.Cleanup); problem != nil {
+			return nil, problem
+		}
 		if problem := builder.compile(c.Scenario.Steps); problem != nil {
 			if len(c.Groups) > 1 {
 				problem.At = at + " -> " + problem.At
