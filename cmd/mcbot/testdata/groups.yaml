@@ -1,0 +1,36 @@
+schemaVersion: 1
+server:
+  address: "127.0.0.1:25565"
+  protocol: "1.20.1"
+run:
+  timeoutMs: 20000
+  maxConcurrent: 4
+groups:
+  - name: red
+    usernameTemplate: "{{group}}_{{index}}"
+    count: 2
+    seed: 42
+    batchSize: 1
+    batchIntervalMs: 900
+    vars: {slot: 2}
+  - name: blue
+    usernames: [BlueOne, BlueTwo]
+    startDelayMs: 300
+    batchSize: 1
+    batchIntervalMs: 1700
+    vars: {slot: 5}
+scenario:
+  key: teams
+  steps:
+    - {id: spawn, type: wait_spawn}
+    - {id: ready, type: barrier, key: ready, release: {type: all}, timeoutMs: 8000}
+    - {id: pick, type: switch_item, slot: "{{slot}}"}
+    - id: rounds
+      type: repeat
+      count: 2
+      steps:
+        - {id: together, type: barrier, key: ready, release: {type: percent, value: 100}, timeoutMs: 3000}
+        - {id: reset, type: switch_item, slot: 0}
+        - {id: pause, type: wait, durationMs: 150}
+        - {id: pick, type: switch_item, slot: "{{slot}}"}
+    - {id: settle, type: wait, durationMs: 500}

@@ -13,17 +13,19 @@ import (
 
 // 展开时保留定义位置与调用位置，运行错误据此回指原始文件，不向外暴露自定义标识。
 type stepBuilder struct {
-	lib       *configLibrary
-	vars      fileVariables
-	actions   ipcActionSet
-	group     *groupPlan
-	remaining int
+	lib           *configLibrary
+	vars          fileVariables
+	actions       ipcActionSet
+	group         *groupPlan
+	remaining     int
+	maxConcurrent int
 }
 
 func (b *stepBuilder) compile(raw []json.RawMessage) *configError {
 	b.group.controls = make(map[string]*controlPlan)
 	b.remaining = 100
-	_, problem := b.steps(&b.group.Scenario, raw, "$.scenario.steps", "", "", 0)
+	cost, problem := b.steps(&b.group.Scenario, raw, "$.scenario.steps", "", "", 0)
+	b.group.together = cost.together
 	return problem
 }
 
@@ -61,6 +63,10 @@ func (b *stepBuilder) steps(plan *scenarioPlan, raw []json.RawMessage, at, prefi
 			var problem *configError
 			var cost stepCost
 			switch ref.Type {
+			case "barrier":
+				step, problem = b.barrier(data, id, pos)
+				cost = actionCost(step)
+				cost.together = b.group.barriers[id]
 			case "sequence", "parallel", "if", "repeat":
 				step, cost, problem = b.control(data, id, pos, source, depth)
 			default:

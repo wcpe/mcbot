@@ -50,6 +50,8 @@ type fileControl struct {
 type stepCost struct {
 	width, work  int
 	motion, goal bool
+	// 成员成功完成这段步骤之前，至少需要同组多少人同时在场。
+	together int
 }
 
 func actionCost(s scenarioStep) stepCost {
@@ -67,6 +69,7 @@ func (c *stepCost) sequence(next stepCost) {
 	c.work += next.work
 	c.motion = c.motion || next.motion
 	c.goal = c.goal || next.goal
+	c.together = max(c.together, next.together)
 }
 
 func (b *stepBuilder) control(data json.RawMessage, id, pos, source string, depth int) (scenarioStep, stepCost, *configError) {
@@ -142,6 +145,10 @@ func (b *stepBuilder) control(data json.RawMessage, id, pos, source string, dept
 		}
 		// 条件的两条路径都要预检，但单次执行只消耗其中一条路径的预算。
 		previous := cost.work
+		if c.kind == "if" && (c.condition.Var == "" || (i == 0) != c.condition.matched) {
+			// 运行时条件可能跳过屏障，只有可静态选定的路径才用于推导名额死锁。
+			part.together = 0
+		}
 		cost.sequence(part)
 		if c.kind == "if" {
 			cost.work = max(previous, part.work)
