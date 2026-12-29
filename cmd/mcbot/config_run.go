@@ -137,6 +137,11 @@ func (p *groupPlan) runMember(ctx context.Context, slot launchSlot, gates *group
 
 func (p *groupPlan) executeBot(ctx context.Context, b *bot.Bot, session *fileSession, report *configReport, botNumber int) *configError {
 	defer session.leave()
+	var inbox *responseInbox
+	if len(p.responses) > 0 {
+		inbox = newResponseInbox(session.generation)
+		inbox.attach(b, p.responses)
+	}
 	stop := context.AfterFunc(ctx, b.Close)
 	finished := make(chan struct{})
 	go func() { defer close(finished); _ = b.Run() }()
@@ -147,7 +152,7 @@ func (p *groupPlan) executeBot(ctx context.Context, b *bot.Bot, session *fileSes
 	}()
 
 	caps := newBotScenarioCapabilities(b)
-	exec := fileExecution{group: p, session: session, report: report, botNumber: botNumber, options: scenarioRunnerOptions{
+	exec := fileExecution{group: p, session: session, inbox: inbox, report: report, botNumber: botNumber, options: scenarioRunnerOptions{
 		BotID: b.Username, BotName: b.Username, Username: b.Username, Generation: session.generation, RunID: newRunID(),
 		Capabilities: caps, Stopped: func() bool {
 			select {

@@ -1,0 +1,37 @@
+schemaVersion: 1
+server: {address: "127.0.0.1:25565", protocol: "1.20.1"}
+profile: {loader: fabric, channels: ["demo:reply"]}
+run: {timeoutMs: 15000, maxConcurrent: 2}
+groups:
+  - name: readers
+    usernameTemplate: "Reader{{index}}"
+    count: 2
+scenario:
+  key: response
+  steps:
+    - {id: spawn, type: wait_spawn}
+    - {id: ready, type: barrier, key: ready, release: {type: all}}
+    - id: list
+      type: wait_response
+      source: payload
+      channel: "demo:reply"
+      request: "/example list {{requestId}}"
+      timeoutMs: 3000
+      match: [{field: status, equals: ready}]
+      capture:
+        - {name: choice, field: "items[0].id", type: string}
+        - {name: slot, field: "items[0].slot", type: integer}
+        - {name: enabled, field: ok, type: boolean, default: false}
+    - id: select
+      type: if
+      when: {var: enabled, equals: true}
+      then:
+        - {id: hotbar, type: switch_item, slot: "{{slot}}"}
+        - id: confirm
+          type: wait_response
+          source: message
+          request: "/example choose {{choice}} {{requestId}}"
+          timeoutMs: 3000
+          capture: [{name: receipt, field: text, type: string}]
+        - {id: submit, type: send_command, command: "/example submit {{receipt}}"}
+    - {id: settle, type: wait, durationMs: 400}

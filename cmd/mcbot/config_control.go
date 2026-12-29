@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -17,11 +18,13 @@ type controlPlan struct {
 }
 
 type fileCondition struct {
-	Var     string          `json:"var"`
-	Equals  json.RawMessage `json:"equals"`
-	Spawned *bool           `json:"spawned"`
-	Dead    *bool           `json:"dead"`
-	matched bool
+	Var      string          `json:"var"`
+	Equals   json.RawMessage `json:"equals"`
+	Spawned  *bool           `json:"spawned"`
+	Dead     *bool           `json:"dead"`
+	matched  bool
+	dynamic  bool
+	expected string
 }
 
 func (c fileCondition) evaluate(caps scenarioCapabilities) bool {
@@ -107,7 +110,8 @@ func (b *stepBuilder) control(data json.RawMessage, id, pos, source string, dept
 	case "if":
 		if name := c.condition.Var; name != "" {
 			actual, ok := b.vars[name]
-			if !ok {
+			_, c.condition.dynamic = b.available[name]
+			if !ok && !c.condition.dynamic {
 				return step, cost, invalidConfig(pos+".when.var", "条件变量未定义")
 			}
 			expected := string(c.condition.Equals)
@@ -117,6 +121,7 @@ func (b *stepBuilder) control(data json.RawMessage, id, pos, source string, dept
 				}
 			}
 			c.condition.matched = actual == expected
+			c.condition.expected = expected
 		}
 		lists = [][]json.RawMessage{input.Then, input.Else}
 		keys = []string{"then", "else"}
@@ -133,11 +138,19 @@ func (b *stepBuilder) control(data json.RawMessage, id, pos, source string, dept
 		}
 	}
 	widths := make([]int, 0, len(lists))
+	// 同级分支只能读取进入控制步骤前的值。必定运行的步骤完成后才向后续步骤开放其输出。
+	before := b.available
+	after := maps.Clone(before)
 	for i, list := range lists {
+		b.available = maps.Clone(before)
 		sub := scenarioPlan{Key: b.group.Scenario.Key, Percent: 100, index: make(map[string]int)}
 		part, problem := b.steps(&sub, list, pos+"."+keys[i], fmt.Sprintf("%s.%d.", id, i), source, depth+1)
 		if problem != nil {
 			return step, cost, problem
+		}
+		guaranteed := c.kind != "if" || c.condition.Var != "" && !c.condition.dynamic && (i == 0) == c.condition.matched
+		if guaranteed {
+			maps.Copy(after, b.available)
 		}
 		// 即时操作在同一个调度线程中提交。移动目标会持续多个物理周期，不能与另一分支争用。
 		if c.kind == "parallel" && c.limit > 1 && (part.goal && cost.motion || cost.goal && part.motion) {
@@ -145,7 +158,7 @@ func (b *stepBuilder) control(data json.RawMessage, id, pos, source string, dept
 		}
 		// 条件的两条路径都要预检，但单次执行只消耗其中一条路径的预算。
 		previous := cost.work
-		if c.kind == "if" && (c.condition.Var == "" || (i == 0) != c.condition.matched) {
+		if !guaranteed {
 			// 运行时条件可能跳过屏障，只有可静态选定的路径才用于推导名额死锁。
 			part.together = 0
 		}
@@ -156,6 +169,7 @@ func (b *stepBuilder) control(data json.RawMessage, id, pos, source string, dept
 		widths = append(widths, part.width)
 		c.branches = append(c.branches, sub)
 	}
+	b.available = after
 	if c.kind == "parallel" {
 		// 先完成的分支可能来自任意位置，按最宽的 limit 个分支计算峰值。
 		slices.Sort(widths)

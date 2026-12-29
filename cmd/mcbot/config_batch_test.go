@@ -25,12 +25,20 @@ type batchPeer struct {
 
 func startBatchFixture(t *testing.T, doc string) *batchFixture {
 	t.Helper()
+	return startBatchDocument(t, doc, ".json")
+}
+
+func startBatchDocument(t *testing.T, doc, ext string) *batchFixture {
+	t.Helper()
 	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	plan := requireLaunchPlan(t, strings.Replace(doc, "127.0.0.1:25565", ln.Addr().String(), 1))
+	plan, problem := parseConfig([]byte(strings.Replace(doc, "127.0.0.1:25565", ln.Addr().String(), 1)), ext)
+	if problem != nil {
+		t.Fatal(problem)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	f := &batchFixture{ln: ln, cancel: cancel, done: make(chan *configError, 1)}
 	t.Cleanup(cancel)

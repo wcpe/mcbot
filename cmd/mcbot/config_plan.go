@@ -72,6 +72,8 @@ type groupPlan struct {
 	Sources           map[string]string
 	controls          map[string]*controlPlan
 	barriers          map[string]int
+	responses         map[string]*responsePlan
+	bindings          map[string]*boundStep
 	reconnectAttempts int
 	reconnectDelayMS  int64
 }

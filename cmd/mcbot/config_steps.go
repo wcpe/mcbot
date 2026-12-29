@@ -19,10 +19,14 @@ type stepBuilder struct {
 	group         *groupPlan
 	remaining     int
 	maxConcurrent int
+	available     map[string]string
+	declared      map[string]bool
 }
 
 func (b *stepBuilder) compile(raw []json.RawMessage) *configError {
 	b.group.controls = make(map[string]*controlPlan)
+	b.available = make(map[string]string)
+	b.declared = make(map[string]bool)
 	b.remaining = 100
 	cost, problem := b.steps(&b.group.Scenario, raw, "$.scenario.steps", "", "", 0)
 	b.group.together = cost.together
@@ -63,6 +67,9 @@ func (b *stepBuilder) steps(plan *scenarioPlan, raw []json.RawMessage, at, prefi
 			var problem *configError
 			var cost stepCost
 			switch ref.Type {
+			case "wait_response":
+				step, problem = b.response(data, id, pos)
+				cost = actionCost(step)
 			case "barrier":
 				step, problem = b.barrier(data, id, pos)
 				cost = actionCost(step)
@@ -70,7 +77,7 @@ func (b *stepBuilder) steps(plan *scenarioPlan, raw []json.RawMessage, at, prefi
 			case "sequence", "parallel", "if", "repeat":
 				step, cost, problem = b.control(data, id, pos, source, depth)
 			default:
-				step, problem = b.action(data, pos)
+				step, problem = b.action(data, id, pos)
 				cost = actionCost(step)
 			}
 			if problem != nil {
@@ -89,7 +96,22 @@ func (b *stepBuilder) steps(plan *scenarioPlan, raw []json.RawMessage, at, prefi
 	return total, nil
 }
 
-func (b *stepBuilder) action(data json.RawMessage, at string) (scenarioStep, *configError) {
+func (b *stepBuilder) action(data json.RawMessage, id, at string) (scenarioStep, *configError) {
+	var binding boundStep
+	step, problem := binding.prepare(b, data, at)
+	if problem == nil && len(binding.variables) > 0 {
+		if b.group.bindings == nil {
+			b.group.bindings = make(map[string]*boundStep)
+		}
+		binding.raw = data
+		binding.vars = b.vars
+		binding.actions = b.actions
+		b.group.bindings[id] = &binding
+	}
+	return step, problem
+}
+
+func (binding *boundStep) prepare(b *stepBuilder, data json.RawMessage, at string) (scenarioStep, *configError) {
 	var input fileStep
 	if bytes.Contains(data, []byte("{{")) {
 		// 此时文档已通过结构校验。替换仅作用于参数，随后再按同一动作 Schema 核对数值范围。
@@ -104,7 +126,31 @@ func (b *stepBuilder) action(data json.RawMessage, at string) (scenarioStep, *co
 			if !ok || !strings.Contains(text, "{{") {
 				continue
 			}
-			expanded, problem := b.vars.expand(text, at+"."+name)
+			values := b.vars
+			if len(b.available) > 0 {
+				// 预检只验证参数的形状和允许类型。记录依赖项，在动作真正启动时
+				// 使用本连接的捕获值重新走一遍 Schema 和动作校验，不能执行预检值。
+				for _, token := range templateVar.FindAllStringSubmatch(text, -1) {
+					key := token[1]
+					kind, ok := b.available[key]
+					if !ok {
+						continue
+					}
+					if name == "timeoutMs" || name != "command" && !numericBinding(name, kind) {
+						return scenarioStep{}, invalidConfig(at+"."+name, "捕获变量类型与动作参数不兼容")
+					}
+					if name == "command" && !commandArgument(text, token[0]) {
+						return scenarioStep{}, invalidConfig(at+".command", "响应只能绑定命令参数")
+					}
+					if binding.variables == nil {
+						binding.variables = make(map[string]string)
+					}
+					binding.variables[key] = name
+					values = maps.Clone(values)
+					values[key] = "1"
+				}
+			}
+			expanded, problem := values.expand(text, at+"."+name)
 			if problem != nil {
 				return scenarioStep{}, problem
 			}
