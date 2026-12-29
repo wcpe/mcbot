@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 )
 
 func main() {
@@ -44,8 +45,8 @@ func run(ctx context.Context, args []string) error {
 		fs.StringVar(&channels, "channels", "release,go,npm", "要验证的渠道，支持 release,go,npm,github,ghcr,all")
 		fs.StringVar(&repository, "repository", githubRepository, "GitHub 仓库 owner/name")
 		fs.StringVar(&previous, "previous", "", "用于回退验收的旧版本 vX.Y.Z")
-		fs.StringVar(&report, "report", "", "结构化结果文件路径")
-		fs.StringVar(&workDir, "work-dir", "", "独立消费工作目录，省略时使用临时目录")
+		fs.StringVar(&report, "report", "", "结构化结果文件路径，testrun 下默认写入本轮报告目录")
+		fs.StringVar(&workDir, "work-dir", "", "显式保留独立消费目录，省略时结束后自动清理")
 		fs.StringVar(&npmRegistry, "npm-registry", "https://registry.npmjs.org/", "npm 注册表地址")
 		fs.StringVar(&ghcrDigest, "ghcr-digest", "", "GHCR 多架构索引的完整 sha256 摘要")
 	}
@@ -73,6 +74,10 @@ func run(ctx context.Context, args []string) error {
 	case "smoke":
 		return smoke(ctx, *dir, target, *version, *revision)
 	case "consume":
+		// 只交付核验摘要，安装目录和每轮隔离的模块缓存仍按默认行为回收。
+		if dir := os.Getenv("MC_TEST_REPORTS"); dir != "" && report == "" {
+			report = filepath.Join(dir, "consumer.json")
+		}
 		return consume(ctx, consumerOptions{
 			Version: *version, Revision: *revision, Channels: channels, Repository: repository,
 			Previous: previous, Report: report, WorkDir: workDir, NPMRegistry: npmRegistry,

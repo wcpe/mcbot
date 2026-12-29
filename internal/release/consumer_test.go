@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -89,15 +91,77 @@ func TestConsumerReportDoesNotContainWorkDirectory(t *testing.T) {
 	}
 }
 
+func TestConsumeManagedOutput(t *testing.T) {
+	t.Run("独立安装保留并行预算", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("GOMAXPROCS", "1")
+		t.Setenv("GOFLAGS", "-p=16")
+		env := goConsumerEnv(dir)
+		cmd := exec.CommandContext(t.Context(), "go", "env", "-json", "GOFLAGS", "GOMODCACHE", "GOCACHE", "GOBIN")
+		cmd.Dir, cmd.Env = dir, env
+		raw, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ GOFLAGS, GOMODCACHE, GOCACHE, GOBIN string }
+		if json.Unmarshal(raw, &got) != nil || got.GOFLAGS != "-modcacherw" ||
+			got.GOMODCACHE != filepath.Join(dir, "modcache") || got.GOCACHE != filepath.Join(dir, "cache") ||
+			got.GOBIN != filepath.Join(dir, "bin") || !slices.Contains(env, "GOMAXPROCS=1") {
+			t.Fatal("Go 子进程缺少隔离缓存或并行预算")
+		}
+	})
+	// 使用缺少摘要的镜像检查作为离线失败用例，确认失败报告与大目录的生命周期分离。
+	base, reports := t.TempDir(), t.TempDir()
+	for _, key := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(key, base)
+	}
+	t.Setenv("MC_TEST_REPORTS", reports)
+	args := []string{"consume", "-version", "v0.25.0", "-revision", strings.Repeat("a", 40), "-channels", "ghcr"}
+	if err := run(t.Context(), args); err == nil {
+		t.Fatal("缺少摘要却成功")
+	}
+	items, err := os.ReadDir(base)
+	if err != nil || len(items) != 0 {
+		t.Fatal("临时消费目录没有回收")
+	}
+	raw, err := os.ReadFile(filepath.Join(reports, "consumer.json"))
+	var report consumerReport
+	if err != nil || json.Unmarshal(raw, &report) != nil || len(report.Channels) != 1 || report.Channels[0].Status != "failed" {
+		t.Fatal("未保留失败摘要")
+	}
+	work := filepath.Join(base, "manual")
+	target := filepath.Join(base, "report.json")
+	if err := run(t.Context(), append(args, "-report", target, "-work-dir", work)); err == nil {
+		t.Fatal("缺少摘要却成功")
+	}
+	for _, path := range []string{target, work} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal("显式指定的结果或工作目录没有保留")
+		}
+	}
+}
+
 func TestConsumerErrorsHidePrivateDetails(t *testing.T) {
+	for _, err := range []error{
+		&os.PathError{Op: "open", Path: "secret", Err: os.ErrNotExist},
+		&os.LinkError{Op: "rename", Old: "secret", New: "result", Err: os.ErrPermission},
+	} {
+		if strings.Contains(publicConsumerError(err), "secret") {
+			t.Fatal("消费报告回显了路径")
+		}
+	}
 	for _, message := range []string{
-		`命令失败 C:\Users\Admin\secret`,
+		`命令失败 Z:\fixture\secret`,
+		`命令失败 /tmp/secret`,
 		`Authorization: Bearer secret`,
 		`token=secret`,
 	} {
 		if got := publicConsumerError(assertError(message)); strings.Contains(got, "secret") {
-			t.Fatalf("错误信息泄露敏感内容：%q", got)
+			t.Fatal("错误信息泄露敏感内容")
 		}
+	}
+	if got := publicConsumerError(&consumerRemoteError{status: 403}); got != "远端返回 HTTP 403" {
+		t.Fatal("公开状态码被意外隐藏")
 	}
 }
 

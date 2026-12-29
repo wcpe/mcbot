@@ -108,7 +108,7 @@ type npmLockPackage struct {
 	Integrity string `json:"integrity"`
 }
 
-func consume(ctx context.Context, options consumerOptions) error {
+func consume(ctx context.Context, options consumerOptions) (resultErr error) {
 	if !stableVersion.MatchString(options.Version) || !fullRevision.MatchString(options.Revision) {
 		return fmt.Errorf("consume 需要有效的 -version vX.Y.Z 和 -revision 完整提交号")
 	}
@@ -148,7 +148,11 @@ func consume(ctx context.Context, options consumerOptions) error {
 		return fmt.Errorf("独立消费目录必须为空")
 	}
 	if removeWork {
-		defer os.RemoveAll(workDir)
+		defer func() {
+			if err := os.RemoveAll(workDir); err != nil {
+				resultErr = errors.Join(resultErr, errors.New("回收临时消费目录失败，请检查文件占用"))
+			}
+		}()
 	}
 
 	report := consumerReport{
@@ -279,11 +283,17 @@ func publicConsumerError(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "消费命令超时"
 	}
+	const hidden = "消费命令失败，详细信息未写入公开报告"
+	var pathErr *os.PathError
+	var linkErr *os.LinkError
+	if errors.As(err, &pathErr) || errors.As(err, &linkErr) {
+		return hidden
+	}
 	message := err.Error()
 	lower := strings.ToLower(message)
-	for _, marker := range []string{"c:\\", "e:\\", "/home/", "/users/", "authorization:", "token=", "token:", "bearer "} {
+	for _, marker := range []string{":\\", "\\\\", "/tmp/", "/home/", "/users/", "authorization:", "token=", "token:", "bearer "} {
 		if strings.Contains(lower, marker) {
-			return "消费命令失败，详细信息未写入公开报告"
+			return hidden
 		}
 	}
 	return message
@@ -413,6 +423,20 @@ func validateConsumerAssets(assets []githubAssetRecord) error {
 	return nil
 }
 
+// 只给本轮隔离缓存开启可写目录，避免普通用户在验收后无法移除只读模块目录。
+// 保留测试入口的并行预算，不继承可能改变构建结果的用户 GOFLAGS。
+func goConsumerEnv(dir string) []string {
+	env := append(isolatedConsumerEnv(dir),
+		"GOWORK=off", "GO111MODULE=on", "GOTOOLCHAIN=local", "GOFLAGS=-modcacherw",
+		"GOBIN="+filepath.Join(dir, "bin"), "GOMODCACHE="+filepath.Join(dir, "modcache"), "GOCACHE="+filepath.Join(dir, "cache"),
+		"GOPROXY=https://proxy.golang.org,direct", "GOSUMDB=sum.golang.org",
+	)
+	if jobs := os.Getenv("GOMAXPROCS"); jobs != "" {
+		env = append(env, "GOMAXPROCS="+jobs)
+	}
+	return env
+}
+
 func consumeGoModule(ctx context.Context, options consumerOptions, workDir string, result *consumerChannel) error {
 	goPath, err := exec.LookPath("go")
 	if err != nil {
@@ -426,12 +450,7 @@ func consumeGoModule(ctx context.Context, options consumerOptions, workDir strin
 	if err := os.MkdirAll(binDir, 0700); err != nil {
 		return fmt.Errorf("创建 Go 安装目录失败")
 	}
-	env := isolatedConsumerEnv(dir)
-	env = append(env,
-		"GOWORK=off", "GO111MODULE=on", "GOTOOLCHAIN=local",
-		"GOBIN="+binDir, "GOMODCACHE="+filepath.Join(dir, "modcache"), "GOCACHE="+filepath.Join(dir, "cache"),
-		"GOPROXY=https://proxy.golang.org,direct", "GOSUMDB=sum.golang.org",
-	)
+	env := goConsumerEnv(dir)
 	if err := runConsumerCommand(ctx, dir, env, goPath, "install", "-trimpath", appModule+"/cmd/mcbot@"+options.Version); err != nil {
 		return fmt.Errorf("go install 失败：%w", err)
 	}
@@ -454,12 +473,7 @@ func consumeGoModule(ctx context.Context, options consumerOptions, workDir strin
 		if err := os.MkdirAll(previousBin, 0700); err != nil {
 			return fmt.Errorf("创建 Go 回退安装目录失败")
 		}
-		previousEnv := isolatedConsumerEnv(previousDir)
-		previousEnv = append(previousEnv,
-			"GOWORK=off", "GO111MODULE=on", "GOTOOLCHAIN=local",
-			"GOBIN="+previousBin, "GOMODCACHE="+filepath.Join(previousDir, "modcache"), "GOCACHE="+filepath.Join(previousDir, "cache"),
-			"GOPROXY=https://proxy.golang.org,direct", "GOSUMDB=sum.golang.org",
-		)
+		previousEnv := goConsumerEnv(previousDir)
 		if err := runConsumerCommand(ctx, previousDir, previousEnv, goPath, "install", "-trimpath", appModule+"/cmd/mcbot@"+options.Previous); err != nil {
 			return fmt.Errorf("go 回退版本安装失败：%w", err)
 		}
