@@ -24,20 +24,22 @@ var exampleJSON []byte
 const defaultConfigPath = "scenario.yaml"
 
 type configReport struct {
-	Branches []branchOutcome `json:"branches,omitempty"`
-	Omitted  int             `json:"omitted,omitempty"`
-	Command  string          `json:"command"`
-	OK       bool            `json:"ok"`
-	Code     string          `json:"code,omitempty"`
-	At       string          `json:"at,omitempty"`
-	Message  string          `json:"message"`
-	Source   string          `json:"source,omitempty"`
-	Platform string          `json:"platform,omitempty"`
-	Version  string          `json:"version,omitempty"`
-	Warning  string          `json:"warning,omitempty"`
-	Protocol int32           `json:"protocol,omitempty"`
-	Bots     int             `json:"bots,omitempty"`
-	Steps    int             `json:"steps,omitempty"`
+	Schedule      []launchSlot    `json:"schedule,omitempty"`
+	MaxConcurrent int             `json:"maxConcurrent,omitempty"`
+	Branches      []branchOutcome `json:"branches,omitempty"`
+	Omitted       int             `json:"omitted,omitempty"`
+	Command       string          `json:"command"`
+	OK            bool            `json:"ok"`
+	Code          string          `json:"code,omitempty"`
+	At            string          `json:"at,omitempty"`
+	Message       string          `json:"message"`
+	Source        string          `json:"source,omitempty"`
+	Platform      string          `json:"platform,omitempty"`
+	Version       string          `json:"version,omitempty"`
+	Warning       string          `json:"warning,omitempty"`
+	Protocol      int32           `json:"protocol,omitempty"`
+	Bots          int             `json:"bots,omitempty"`
+	Steps         int             `json:"steps,omitempty"`
 }
 
 func (p *processControl) runConfigCLI(command string, args []string, out, errOut io.Writer) int {
@@ -130,7 +132,7 @@ func (p *processControl) configCommand(r *configReport, args []string) (int, *co
 			"init":     "创建本地演示文件，已有文件保持不变",
 			"validate": "离线检查全部配置与协议动作",
 			"doctor":   "离线诊断平台和配置，无默认文件时检查内嵌示例",
-			"run":      "按组和用户名顺序连接服务器并运行场景",
+			"run":      "按计划分批连接并运行场景，默认串行。使用 validate --json 查看启动顺序",
 		}
 		r.Message = fmt.Sprintf("用法：mcbot %s [文件] [--json]\n%s。默认 scenario.yaml，支持 .yaml、.yml 和 .json。", r.Command, description[r.Command])
 		if r.Command != "init" {
@@ -171,6 +173,7 @@ func (p *processControl) configCommand(r *configReport, args []string) (int, *co
 		return 2, problem
 	}
 	r.Protocol, r.Steps = plan.Protocol, len(plan.Groups[0].Scenario.Steps)
+	r.Schedule, r.MaxConcurrent = plan.Schedule, plan.MaxConcurrent
 	for _, group := range plan.Groups {
 		r.Bots += len(group.Usernames)
 	}

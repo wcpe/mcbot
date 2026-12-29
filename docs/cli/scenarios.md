@@ -24,7 +24,7 @@ mcbot doctor --json
 mcbot run scenario.yaml --json
 ```
 
-按声明顺序逐组、逐名登录，每名 Bot 完成后退出再启动下一名，任一步失败即停止。写包为异步操作，退出前会为最近的动作留出 25 毫秒，`move_to` 额外预留一个 50 毫秒的物理更新周期。这段时间计入总时限。建议为观察结果预留 `wait`。退出码 0 表示客户端完成了操作，业务验收以服务端记录为准。
+默认按声明顺序逐组、逐名登录，每名 Bot 完成后退出再启动下一名。配置[分组与屏障](#分组与屏障)可以改变启动顺序和并发。写包为异步操作，退出前会为最近的动作留出 25 毫秒，`move_to` 额外预留一个 50 毫秒的物理更新周期。这段时间计入总时限。建议为观察结果预留 `wait`。退出码 0 表示客户端完成了操作，业务验收以服务端记录为准。
 
 ## 输出和退出码
 
@@ -169,10 +169,68 @@ scenario:
 | `if` | 进入时只判断一次 `when`。支持 `spawned`、`dead` 的布尔判断，或 `var` 和 `equals` 的文本相等比较。满足时执行 `then`，否则执行可选的 `else`。两边都在联网前校验 |
 | `repeat` | `count` 为 1–32 的整数或完整变量引用。每轮使用新状态，重新判断条件。上一轮完成后按调度时钟推进，避免即时动作连续占用执行线程 |
 
-分组仍串行登录。`parallel` 共享当前 Bot 的调度时钟，同一拍的即时动作按分支顺序串行提交。若一个分支包含 `move_to`，另一个可能同时移动、转向或重生，预检将拒绝该配置。可改用 `sequence` 或将 `limit` 设为 1。
+`parallel` 共享当前 Bot 的调度时钟，同一拍的即时动作按分支顺序串行提交。若一个分支包含 `move_to`，另一个可能同时移动、转向或重生，预检将拒绝该配置。可改用 `sequence` 或将 `limit` 设为 1。多名 Bot 的登录并发由 `run.maxConcurrent` 单独控制。
 
 控制结构最多嵌套 6 层。每名 Bot 最多展开 100 个步骤节点，按较长的条件路径和全部重复轮次计算，最多执行 1024 个步骤。预检会计算所有嵌套分支的峰值，并发上限为 4。步骤标识在同一个步骤数组中唯一，不同分支可以复用标识。
 
 控制步骤的 `timeoutMs` 默认 30000，含排队和重复时间。父步骤超时、首个子步骤失败、外部取消或断线都会终止未完成的子步骤，跳过排队分支及后续步骤。已提交的动作无法撤回。整次执行仍受 `run.timeoutMs` 限制。
 
-`run --json` 的 `steps` 是展开片段后的顶层步骤数。`branches` 按结束顺序记录 Bot 序号（从 1 开始）、配置位置和结果，结果为 `succeeded`、`failed`、`cancelled` 或 `skipped`。最多返回 1024 项，超出的数量记在 `omitted`。失败时 `at` 指向最先失败的步骤，片段错误同时显示调用和定义位置。完整示例见[控制步骤 JSON](https://github.com/wcpe/mcbot/blob/main/cmd/mcbot/testdata/control.json)。
+`run --json` 的 `steps` 是展开片段后的顶层步骤数。`branches` 按 Bot 序号汇总，每名 Bot 内按结束顺序记录配置位置和结果，结果为 `succeeded`、`failed`、`cancelled` 或 `skipped`。最多返回 1024 项，超出的数量记在 `omitted`。失败时 `at` 指向最先失败的步骤，片段错误同时显示调用和定义位置。完整示例见[控制步骤 JSON](https://github.com/wcpe/mcbot/blob/main/cmd/mcbot/testdata/control.json)。
+
+## 分组与屏障
+
+先检查 `mcbot run --help` 是否包含分批连接说明。v0.30.0 的文件入口仍串行登录。把下面的例子保存为 `groups.yaml`，用 `mcbot validate groups.yaml --json` 查看计划，确认测试服地址和版本后执行 `mcbot run groups.yaml --json`。
+
+```yaml
+schemaVersion: 1
+server: {address: "127.0.0.1:25565", protocol: "1.20.1"}
+run: {maxConcurrent: 4, timeoutMs: 20000}
+groups:
+  - name: red
+    usernameTemplate: "{{group}}_{{index}}"
+    count: 2
+    seed: 42
+    batchSize: 1
+    batchIntervalMs: 900
+    vars: {slot: 2}
+  - name: blue
+    usernames: [BlueOne, BlueTwo]
+    startDelayMs: 300
+    batchSize: 1
+    batchIntervalMs: 1700
+    vars: {slot: 5}
+scenario:
+  key: teams
+  steps:
+    - {id: spawn, type: wait_spawn}
+    - {id: meet, type: barrier, key: ready, release: {type: all}, timeoutMs: 8000}
+    - {id: pick, type: switch_item, slot: "{{slot}}"}
+    - {id: settle, type: wait, durationMs: 500}
+```
+
+红组计划在第 0 和 900 毫秒启动，蓝组在第 300 和 2000 毫秒启动。两组都使用 `ready`，各自到齐后才切槽。红组无需等蓝组。更多轮次见[双组示例](https://github.com/wcpe/mcbot/blob/main/cmd/mcbot/testdata/groups.yaml)。
+
+### 身份与启动时间
+
+- 每组选择 `usernames` 或 `usernameTemplate` 加 `count`。模板必须含一个 `{{index}}`，可使用 `{{group}}`。组内编号从 `startIndex` 开始，默认 1，可填 0–999999。展开后每个名字限 1–16 个英文字母、数字或下划线。所有组共 1–64 人，全局忽略大小写查重。
+- 可选的 `seed` 为 0–9007199254740991 的整数。指定时用组名和种子打乱该组的启动顺序，成员身份和序号不变。省略时保留声明顺序。
+- 组内第一个批次的偏移为 `startDelayMs`，其后每批增加 `batchIntervalMs`，两者默认 0。`batchSize` 为 1–64，默认 1。按计划偏移从早到晚分配名额，同一偏移按声明组序、组内计划顺序分配。偏移是最早启动时间，名额不足会顺延，网络到达次序可能不同。
+- `run.maxConcurrent` 为 1–64，默认 1，覆盖所有组。登录、执行、重入和收尾都占用名额，所有等待都计入总时限。JSON 的 `schedule` 按计划顺序给出 `bot`（全局声明序号，从 1 开始）、`group`、`member`、`batch`（均从 0 开始）和 `offsetMs`，不输出实际玩家名。
+
+### 组内放行
+
+屏障只统计当前进程、当前执行和当前组内已出生并走到此步骤的不同成员。片段调用、步骤位置、并行分支及每层重复轮次分别隔离。放行决定对本轮迟到者有效，下一轮重新计数。
+
+| release 写法 | 放行条件 |
+| --- | --- |
+| `{type: all}` | 全组到齐 |
+| `{type: count, value: 2}` | 至少 2 名组员到达 |
+| `{type: percent, value: 60}` | 计划人数乘以 60% 后向上取整，3 人组需 2 人 |
+
+人数与比例可以使用完整变量引用，比例为 1–100 的整数。预检拒绝超过组人数、超过总并发或因固定启动顺序必然占满名额的门槛。动态条件可能使成员错过屏障，请设置 `timeoutMs`，默认 60000 毫秒。每名成员从进入屏障步骤开始计时，整轮采用已到达成员中最早的截止时间。重入不会延长时限，缺席或退出不降低门槛。超时返回 `BARRIER_TIMEOUT`，若总时限先到则返回 `RUN_TIMEOUT`。
+
+### 断线与取消
+
+默认不重连。在组内配置 `reconnectAttempts: 1` 可为每个成员额外尝试一次，最多 3 次。`reconnectDelayMs` 为 1–60000，默认 250。仅可重试的连接故障或首次屏障放行、业务动作提交之前的断线允许重入。新连接使用同一身份，从头进入场景，旧连接的到达记录失效。已放行或发出业务动作后断开会停止运行，避免自动重放。
+
+首个最终失败会取消其他成员，停止后续批次和重入，等待所有已启动成员退出。中断也会关闭正在登录或等待的连接。服务端效果仍需独立观察，退出不会撤销已发送的动作。

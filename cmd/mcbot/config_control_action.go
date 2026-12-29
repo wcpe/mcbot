@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/wcpe/mcbot/bot"
@@ -10,6 +11,7 @@ import (
 // 子计划沿用顶层时钟、能力和取消检查。所有分支都在同一个 drive 调用栈内运行。
 type fileExecution struct {
 	group      *groupPlan
+	session    *fileSession
 	options    scenarioRunnerOptions
 	report     *configReport
 	botNumber  int
@@ -18,8 +20,17 @@ type fileExecution struct {
 }
 
 func (e *fileExecution) runner(plan *scenarioPlan) (*scenarioRunner, error) {
+	return e.runnerAt(plan, "")
+}
+
+func (e *fileExecution) runnerAt(plan *scenarioPlan, iteration string) (*scenarioRunner, error) {
 	opts := e.options
-	opts.Scenario = plan
+	// 多个成员共享不可变的步骤和索引，序号只写入当前执行副本。
+	local := *plan
+	if e.session != nil {
+		local.BotOrdinal = int64(e.session.member)
+	}
+	opts.Scenario = &local
 	opts.CohortKey = plan.Key
 	opts.EmitActionEvent = func(event actionEvent) {
 		if event.Status == "failed" || event.Status == "timed_out" {
@@ -34,6 +45,9 @@ func (e *fileExecution) runner(plan *scenarioPlan) (*scenarioRunner, error) {
 		if step.Type != "bot_op" && step.Type != "send_command" {
 			return
 		}
+		if e.session != nil {
+			e.session.committed.Store(true)
+		}
 		// WORKAROUND: mcproto 异步写包，短分支完成或汇合后仍须给最近的发送和物理更新留出时间。
 		delay := 25 * time.Millisecond
 		if step.Op == bot.ActionMoveTo {
@@ -45,7 +59,10 @@ func (e *fileExecution) runner(plan *scenarioPlan) (*scenarioRunner, error) {
 	}
 	opts.ActionFactory = func(step scenarioStep, _ *scenarioActionContext) scenarioAction {
 		if control := e.group.controls[step.ID]; control != nil {
-			return &controlAction{plan: control, exec: e, at: e.group.Sources[step.ID]}
+			return &controlAction{plan: control, exec: e, at: e.group.Sources[step.ID], iteration: iteration}
+		}
+		if step.Type == "barrier" {
+			return &fileBarrierAction{session: e.session, id: barrierRoundID{step.Key, step.ID, iteration}, required: e.group.barriers[step.ID]}
 		}
 		return createScenarioAction(step)
 	}
@@ -64,14 +81,15 @@ type activeBranch struct {
 }
 
 type controlAction struct {
-	plan    *controlPlan
-	exec    *fileExecution
-	at      string
-	active  []activeBranch
-	next    int
-	total   int
-	now     int64
-	stopped bool
+	plan      *controlPlan
+	exec      *fileExecution
+	at        string
+	iteration string
+	active    []activeBranch
+	next      int
+	total     int
+	now       int64
+	stopped   bool
 }
 
 func (a *controlAction) start(ctx *scenarioActionContext) scenarioActionResult {
@@ -128,10 +146,13 @@ func (a *controlAction) tick(ctx *scenarioActionContext, now int64) scenarioActi
 		}
 		i := a.next
 		index := i
+		iteration := a.iteration
 		if a.plan.kind == "repeat" {
 			index = 0
+			// 按结构编号，某个成员跳过一轮也不会把下一轮当成上一次到达。
+			iteration += "/" + strconv.Itoa(i)
 		}
-		child, err := a.exec.runner(&a.plan.branches[index])
+		child, err := a.exec.runnerAt(&a.plan.branches[index], iteration)
 		if err != nil {
 			return actionFailed("SCENARIO_ERROR", "无法创建子场景", nil)
 		}

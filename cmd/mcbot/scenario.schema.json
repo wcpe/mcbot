@@ -39,11 +39,25 @@
     "groups": {
       "type": "array", "minItems": 1, "maxItems": 64,
       "items": {
-        "type": "object", "additionalProperties": false, "required": ["name","usernames"],
+        "type": "object", "additionalProperties": false, "required": ["name"],
+        "oneOf": [
+          { "required": ["usernames"], "not": { "anyOf": [{"required":["usernameTemplate"]},{"required":["count"]},{"required":["startIndex"]}] } },
+          { "required": ["usernameTemplate","count"], "not": { "required": ["usernames"] } }
+        ],
+        "dependentRequired": { "reconnectDelayMs": ["reconnectAttempts"] },
         "properties": {
           "name": { "$ref": "#/$defs/id" },
           "profile": { "$ref": "#/$defs/profileRef" },
           "vars": { "$ref": "#/$defs/vars" },
+          "usernameTemplate": { "type": "string", "minLength": 9, "maxLength": 64, "pattern": "[{][{]index[}][}]" },
+          "count": { "type": "integer", "minimum": 1, "maximum": 64 },
+          "startIndex": { "type": "integer", "minimum": 0, "maximum": 999999, "default": 1 },
+          "seed": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "startDelayMs": { "type": "integer", "minimum": 0, "maximum": 86400000, "default": 0 },
+          "batchSize": { "type": "integer", "minimum": 1, "maximum": 64, "default": 1 },
+          "batchIntervalMs": { "type": "integer", "minimum": 0, "maximum": 3600000, "default": 0 },
+          "reconnectAttempts": { "type": "integer", "minimum": 0, "maximum": 3, "default": 0 },
+          "reconnectDelayMs": { "type": "integer", "minimum": 1, "maximum": 60000, "default": 250 },
           "usernames": {
             "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
             "items": { "type": "string", "pattern": "^[A-Za-z0-9_]{1,16}$" }
@@ -54,6 +68,7 @@
     "run": {
       "type": "object", "additionalProperties": false,
       "properties": {
+        "maxConcurrent": { "type": "integer", "minimum": 1, "maximum": 64, "default": 1 },
         "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 86400000, "default": 60000 }
       }
     },
@@ -104,7 +119,28 @@
       "else": {
         "if": { "properties": { "type": { "enum": ["sequence","parallel","if","repeat"] } }, "required": ["type"] },
         "then": { "$ref": "#/$defs/control" },
-        "else": { "$ref": "#/$defs/action" }
+        "else": {
+          "if": { "required": ["type"], "properties": { "type": { "const": "barrier" } } },
+          "then": { "$ref": "#/$defs/barrier" },
+          "else": { "$ref": "#/$defs/action" }
+        }
+      }
+    },
+    "barrier": {
+      "type": "object", "additionalProperties": false, "required": ["id","type","key","release"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" }, "type": { "const": "barrier" }, "key": { "$ref": "#/$defs/id" },
+        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 3600000, "default": 60000 },
+        "release": {
+          "type": "object", "additionalProperties": false, "required": ["type"],
+          "properties": {
+            "type": { "enum": ["all","count","percent"] },
+            "value": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 100 }, { "$ref": "#/$defs/variable" }] }
+          },
+          "if": { "properties": { "type": { "const": "all" } } },
+          "then": { "not": { "required": ["value"] } },
+          "else": { "required": ["value"] }
+        }
       }
     },
     "condition": {

@@ -29,14 +29,10 @@ type fileConfig struct {
 		Protocol json.RawMessage `json:"protocol"`
 	} `json:"server"`
 	Profile json.RawMessage `json:"profile"`
-	Groups  []struct {
-		Name      string          `json:"name"`
-		Usernames []string        `json:"usernames"`
-		Profile   json.RawMessage `json:"profile"`
-		Vars      variableDefs    `json:"vars"`
-	} `json:"groups"`
-	Run struct {
-		TimeoutMS int64 `json:"timeoutMs"`
+	Groups  []fileGroup     `json:"groups"`
+	Run     struct {
+		TimeoutMS     int64 `json:"timeoutMs"`
+		MaxConcurrent int   `json:"maxConcurrent"`
 	} `json:"run"`
 	Scenario struct {
 		Key   string            `json:"key"`
@@ -59,19 +55,25 @@ type fileStep struct {
 }
 
 type filePlan struct {
-	Address   string
-	Protocol  int32
-	Groups    []groupPlan
-	TimeoutMS int64
+	Address       string
+	Protocol      int32
+	Groups        []groupPlan
+	TimeoutMS     int64
+	MaxConcurrent int
+	Schedule      []launchSlot
 }
 
 type groupPlan struct {
-	Name      string
-	Usernames []string
-	Profile   *modproto.SimProfile
-	Scenario  scenarioPlan
-	Sources   map[string]string
-	controls  map[string]*controlPlan
+	together          int
+	Name              string
+	Usernames         []string
+	Profile           *modproto.SimProfile
+	Scenario          scenarioPlan
+	Sources           map[string]string
+	controls          map[string]*controlPlan
+	barriers          map[string]int
+	reconnectAttempts int
+	reconnectDelayMS  int64
 }
 
 func (v fileProfile) build(at string) (*modproto.SimProfile, *configError) {
@@ -154,7 +156,7 @@ func (lib *configLibrary) plan(c *fileConfig, options fileOptions) (*filePlan, *
 			return nil, invalidConfig("--profile", "找不到指定画像")
 		}
 	}
-	p := &filePlan{Address: addr, Protocol: protocol, TimeoutMS: c.Run.TimeoutMS}
+	p := &filePlan{Address: addr, Protocol: protocol, TimeoutMS: c.Run.TimeoutMS, MaxConcurrent: max(1, c.Run.MaxConcurrent)}
 	if p.TimeoutMS == 0 {
 		p.TimeoutMS = 60000
 	}
@@ -165,12 +167,23 @@ func (lib *configLibrary) plan(c *fileConfig, options fileOptions) (*filePlan, *
 			return nil, invalidConfig(at+".name", "分组名称重复")
 		}
 		names[group.Name] = true
-		for j, user := range group.Usernames {
+		members, problem := group.members(at)
+		if problem != nil {
+			return nil, problem
+		}
+		for j, user := range members {
 			key := strings.ToLower(user)
 			if !validBotUsername(user) || users[key] || len(users) >= 64 {
-				return nil, invalidConfig(fmt.Sprintf("%s.usernames[%d]", at, j), "名称重复、无效或总人数超过 64")
+				field := fmt.Sprintf("%s.usernames[%d]", at, j)
+				if group.Count > 0 {
+					field = at + ".usernameTemplate"
+				}
+				return nil, invalidConfig(field, "名称重复、无效或总人数超过 64")
 			}
 			users[key] = true
+		}
+		if problem := p.addLaunches(i, group, len(members)); problem != nil {
+			return nil, problem
 		}
 		profile := defaultProfile
 		if len(group.Profile) > 0 {
@@ -194,9 +207,13 @@ func (lib *configLibrary) plan(c *fileConfig, options fileOptions) (*filePlan, *
 		if problem != nil {
 			return nil, problem
 		}
-		g := groupPlan{Name: group.Name, Usernames: group.Usernames, Profile: sim,
+		g := groupPlan{Name: group.Name, Usernames: members, Profile: sim,
+			reconnectAttempts: group.ReconnectAttempts, reconnectDelayMS: group.ReconnectDelayMS,
 			Scenario: scenarioPlan{Key: c.Scenario.Key, Percent: 100, index: make(map[string]int)}, Sources: make(map[string]string)}
-		builder := stepBuilder{lib: lib, vars: scope, actions: actions, group: &g}
+		if group.Seed != nil {
+			g.Scenario.Seed = *group.Seed
+		}
+		builder := stepBuilder{lib: lib, vars: scope, actions: actions, group: &g, maxConcurrent: p.MaxConcurrent}
 		if problem := builder.compile(c.Scenario.Steps); problem != nil {
 			if len(c.Groups) > 1 {
 				problem.At = at + " -> " + problem.At
@@ -204,6 +221,9 @@ func (lib *configLibrary) plan(c *fileConfig, options fileOptions) (*filePlan, *
 			return nil, problem
 		}
 		p.Groups = append(p.Groups, g)
+	}
+	if problem := p.prepareLaunches(); problem != nil {
+		return nil, problem
 	}
 	return p, nil
 }
