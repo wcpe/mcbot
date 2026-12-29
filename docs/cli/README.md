@@ -8,6 +8,8 @@ sidebar_position: 1
 
 除单独注明外，以下示例基于 v0.25.0。先按[安装指南](../installation/README.md)准备可执行文件，用 `mcbot -h` 查看本机参数。仅在获授权的测试环境使用，先确认单个客户端能进服，再调整并发数。
 
+如果帮助列出 `init`、`validate`、`doctor` 和 `run`，可按[独立场景指南](scenarios.md)使用 YAML 或 JSON 编排动作。
+
 ## 查询版本
 
 v0.18.0 起支持离线查询。更早的程序请使用 `go version -m <可执行文件>`，避免将 `version` 作为普通启动参数传入。

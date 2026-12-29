@@ -2,6 +2,7 @@
 
 ## Unreleased（未发布）
 
+- 增加[独立场景](docs/cli/scenarios.md)和 `init`、`validate`、`doctor`、`run` 子命令。YAML 和 JSON 共用版本化 Schema、默认值和离线预检，支持 `--json` 输出。
 - 修复普通 IPC 和场景 `bot_op` 把 `move_to` 负半径当作默认值的问题。现在与 Go 和 Worker 一致返回 `ACTION_INVALID_ARGUMENT`，省略半径或填 0 时保留原有行为。详见[动作对照](docs/ipc/action-contract.md)。
 - 补充[可直接回放的 JSONL 样例](docs/ipc/README.md#最小回放)。在 Windows 和 Linux 的制品检查中用 [Go 和 Node.js](docs/ipc/README.md#跨语言回归) 验证旧模式、协商、动作、订阅和退出。
 - 修复 [GHCR 镜像验收](docs/releases/trusted-publishing.md)拉取成功后找不到镜像的问题，拉取和容器检查共用运行器的 Docker 套接字。

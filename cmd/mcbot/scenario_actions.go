@@ -1694,7 +1694,7 @@ func scenarioHashSeed(value string) uint32 {
 
 type botScenarioCapabilities struct {
 	mu              sync.Mutex
-	instance        *jmBotInstance
+	client          *bot.Bot
 	endedReason     string
 	goal            *scenarioPathfinderGoal
 	goalStartedAt   int64
@@ -1704,8 +1704,8 @@ type botScenarioCapabilities struct {
 	events          scenarioPathfinderEvents
 }
 
-func newBotScenarioCapabilities(instance *jmBotInstance) *botScenarioCapabilities {
-	return &botScenarioCapabilities{instance: instance}
+func newBotScenarioCapabilities(client *bot.Bot) *botScenarioCapabilities {
+	return &botScenarioCapabilities{client: client}
 }
 
 func (c *botScenarioCapabilities) now() int64 {
@@ -1713,10 +1713,7 @@ func (c *botScenarioCapabilities) now() int64 {
 }
 
 func (c *botScenarioCapabilities) bot() *bot.Bot {
-	if c.instance == nil {
-		return nil
-	}
-	return c.instance.b
+	return c.client
 }
 
 func (c *botScenarioCapabilities) isSpawned() bool {
