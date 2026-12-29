@@ -130,7 +130,7 @@ func (p *processControl) configCommand(r *configReport, args []string) (int, *co
 	if help {
 		description := map[string]string{
 			"init":     "创建本地演示文件，已有文件保持不变",
-			"validate": "离线检查全部配置与协议动作",
+			"validate": "离线检查全部配置、协议动作和 wait_response 字段绑定",
 			"doctor":   "离线诊断平台和配置，无默认文件时检查内嵌示例",
 			"run":      "按计划分批连接并运行场景，默认串行。使用 validate --json 查看启动顺序",
 		}

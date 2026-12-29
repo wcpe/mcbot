@@ -53,6 +53,8 @@ type Bot struct {
 	OnSpawn func()
 	// OnPayload 自定义负载观察钩子（调试用）。
 	OnPayload func(channel string, data []byte)
+	// OnSystemMessage 旁观已解码的普通系统消息，忽略动作栏。回调不得阻塞收包。
+	OnSystemMessage func(text string)
 	// OnBlockChange 方块变更旁观钩子：block_change 广播解码后回调。
 	// 服务端权威世界状态广播——挖掘/放置验收的正统裁决通道。
 	OnBlockChange func(x, y, z int32, state int64)
@@ -273,6 +275,9 @@ func (b *Bot) Run() (runErr error) {
 			}
 			if consumed {
 				continue
+			}
+			if name == "system_chat" && b.OnSystemMessage != nil {
+				b.observeSystemMessage(stripPacketID(p))
 			}
 			if name == "start_configuration" {
 				if len(stripPacketID(p)) != 0 {

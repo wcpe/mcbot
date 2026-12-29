@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wcpe/mcbot/bot"
@@ -17,6 +18,8 @@ type fileExecution struct {
 	botNumber  int
 	failureAt  string
 	closeAfter time.Time
+	inbox      *responseInbox
+	captured   fileVariables
 }
 
 func (e *fileExecution) runner(plan *scenarioPlan) (*scenarioRunner, error) {
@@ -57,7 +60,19 @@ func (e *fileExecution) runnerAt(plan *scenarioPlan, iteration string) (*scenari
 			e.closeAfter = end
 		}
 	}
-	opts.ActionFactory = func(step scenarioStep, _ *scenarioActionContext) scenarioAction {
+	opts.ActionFactory = func(step scenarioStep, ctx *scenarioActionContext) scenarioAction {
+		if response := e.group.responses[step.ID]; response != nil {
+			return &responseAction{exec: e, plan: response}
+		}
+		if binding := e.group.bindings[step.ID]; binding != nil {
+			bound, problem := binding.bind(e.captured)
+			if problem != nil {
+				return &bindingFailure{exec: e, field: strings.TrimPrefix(problem.At, "$")}
+			}
+			bound.ID = step.ID
+			ctx.Step = bound
+			return createScenarioAction(bound)
+		}
 		if control := e.group.controls[step.ID]; control != nil {
 			return &controlAction{plan: control, exec: e, at: e.group.Sources[step.ID], iteration: iteration}
 		}
@@ -96,7 +111,16 @@ func (a *controlAction) start(ctx *scenarioActionContext) scenarioActionResult {
 	a.total = len(a.plan.branches)
 	switch a.plan.kind {
 	case "if":
-		if !a.plan.condition.evaluate(ctx.Capabilities) {
+		condition := a.plan.condition
+		matched := condition.evaluate(ctx.Capabilities)
+		if condition.dynamic {
+			value, ok := a.exec.captured[condition.Var]
+			if !ok {
+				return actionFailed("RESPONSE_MISSING", "条件依赖的响应尚未捕获", nil)
+			}
+			matched = value == condition.expected
+		}
+		if !matched {
 			a.next = 1
 		}
 		a.total = a.next + 1

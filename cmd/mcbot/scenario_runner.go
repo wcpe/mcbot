@@ -165,6 +165,8 @@ type scenarioActionResult struct {
 	CorrelationToken string
 	SignalAccepted   bool
 	JumpToStepID     string
+	// 仅允许截止前收到的帧完成解码，父层和整次运行的截止时间仍然生效。
+	pendingResponse bool
 }
 
 type scenarioAction interface {
@@ -441,7 +443,7 @@ func (r *scenarioRunner) tickLocked(now int64) {
 		}
 		return
 	}
-	if stepDeadlineReached || r.runDeadlineReachedLocked(now) {
+	if (stepDeadlineReached && !result.pendingResponse) || r.runDeadlineReachedLocked(now) {
 		r.timeoutAttemptLocked(now)
 	}
 }
@@ -985,7 +987,8 @@ func (r *scenarioRunner) rememberTerminalLocked(current *runningAction) {
 }
 
 func canResolveAtDeadline(attempt *runningAction, now int64) bool {
-	if attempt.step.Type == "barrier" {
+	// 响应按到达时刻而非消费时刻判定，最后一拍只取已在截止前送达的结果。
+	if attempt.step.Type == "wait_response" || attempt.step.Type == "barrier" {
 		return true
 	}
 	if now != attempt.context.Deadline {
@@ -1030,6 +1033,8 @@ func intrinsicDurationMS(step scenarioStep) (int64, bool) {
 
 func timeoutErrorCode(stepType string) string {
 	switch stepType {
+	case "wait_response":
+		return "RESPONSE_TIMEOUT"
 	case "file_control":
 		return "STEP_TIMEOUT"
 	case "wait_probe_event":

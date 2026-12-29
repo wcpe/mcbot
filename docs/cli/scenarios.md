@@ -76,6 +76,7 @@ scenario:
 | 步骤 type | 参数与语义 |
 | --- | --- |
 | `wait_spawn` | 等待服务端首次下发位置 |
+| [`wait_response`](responses.md) | 先登记等待，再按需发送请求，匹配当前连接上的响应并提取字段 |
 | `wait` | `durationMs` 为 1–3600000，且不能超过步骤超时 |
 | `send_command` | `command` 为以 `/` 开头的单行命令，可插入场景变量 |
 | `switch_item`、`use_item` | 前者指定 `slot` 为 0–8，后者可指定 `hand` 为 0 或 1，默认主手 0 |
