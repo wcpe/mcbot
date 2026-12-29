@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"time"
 )
 
@@ -14,7 +15,7 @@ func (rt *jmRuntime) runScenario(i *jmBotInstance) {
 		value := i.scenario.RunDeadlineUnixMS
 		deadline = &value
 	}
-	capabilities := newBotScenarioCapabilities(i)
+	capabilities := newBotScenarioCapabilities(i.b)
 	runner, err := newScenarioRunner(scenarioRunnerOptions{
 		BotID:        i.cfg.ID,
 		BotName:      i.cfg.Name,
@@ -63,38 +64,12 @@ func (rt *jmRuntime) runScenario(i *jmBotInstance) {
 		return
 	}
 
-	botDone := i.b.Done()
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
-	naturalCompletion := false
-runLoop:
-	for {
-		select {
-		case <-runner.done:
-			naturalCompletion = true
-			break runLoop
-		case <-i.ctx.Done():
-			runner.cancel("Bot 已停止", time.Now().UnixMilli())
-			break runLoop
-		case <-botDone:
-			if i.ctx.Err() != nil {
-				runner.cancel("Bot 已停止", time.Now().UnixMilli())
-			} else {
-				rt.mu.Lock()
-				reason := i.endReason
-				rt.mu.Unlock()
-				if reason == "" {
-					reason = "连接已结束"
-				}
-				runner.connectionEnded(reason, time.Now().UnixMilli())
-			}
-			break runLoop
-		case now := <-ticker.C:
-			runner.tick(now.UnixMilli())
-		}
-	}
-	// 场景自身走完所有步骤、失败或运行截止时补发合成终态，控制面据此自动收束运行。
-	// 收到停止信号或连接断开时已经显式取消，不再补发，避免与停止流程竞争。
+	naturalCompletion := runner.drive(i.ctx, i.b.Done(), func() string {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return i.endReason
+	})
+	// 只有自然终态需要补发事件，避免与停止或断线流程竞争。
 	if naturalCompletion {
 		if event, ok := runner.completionEvent(time.Now().UnixMilli()); ok {
 			rt.sink.Action(event)
@@ -110,4 +85,32 @@ runLoop:
 	}
 	rt.mu.Unlock()
 	rt.restoreBehavior(i)
+}
+
+// 两个入口共用同一时钟和终止规则。调用方负责启动、提取终态和释放资源。
+func (runner *scenarioRunner) drive(ctx context.Context, botDone <-chan struct{}, endReason func() string) bool {
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-runner.done:
+			return true
+		case <-ctx.Done():
+			runner.cancel("Bot 已停止", time.Now().UnixMilli())
+			return false
+		case <-botDone:
+			if ctx.Err() != nil {
+				runner.cancel("Bot 已停止", time.Now().UnixMilli())
+			} else {
+				reason := endReason()
+				if reason == "" {
+					reason = "连接已结束"
+				}
+				runner.connectionEnded(reason, time.Now().UnixMilli())
+			}
+			return false
+		case now := <-ticker.C:
+			runner.tick(now.UnixMilli())
+		}
+	}
 }

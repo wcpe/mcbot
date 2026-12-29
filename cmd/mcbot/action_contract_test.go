@@ -135,7 +135,7 @@ func TestActionEntryParity(t *testing.T) {
 			}
 			defer b.Close()
 			session := &ipcSession{ctx: t.Context()}
-			caps := newBotScenarioCapabilities(&jmBotInstance{b: b})
+			caps := newBotScenarioCapabilities(b)
 			for _, in := range inputs {
 				var err error
 				switch entry {

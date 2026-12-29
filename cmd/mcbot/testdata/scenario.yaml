@@ -1,0 +1,22 @@
+schemaVersion: 1
+server:
+  address: "127.0.0.1:25565"
+  protocol: "1.20.1"
+profile:
+  loader: vanilla
+groups:
+  - name: local
+    usernames: [DemoBot]
+run:
+  timeoutMs: 60000
+scenario:
+  key: demo
+  steps:
+    - id: spawn
+      type: wait_spawn
+    - id: select
+      type: switch_item
+      slot: 2
+    - id: settle
+      type: wait
+      durationMs: 500

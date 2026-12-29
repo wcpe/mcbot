@@ -40,11 +40,18 @@ func (p *processControl) run(args []string) int {
 	if len(args) > 0 && args[0] == "capabilities" {
 		return runCapabilities(args[1:], os.Stdout, os.Stderr)
 	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "init", "validate", "run", "doctor":
+			return p.runConfigCLI(args[0], args[1:], os.Stdout, os.Stderr)
+		}
+	}
 	flags := flag.NewFlagSet("mcbot", flag.ContinueOnError)
 	// flag 的默认报错会复制未通过校验的原始参数。
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "用法：mcbot [参数]、mcbot version [--json]、mcbot --version [--json] 或 mcbot capabilities [--json] [--protocol 763] [--require move,use_item]")
+		fmt.Fprintln(flags.Output(), "场景：mcbot init|validate|run|doctor [文件] [--json]，使用子命令 --help 查看说明")
 		flags.PrintDefaults()
 	}
 	cpuprofile := flags.String("cpuprofile", "", "CPU profile 输出文件")

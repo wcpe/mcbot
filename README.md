@@ -60,6 +60,8 @@ mcbot -addr 127.0.0.1:25565 -protocol 1.21.1 -count 1 -move=false
 
 ## 下一步
 
+如果 `mcbot --help` 已列出 `init`，可在空目录运行 `mcbot init`、`mcbot validate` 和 `mcbot doctor --json`。准备好本地测试服后，用 `mcbot run scenario.yaml` 执行[独立场景](docs/cli/scenarios.md)。
+
 - [CLI 参数、加载器画像和分片](docs/cli/README.md) · [动作执行语义](docs/ipc/action-contract.md) · [文档索引](docs/README.md)
 - [安装、回退与卸载](docs/installation/README.md) · [兼容矩阵](docs/development/dependency-upgrades.md) · [问题排查](SUPPORT.md)
 - [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [私密安全报告](SECURITY.md) · [MIT 许可证](LICENSE)
