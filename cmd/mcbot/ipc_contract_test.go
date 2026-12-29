@@ -9,11 +9,11 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wcpe/mcbot/internal/testcli"
 	"github.com/wcpe/mcbot/ipcclient"
 	"github.com/wcpe/mcproto/testkit"
 	"github.com/wcpe/mcproto/version"
@@ -63,18 +63,9 @@ func runIPCTranscript(t *testing.T, input string) []ipcclient.Event {
 	return events
 }
 
-func buildIPCTestBinary(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "mcbot-ipc")
-	if os.PathSeparator == '\\' {
-		bin += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("构建 IPC 测试程序失败: %v %s", err, output)
-	}
-	return bin
-}
+func TestMain(m *testing.M) { testcli.Main(m) }
+
+func buildIPCTestBinary(t *testing.T) string { t.Helper(); return testcli.Path(t) }
 
 func eventNames(events []ipcclient.Event) string {
 	names := make([]string, 0, len(events))

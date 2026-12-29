@@ -21,6 +21,8 @@ sidebar_position: 2
 
 ## 维护者入口
 
+- [测试产物管理](development/test-artifacts.md) 设置并行度、预览清理并轮换测试报告
+
 - [依赖升级与回退](development/dependency-upgrades.md) 维护 mcproto 兼容矩阵和版本切换流程
 - [可信发布](releases/trusted-publishing.md) 配置 npm、GitHub Packages、GHCR 和来源证明
 - [包边界与协作规范](development/CONVENTIONS.md) 了解 Go 包、性能和崩溃隔离要求

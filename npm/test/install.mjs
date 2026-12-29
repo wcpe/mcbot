@@ -35,7 +35,7 @@ const packages = archives(resolve(base, values.packs), manifest);
 
 // 单独的 HOME、全局前缀、缓存和配置，不继承开发机的注册表、凭据或已安装的包。
 function sandbox(t, registryURL) {
-  const parent = resolve(base, '.tmp');
+  const parent = process.env.MC_TEST_WORK || resolve(base, '.tmp');
   mkdirSync(parent, { recursive: true });
   const cwd = mkdtempSync(join(parent, 'npm test '));
   t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 4 }));

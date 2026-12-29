@@ -12,10 +12,12 @@
 
 ```sh
 gofmt -l .
-go vet -tags=standalone ./...
-go test -count=1 -tags=standalone -timeout=12m ./...
+go vet -p=2 -tags=standalone ./...
+go run -p=2 ./internal/testrun
 git diff --check
 ```
+
+本地入口默认只启动 `./internal/standalone` 的独立检查，该检查内部会执行一次全量测试和静态检查。专项测试可使用 `go run -p=2 ./internal/testrun -- go test -count=1 ./bot`。保留策略和清理预览见[测试产物管理](docs/development/test-artifacts.md)。
 
 | 改动范围 | 补充验证 |
 | --- | --- |
