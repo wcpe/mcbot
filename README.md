@@ -77,10 +77,10 @@ mcbot -addr 127.0.0.1:25565 -protocol 1.21.1 -count 1 -move=false
 在仓库根目录用 Go 自带的测试工具执行，开发机可保留联调用的 `go.work`。
 
 ```bash
-GOWORK=off go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
+GOWORK=off go run -p=2 ./internal/testrun
 ```
 
-PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `go test` 命令。恢复联调时还原原来的环境变量。
+PowerShell 在当前终端先设置 `$env:GOWORK = 'off'`，再执行同一条 `go run` 命令。恢复联调时还原原来的环境变量。默认只启动独立检查，由它运行一次全量测试。详见[测试产物管理](docs/development/test-artifacts.md)。
 
 检查会拒绝本地路径替换，核对模块清单、校验和、实际选中的 mcproto 和 CLI 内嵌依赖。它还会核对版本查询与 Worker 握手，启动普通 IPC，执行外部 SDK 消费测试、临时 `go install`、全量 Go 测试（含 gRPC Worker 握手）及 `go vet`。消费测试通过临时文件代理装载当前平台的候选源码和已校验的依赖，使用隔离的安装目录，保留开发机上的 mcbot。
 

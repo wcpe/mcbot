@@ -20,10 +20,10 @@ mcbot 基于 [mcproto](https://github.com/wcpe/mcproto) 管理机器人生命周
 
 ```sh
 gofmt -l .
-go vet -tags=standalone ./...
-go test -count=1 -tags=standalone -timeout=12m ./...
+go vet -p=2 -tags=standalone ./...
+go run -p=2 ./internal/testrun
 ```
 
 - 同步[使用文档](docs/README.md)和[变更记录](CHANGELOG.md)。只在正式标签确定后填写版本号。
-- 过程日志、抓包、截图和报告放在 `.tmp/` 或仓库外。检查暂存差异、链接和隐私，列明运行过的命令、结果和未覆盖范围。
+- 按[测试产物规则](.claude/rules/test-artifacts.md)运行和收尾。专项测试用 `go run ./internal/testrun -- 命令 参数`，大文件使用 `MC_TEST_WORK`，只将脱敏摘要交给 `MC_TEST_REPORTS`。检查暂存差异、链接和隐私，列明运行过的命令、结果和未覆盖范围。
 - 注释和提交说明使用中文。提交、推送、PR、合并及发布按当前授权范围执行。[发布与恢复](docs/releases/distribution.md#手动发布与恢复)由维护者手动选择模式及渠道。

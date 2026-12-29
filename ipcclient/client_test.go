@@ -3,25 +3,15 @@ package ipcclient
 import (
 	"errors"
 	"io"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
+
+	"github.com/wcpe/mcbot/internal/testcli"
 )
 
-func buildClientBinary(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "mcbot")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", bin, "../cmd/mcbot")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("构建 mcbot 失败: %v %s", err, out)
-	}
-	return bin
-}
+func TestMain(m *testing.M) { testcli.Main(m) }
+
+func buildClientBinary(t *testing.T) string { t.Helper(); return testcli.Path(t) }
 
 // TestIPCClientPingPong 通过独立进程验证旧客户端的探测命令。
 func TestIPCClientPingPong(t *testing.T) {

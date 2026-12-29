@@ -54,12 +54,14 @@ bin/release verify -dir dist -version v0.0.0 -revision "$(git rev-parse HEAD)"
 
 ### 维护者本地验证
 
-在仓库根目录准备已校验的完整 `dist`，使用 Go、Node.js 24、npm 11 和 tar。工具没有第三方 Node.js 依赖。下面的命令生成本地压缩包，测试时在回环地址启动只读临时注册表，不发布到任何外部渠道。
+在仓库根目录准备已校验的完整 `dist`，使用 Go、Node.js 24、npm 11 和 tar。工具没有第三方 Node.js 依赖。下面的命令在 POSIX shell 中生成本地压缩包，测试时在回环地址启动只读临时注册表，不发布到任何外部渠道。三条命令共用同一次测试的工作目录，结束后回收安装环境及压缩包。
 
 ```sh
-npm --prefix npm run pack:cli -- --dir dist --registry npm --out .tmp/packages/npm
-npm --prefix npm run pack:cli -- --dir dist --registry github --out .tmp/packages/github
-npm --prefix npm test -- --dir dist --packs .tmp/packages/npm --github .tmp/packages/github
+go run -p=2 ./internal/testrun -- sh -ec '
+  npm --prefix npm run pack:cli -- --dir dist --registry npm --out "$MC_TEST_WORK/packages/npm"
+  npm --prefix npm run pack:cli -- --dir dist --registry github --out "$MC_TEST_WORK/packages/github"
+  npm --prefix npm test -- --dir dist --packs "$MC_TEST_WORK/packages/npm" --github "$MC_TEST_WORK/packages/github"
+'
 ```
 
 打包调用 `internal/release verify`，可附加 `--version vX.Y.Z --revision <完整提交号>` 绑定目标。不覆盖已有输出目录。检查全部五个平台的文件、摘要和依赖后才调用 `npm pack --offline --ignore-scripts`。入口文件为 `wcpe-mcbot-X.Y.Z.tgz`，平台文件为 `wcpe-mcbot-X.Y.Z-<os>-<cpu>.tgz`，原生程序返回 `vX.Y.Z`。
@@ -112,12 +114,13 @@ GitHub Packages 发布任务应使用关联仓库的工作流身份，单独授�
 发布后使用维护工具的 `consume` 命令从真实渠道安装固定版本。它在独立工作目录中运行，不读取本地 Go 工作区、npm 用户配置或 Docker 默认凭据，也不会发布、覆盖或删除任何渠道内容。默认验证 GitHub Release、Go 模块和公共 npm。每个渠道单独记录 `passed` 或 `failed`，一个渠道失败时仍继续验证其他渠道，并以非零退出码结束。
 
 ```bash
-GOWORK=off go run -mod=readonly ./internal/release consume \
+GOWORK=off go run -p=2 ./internal/testrun -- go run -mod=readonly ./internal/release consume \
   -version v0.25.0 \
   -revision 51f179668f71de3a5d2085a4447762af8a0f8c26 \
-  -channels release,go,npm \
-  -report .tmp/consumer-v0.25.0.json
+  -channels release,go,npm
 ```
+
+通过[测试入口](../development/test-artifacts.md)执行时，消费工具默认把 `consumer.json` 写入本轮报告目录，安装副本和冷缓存随命令退出清理。仅需复查结果时不要指定 `-work-dir`。显式指定该参数会保留整份工作目录，显式 `-report` 覆盖默认报告位置，位于托管目录之外的输出需自行收尾。
 
 `-revision` 填目标版本的完整提交号，可从对应 Release 的 `manifest.json` 核对。只有当前检出与标签指向同一提交时才可使用 `git rev-parse HEAD`。示例不传 `-previous`，因此**不覆盖旧版回退**。当前工具会对旧版也要求 `exiting`，而 v0.24.0 没有该事件。验证这一组合时请按[回退流程](../installation/README.md#切换版本与排查-path)单独启动旧版，检查 `ready`、`pong` 和退出码 0，并分别记录两项结果。
 
