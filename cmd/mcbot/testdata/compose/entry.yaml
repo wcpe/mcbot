@@ -1,0 +1,16 @@
+schemaVersion: 1
+include: [shared/actions.yaml]
+vars: {slot: 2, protocol: "1.20.1"}
+server: {address: "127.0.0.1:25565", protocol: "{{protocol}}"}
+profile: plain
+groups:
+  - name: first
+    usernames: [DemoBot]
+    vars: {slot: 5}
+    profile: modded
+  - name: second
+    usernames: [DemoPlain]
+scenario:
+  key: demo
+  steps:
+    - {id: demo, use: shared}

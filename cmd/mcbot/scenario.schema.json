@@ -3,43 +3,47 @@
   "title": "mcbot 独立场景 v1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "server", "groups", "scenario"],
+  "required": ["schemaVersion"],
+  "if": { "required": ["library"] },
+  "then": { "properties": { "server": false, "groups": false, "profile": false, "run": false, "scenario": false } },
+  "else": { "required": ["server","groups","scenario"] },
   "properties": {
     "schemaVersion": { "type": "integer", "const": 1 },
+    "library": { "const": true },
+    "include": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 256 } },
+    "vars": { "$ref": "#/$defs/vars" },
+    "profiles": {
+      "type": "array", "maxItems": 64, "items": {
+        "type": "object", "additionalProperties": false, "required": ["name","value"],
+        "properties": { "name": { "$ref": "#/$defs/id" }, "value": { "$ref": "#/$defs/profile" } }
+      }
+    },
+    "fragments": {
+      "type": "array", "maxItems": 100, "items": {
+        "type": "object", "additionalProperties": false, "required": ["name","steps"],
+        "properties": { "name": { "$ref": "#/$defs/id" }, "steps": { "$ref": "#/$defs/steps" } }
+      }
+    },
     "server": {
       "type": "object", "additionalProperties": false, "required": ["address"],
       "properties": {
-        "address": { "type": "string", "maxLength": 260, "pattern": "^(\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9_.-]+):[0-9]{1,5}$" },
-        "protocol": {
-          "default": 763,
+        "address": { "anyOf": [{ "type": "string", "maxLength": 260, "pattern": "^(\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9_.-]+):[0-9]{1,5}$" }, { "$ref": "#/$defs/variable" }] },
+        "protocol": { "default": 763, "anyOf": [{
           "enum": [763,764,765,766,767,768,769,770,771,772,773,774,
             "763","764","765","766","767","768","769","770","771","772","773","774",
             "1.20","1.20.1","1.20.2","1.20.3","1.20.4","1.20.5","1.20.6","1.21","1.21.1","1.21.2","1.21.3","1.21.4","1.21.5","1.21.6","1.21.7","1.21.8","1.21.9","1.21.10","1.21.11"]
-        }
+        }, { "$ref": "#/$defs/variable" }] }
       }
     },
-    "profile": {
-      "type": "object", "additionalProperties": false, "required": ["loader"],
-      "properties": {
-        "loader": { "enum": ["vanilla","forge","fabric","neoforge"] },
-        "mods": {
-          "type": "array", "maxItems": 256, "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" }
-        },
-        "channels": {
-          "type": "array", "maxItems": 128, "uniqueItems": true,
-          "items": { "type": "string", "maxLength": 128, "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$" }
-        }
-      },
-      "if": { "properties": { "loader": { "const": "vanilla" } } },
-      "then": { "properties": { "mods": { "maxItems": 0 }, "channels": { "maxItems": 0 } } }
-    },
+    "profile": { "$ref": "#/$defs/profileRef" },
     "groups": {
       "type": "array", "minItems": 1, "maxItems": 64,
       "items": {
         "type": "object", "additionalProperties": false, "required": ["name","usernames"],
         "properties": {
           "name": { "$ref": "#/$defs/id" },
+          "profile": { "$ref": "#/$defs/profileRef" },
+          "vars": { "$ref": "#/$defs/vars" },
           "usernames": {
             "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
             "items": { "type": "string", "pattern": "^[A-Za-z0-9_]{1,16}$" }
@@ -57,23 +61,110 @@
       "type": "object", "additionalProperties": false, "required": ["key","steps"],
       "properties": {
         "key": { "$ref": "#/$defs/id" },
-        "steps": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/step" } }
+        "steps": { "$ref": "#/$defs/steps" }
       }
     }
   },
   "$defs": {
-    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "variable": { "type": "string", "pattern": "^[{][{][A-Za-z][A-Za-z0-9]{0,31}[}][}]$" },
+    "vars": {
+      "type": "object", "maxProperties": 64, "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9]{0,31}$" },
+      "additionalProperties": {
+        "anyOf": [
+          { "type": ["number","boolean","string"], "maxLength": 256 },
+          { "type": "object", "required": ["env"], "additionalProperties": false,
+            "properties": { "env": { "type": "string", "pattern": "^MCBOT_VAR_[A-Z][A-Z0-9_]{0,63}$" } } }
+        ]
+      }
+    },
+    "profileRef": { "anyOf": [ { "$ref": "#/$defs/profile" }, { "$ref": "#/$defs/id" } ] },
+    "profile": {
+      "type": "object", "additionalProperties": false, "required": ["loader"],
+      "properties": {
+        "loader": { "enum": ["vanilla","forge","fabric","neoforge"] },
+        "mods": {
+          "type": "array", "maxItems": 256, "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$" }
+        },
+        "channels": {
+          "type": "array", "maxItems": 128, "uniqueItems": true,
+          "items": { "type": "string", "maxLength": 128, "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$" }
+        }
+      },
+      "if": { "properties": { "loader": { "const": "vanilla" } } },
+      "then": { "properties": { "mods": { "maxItems": 0 }, "channels": { "maxItems": 0 } } }
+    },
+    "steps": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "#/$defs/step" } },
     "step": {
+      "if": { "required": ["use"] },
+      "then": {
+        "type": "object", "additionalProperties": false, "required": ["id","use"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "use": { "$ref": "#/$defs/id" } }
+      },
+      "else": {
+        "if": { "properties": { "type": { "enum": ["sequence","parallel","if","repeat"] } }, "required": ["type"] },
+        "then": { "$ref": "#/$defs/control" },
+        "else": { "$ref": "#/$defs/action" }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "oneOf": [
+        { "required": ["var","equals"], "additionalProperties": false, "properties": {
+          "var": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,31}$" },
+          "equals": { "type": ["string","boolean","number"], "maxLength": 256 }
+        } },
+        { "required": ["spawned"], "additionalProperties": false, "properties": { "spawned": { "type": "boolean" } } },
+        { "required": ["dead"], "additionalProperties": false, "properties": { "dead": { "type": "boolean" } } }
+      ]
+    },
+    "control": {
+      "type": "object", "required": ["type","id"], "unevaluatedProperties": false,
+      "properties": {
+        "type": { "enum": ["sequence","parallel","if","repeat"] },
+        "id": { "$ref": "#/$defs/id" },
+        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 3600000 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["sequence","repeat"] } } },
+          "then": { "required": ["steps"], "properties": { "steps": { "$ref": "#/$defs/steps" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "repeat" } } },
+          "then": { "required": ["count"], "properties": {
+            "count": { "anyOf": [ { "type": "integer", "minimum": 1, "maximum": 32 }, { "$ref": "#/$defs/variable" } ] }
+          } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "parallel" } } },
+          "then": { "required": ["branches"], "properties": {
+            "branches": { "type": "array", "minItems": 2, "maxItems": 8, "items": { "$ref": "#/$defs/steps" } },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 4 }
+          } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "if" } } },
+          "then": { "required": ["when","then"], "properties": {
+            "when": { "$ref": "#/$defs/condition" },
+            "then": { "$ref": "#/$defs/steps" },
+            "else": { "$ref": "#/$defs/steps" }
+          } }
+        }
+      ]
+    },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "action": {
       "type": "object", "required": ["type","id"], "unevaluatedProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" },
-        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 3600000 },
+        "timeoutMs": { "anyOf": [{ "type": "integer", "minimum": 100, "maximum": 3600000 }, { "$ref": "#/$defs/variable" }] },
         "type": { "enum": ["wait_spawn","wait","send_command","switch_item","use_item","swing","look","move","look_move","move_to","attack","interact_entity","respawn","close_window"] }
       },
       "allOf": [
         {
           "if": { "properties": { "type": { "const": "wait" } } },
-          "then": { "required": ["durationMs"], "properties": { "durationMs": { "type": "integer", "minimum": 1, "maximum": 3600000 } } }
+          "then": { "required": ["durationMs"], "properties": { "durationMs": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 3600000 }, { "$ref": "#/$defs/variable" }] } } }
         },
         {
           "if": { "properties": { "type": { "const": "send_command" } } },
@@ -81,33 +172,33 @@
         },
         {
           "if": { "properties": { "type": { "const": "switch_item" } } },
-          "then": { "required": ["slot"], "properties": { "slot": { "type": "integer", "minimum": 0, "maximum": 8 } } }
+          "then": { "required": ["slot"], "properties": { "slot": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 8 }, { "$ref": "#/$defs/variable" }] } } }
         },
         {
           "if": { "properties": { "type": { "const": "use_item" } } },
-          "then": { "properties": { "hand": { "type": "integer", "enum": [0,1], "default": 0 } } }
+          "then": { "properties": { "hand": { "anyOf": [{ "type": "integer", "enum": [0,1], "default": 0 }, { "$ref": "#/$defs/variable" }] } } }
         },
         {
           "if": { "properties": { "type": { "enum": ["attack","interact_entity"] } } },
-          "then": { "required": ["entityId"], "properties": { "entityId": { "type": "integer", "minimum": 1, "maximum": 2147483647 } } }
+          "then": { "required": ["entityId"], "properties": { "entityId": { "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 2147483647 }, { "$ref": "#/$defs/variable" }] } } }
         },
         {
           "if": { "properties": { "type": { "enum": ["move","look_move","move_to"] } } },
           "then": { "required": ["x","y","z"], "properties": {
-            "x": { "type": "number", "minimum": -30000000, "maximum": 30000000 },
-            "y": { "type": "number", "minimum": -20000000, "maximum": 20000000 },
-            "z": { "type": "number", "minimum": -30000000, "maximum": 30000000 }
+            "x": { "anyOf": [{ "type": "number", "minimum": -30000000, "maximum": 30000000 }, { "$ref": "#/$defs/variable" }] },
+            "y": { "anyOf": [{ "type": "number", "minimum": -20000000, "maximum": 20000000 }, { "$ref": "#/$defs/variable" }] },
+            "z": { "anyOf": [{ "type": "number", "minimum": -30000000, "maximum": 30000000 }, { "$ref": "#/$defs/variable" }] }
           } }
         },
         {
           "if": { "properties": { "type": { "const": "move_to" } } },
-          "then": { "properties": { "radius": { "type": "number", "minimum": 0, "default": 0.6 } } }
+          "then": { "properties": { "radius": { "anyOf": [{ "type": "number", "minimum": 0, "default": 0.6 }, { "$ref": "#/$defs/variable" }] } } }
         },
         {
           "if": { "properties": { "type": { "enum": ["look","look_move"] } } },
           "then": { "required": ["yaw","pitch"], "properties": {
-            "yaw": { "type": "number", "minimum": -360, "maximum": 360 },
-            "pitch": { "type": "number", "minimum": -90, "maximum": 90 }
+            "yaw": { "anyOf": [{ "type": "number", "minimum": -360, "maximum": 360 }, { "$ref": "#/$defs/variable" }] },
+            "pitch": { "anyOf": [{ "type": "number", "minimum": -90, "maximum": 90 }, { "$ref": "#/$defs/variable" }] }
           } }
         }
       ]

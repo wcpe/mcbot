@@ -33,10 +33,10 @@ func TestFileConfigEquivalentPlans(t *testing.T) {
 	if problem != nil || !reflect.DeepEqual(y, j) {
 		t.Fatalf("配对计划不一致: %v", problem)
 	}
-	steps := y.Scenario.Steps
-	if y.Protocol != 763 || y.Profile != nil || y.TimeoutMS != 60000 || len(steps) != 3 || steps[0].Type != "wait_spawn" ||
+	steps := y.Groups[0].Scenario.Steps
+	if y.Protocol != 763 || y.Groups[0].Profile != nil || y.TimeoutMS != 60000 || len(steps) != 3 || steps[0].Type != "wait_spawn" ||
 		steps[0].TimeoutMS != 30000 || steps[1].Op != "held_item" || string(steps[1].Args) != `{"slot":2}` ||
-		steps[2].DurationMS != 500 || y.Scenario.index["settle"] != 2 {
+		steps[2].DurationMS != 500 || y.Groups[0].Scenario.index["settle"] != 2 {
 		t.Fatal("默认值、动作参数或顺序错误")
 	}
 	minimal := `{"schemaVersion":1,"server":{"address":"127.0.0.1:25565"},"groups":[{"name":"local","usernames":["DemoBot"]}],"scenario":{"key":"demo","steps":[{"type":"wait_spawn","id":"spawn"},{"type":"switch_item","id":"select","slot":2},{"type":"wait","id":"settle","durationMs":500}]}}`
@@ -99,14 +99,19 @@ func TestFileConfigSchemaParity(t *testing.T) {
 	var def struct {
 		Properties struct {
 			Server struct {
-				Properties struct{ Protocol struct{ Enum []any } }
+				Properties struct {
+					Protocol struct{ AnyOf []struct{ Enum []any } }
+				}
 			}
 		}
 	}
 	if err := json.Unmarshal(configSchemaJSON, &def); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range def.Properties.Server.Properties.Protocol.Enum {
+	if len(def.Properties.Server.Properties.Protocol.AnyOf) == 0 {
+		t.Fatal("协议选择项缺失")
+	}
+	for _, v := range def.Properties.Server.Properties.Protocol.AnyOf[0].Enum {
 		if _, ok := version.Resolve(fmt.Sprint(v)); !ok {
 			t.Errorf("Schema 多报协议 %v", v)
 		}
@@ -137,7 +142,7 @@ func TestFileConfigActions(t *testing.T) {
 			t.Errorf("%s: %v", step, problem)
 			continue
 		}
-		s := p.Scenario.Steps[1]
+		s := p.Groups[0].Scenario.Steps[1]
 		if s.Type == "bot_op" && (s.Op == "" || bytes.Contains(s.Args, []byte(`"action"`))) {
 			t.Errorf("操作名与参数未分离: %s", step)
 		}

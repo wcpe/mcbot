@@ -196,6 +196,8 @@ type scenarioRunnerOptions struct {
 	EmitActionEvent func(actionEvent)
 	ActionFactory   scenarioActionFactory
 	NextActionRunID func() string
+	// 文件入口可能在一次时钟推进中串联多个即时动作，每次开始前重新检查外部取消。
+	Stopped func() bool
 }
 
 type runningAction struct {
@@ -398,6 +400,10 @@ func (r *scenarioRunner) tickLocked(now int64) {
 	if !r.started || r.terminal || r.disposed {
 		return
 	}
+	if r.options.Stopped != nil && r.options.Stopped() {
+		r.cancelLocked("场景已停止", now)
+		return
+	}
 	if r.current != nil && r.runDeadlineReachedLocked(now) && !canSettleIntrinsicDuration(r.current, now) {
 		r.timeoutAttemptLocked(now)
 		return
@@ -450,6 +456,10 @@ func (r *scenarioRunner) markTerminalLocked(outcome string) {
 }
 
 func (r *scenarioRunner) startAttemptLocked(now int64) {
+	if r.options.Stopped != nil && r.options.Stopped() {
+		r.cancelLocked("场景已停止", now)
+		return
+	}
 	if r.terminal || r.disposed || r.stepIndex >= len(r.runtime.Steps) {
 		if r.stepIndex >= len(r.runtime.Steps) {
 			r.markTerminalLocked("succeeded")
@@ -1020,6 +1030,8 @@ func intrinsicDurationMS(step scenarioStep) (int64, bool) {
 
 func timeoutErrorCode(stepType string) string {
 	switch stepType {
+	case "file_control":
+		return "STEP_TIMEOUT"
 	case "wait_probe_event":
 		return "PROBE_EVENT_TIMEOUT"
 	case "barrier":

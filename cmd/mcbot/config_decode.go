@@ -8,8 +8,6 @@ import (
 	"io"
 	"math"
 	"math/big"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,7 +23,7 @@ import (
 //go:embed scenario.schema.json
 var configSchemaJSON []byte
 
-var configSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+func compileConfigSchema(fragment string) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(configSchemaJSON))
 	if err != nil {
 		return nil, err
@@ -35,7 +33,13 @@ var configSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
 	if err := c.AddResource(uri, doc); err != nil {
 		return nil, err
 	}
-	return c.Compile(uri)
+	return c.Compile(uri + fragment)
+}
+
+var configSchema = sync.OnceValues(func() (*jsonschema.Schema, error) { return compileConfigSchema("") })
+var actionSchema = sync.OnceValues(func() (*jsonschema.Schema, error) { return compileConfigSchema("#/$defs/action") })
+var addressSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileConfigSchema("#/properties/server/properties/address/anyOf/0")
 })
 
 const maxConfigSize = 1 << 20
@@ -53,20 +57,7 @@ func invalidConfig(at, message string) *configError {
 	return &configError{"CONFIG_INVALID", at, message}
 }
 
-func loadConfig(path string) (*filePlan, *configError) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, &configError{"CONFIG_READ", "$", "无法打开配置文件"}
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxConfigSize+1))
-	if err != nil {
-		return nil, &configError{"CONFIG_READ", "$", "无法读取配置文件"}
-	}
-	return parseConfig(data, strings.ToLower(filepath.Ext(path)))
-}
-
-func parseConfig(data []byte, ext string) (*filePlan, *configError) {
+func decodeConfig(data []byte, ext string) (*fileConfig, *configError) {
 	if len(data) > maxConfigSize || !utf8.Valid(data) {
 		return nil, invalidConfig("$", "配置必须是至多 1 MiB 的 UTF-8 文本")
 	}
@@ -115,7 +106,7 @@ func parseConfig(data []byte, ext string) (*filePlan, *configError) {
 	if err != nil || json.Unmarshal(raw, &cfg) != nil {
 		return nil, invalidConfig("$", "字段类型或数值范围无效")
 	}
-	return cfg.plan()
+	return &cfg, nil
 }
 
 // 未知键本身也可能包含隐私。只保存位置，同名键出现在多个对象时只报告所属对象。
@@ -141,6 +132,9 @@ func (keys configKeyPositions) schemaProblem(e *jsonschema.ValidationError) *con
 	}
 	at := "$"
 	for _, part := range parts {
+		if strings.HasSuffix(at, ".vars") {
+			break // 用户命名的变量不能进入诊断。
+		}
 		if _, err := strconv.Atoi(part); err == nil {
 			at += "[" + part + "]"
 		} else {
@@ -163,10 +157,10 @@ func (keys configKeyPositions) schemaProblem(e *jsonschema.ValidationError) *con
 }
 
 // JSON 和 YAML 使用相同的十进制数值规则，并在交给 Schema 前排除溢出。
-func configNumber(s, at string) (any, *configError) {
+func configNumber(s, at string) (json.Number, *configError) {
 	n, err := strconv.ParseFloat(s, 64)
 	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || !json.Valid([]byte(s)) {
-		return nil, invalidConfig(at, "需要有限十进制数")
+		return "", invalidConfig(at, "需要有限十进制数")
 	}
 	// Schema 需要按十进制原值检查范围和整数性。先转 float64 会把接近整数的
 	// 小数舍入，导致时长、协议号和槽位等整数参数绕过校验。
@@ -176,13 +170,13 @@ func configNumber(s, at string) (any, *configError) {
 	if n == 0 {
 		mantissa, _, _ := strings.Cut(strings.ToLower(s), "e")
 		if strings.Trim(mantissa, "-0.") != "" {
-			return nil, invalidConfig(at, "数值过小，无法表示")
+			return "", invalidConfig(at, "数值过小，无法表示")
 		}
 		return json.Number("0"), nil
 	}
 	exact, ok := new(big.Rat).SetString(s)
 	if !ok {
-		return nil, invalidConfig(at, "数值超出范围")
+		return "", invalidConfig(at, "数值超出范围")
 	}
 	// encoding/json 解码到整数时要求整数字面量，统一 1e3 和 1000.0 等写法。
 	if exact.IsInt() {

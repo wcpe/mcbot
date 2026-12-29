@@ -1,0 +1,13 @@
+schemaVersion: 1
+library: true
+include: [profiles.json]
+vars: {slot: 1}
+fragments:
+  - name: shared
+    steps:
+      - {id: spawn, type: wait_spawn}
+      - {id: select, use: select}
+      - {id: settle, type: wait, durationMs: 500}
+  - name: select
+    steps:
+      - {id: hotbar, type: switch_item, slot: "{{slot}}"}
