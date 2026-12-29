@@ -11,15 +11,18 @@ import (
 
 // 子计划沿用顶层时钟、能力和取消检查。所有分支都在同一个 drive 调用栈内运行。
 type fileExecution struct {
-	group      *groupPlan
-	session    *fileSession
-	options    scenarioRunnerOptions
-	report     *configReport
-	botNumber  int
-	failureAt  string
-	closeAfter time.Time
-	inbox      *responseInbox
-	captured   fileVariables
+	group        *groupPlan
+	session      *fileSession
+	options      scenarioRunnerOptions
+	report       *configReport
+	botNumber    int
+	failureAt    string
+	closeAfter   time.Time
+	inbox        *responseInbox
+	captured     fileVariables
+	member       *memberSummary
+	phase        string
+	sentRequests map[string]bool
 }
 
 func (e *fileExecution) runner(plan *scenarioPlan) (*scenarioRunner, error) {
@@ -36,6 +39,11 @@ func (e *fileExecution) runnerAt(plan *scenarioPlan, iteration string) (*scenari
 	opts.Scenario = &local
 	opts.CohortKey = plan.Key
 	opts.EmitActionEvent = func(event actionEvent) {
+		step := plan.Steps[plan.index[event.StepID]]
+		e.recordAttempt(event, step)
+		if event.Status == "timed_out" && event.Attempt < int64(step.MaxAttempts) {
+			return
+		}
 		if event.Status == "failed" || event.Status == "timed_out" {
 			if e.failureAt == "" {
 				e.failureAt = e.group.Sources[event.StepID]
@@ -44,7 +52,6 @@ func (e *fileExecution) runnerAt(plan *scenarioPlan, iteration string) (*scenari
 		if event.Status != "succeeded" {
 			return
 		}
-		step := plan.Steps[plan.index[event.StepID]]
 		if step.Type != "bot_op" && step.Type != "send_command" {
 			return
 		}

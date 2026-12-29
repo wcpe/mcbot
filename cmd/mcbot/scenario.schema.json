@@ -69,14 +69,17 @@
       "type": "object", "additionalProperties": false,
       "properties": {
         "maxConcurrent": { "type": "integer", "minimum": 1, "maximum": 64, "default": 1 },
-        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 86400000, "default": 60000 }
+        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 86400000, "default": 60000 },
+        "cleanupTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 2000, "default": 1000 }
       }
     },
     "scenario": {
       "type": "object", "additionalProperties": false, "required": ["key","steps"],
       "properties": {
         "key": { "$ref": "#/$defs/id" },
-        "steps": { "$ref": "#/$defs/steps" }
+        "steps": { "$ref": "#/$defs/steps" },
+        "onFailure": { "$ref": "#/$defs/finalSteps" },
+        "cleanup": { "$ref": "#/$defs/finalSteps" }
       }
     }
   },
@@ -130,6 +133,10 @@
         }
       }
     },
+    "finalSteps": {
+      "type": "array", "minItems": 1, "maxItems": 16,
+      "items": { "$ref": "#/$defs/action" }
+    },
     "responseValue": { "type": ["string","number","boolean"], "maxLength": 256 },
     "responseField": {
       "type": "string", "maxLength": 40,
@@ -141,6 +148,14 @@
         "id": { "$ref": "#/$defs/id" }, "type": { "const": "wait_response" },
         "source": { "enum": ["payload","message","block_change","position"] },
         "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 3600000, "default": 10000 },
+        "retry": {
+          "type": "object", "additionalProperties": false, "required": ["maxAttempts"],
+          "properties": {
+            "maxAttempts": { "type": "integer", "minimum": 2, "maximum": 4 },
+            "backoffMs": { "type": "integer", "minimum": 25, "maximum": 5000, "default": 100 },
+            "idempotent": { "type": "boolean", "const": true }
+          }
+        },
         "request": { "type": "string", "minLength": 2, "maxLength": 256, "pattern": "^/[^\u0000\\s][^\u0000\r\n]*$" },
         "channel": { "type": "string", "maxLength": 128, "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$" },
         "match": {
@@ -165,6 +180,10 @@
         }
       },
       "allOf": [
+        {
+          "if": { "required": ["request", "retry"] },
+          "then": { "properties": { "retry": { "required": ["idempotent"] } } }
+        },
         {
           "if": { "properties": { "source": { "const": "payload" } } },
           "then": { "required": ["channel"] },

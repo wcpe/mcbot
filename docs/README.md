@@ -14,6 +14,7 @@ sidebar_position: 2
 - [安装指南](installation/README.md) 选择 Release、Go、npm 或 GitHub Packages，并完成校验、升级和回退
 - [命令行参考](cli/README.md) 查看版本字段、参数表、画像、认证和分片用法
 - [独立场景](cli/scenarios.md) 生成、校验、诊断和运行 YAML 或 JSON 场景
+- [失败处理与执行摘要](cli/failure.md) 设置幂等查询重试、失败分支和有界清理，核对客户端退出状态
 - [等待响应与提取字段](cli/responses.md) 用服务端返回的数据选择选项，检查后续提交
 - [发行指南](releases/distribution.md) 了解五平台程序、npm 包、清单和离线验收
 - [普通 JSON IPC](ipc/README.md) 了解版本协商、请求关联、异步动作、[事件订阅与流量控制](ipc/README.md#事件订阅与流量控制)、[关闭次序](ipc/README.md#错误与退出)和[跨语言回归](ipc/README.md#跨语言回归)

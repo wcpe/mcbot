@@ -188,6 +188,12 @@ func (a *responseAction) tick(ctx *scenarioActionContext, now int64) scenarioAct
 		// 先登记再提交，发送函数返回之前同步到达的首条响应也能保留。
 		a.ticket = e.inbox.register(a.plan, ctx)
 		if command != "" {
+			if a.plan.template.correlated && e.member != nil {
+				if e.sentRequests == nil {
+					e.sentRequests = make(map[string]bool)
+				}
+				e.sentRequests[ctx.ActionRunID] = true
+			}
 			if e.session != nil {
 				e.session.committed.Store(true)
 			}

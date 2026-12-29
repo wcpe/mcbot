@@ -70,6 +70,7 @@ func (b *stepBuilder) steps(plan *scenarioPlan, raw []json.RawMessage, at, prefi
 			case "wait_response":
 				step, problem = b.response(data, id, pos)
 				cost = actionCost(step)
+				cost.work = step.MaxAttempts
 			case "barrier":
 				step, problem = b.barrier(data, id, pos)
 				cost = actionCost(step)
