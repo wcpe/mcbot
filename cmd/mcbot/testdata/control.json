@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "vars": {"enabled": true, "times": 2},
+  "server": {"address": "127.0.0.1:25565", "protocol": 763},
+  "groups": [{"name": "local", "usernames": ["DemoBot"]}],
+  "scenario": {
+    "key": "control",
+    "steps": [
+      {"id": "spawn", "type": "wait_spawn"},
+      {"id": "start", "type": "sequence", "steps": [
+        {"id": "one", "type": "switch_item", "slot": 1},
+        {"id": "skip", "type": "if", "when": {"dead": true},
+         "then": [{"id": "zero", "type": "switch_item", "slot": 0}]}
+      ]},
+      {"id": "join", "type": "parallel", "limit": 2, "timeoutMs": 3000, "branches": [
+        [{"id": "delay", "type": "wait", "durationMs": 450},
+         {"id": "two", "type": "switch_item", "slot": 2}],
+        [{"id": "delay", "type": "wait", "durationMs": 50},
+         {"id": "three", "type": "switch_item", "slot": 3}],
+        [{"id": "four", "type": "switch_item", "slot": 4}]
+      ]},
+      {"id": "choice", "type": "if", "when": {"var": "enabled", "equals": true},
+       "then": [{"id": "pairs", "type": "repeat", "count": "{{times}}", "steps": [
+         {"id": "six", "type": "switch_item", "slot": 6},
+         {"id": "seven", "type": "switch_item", "slot": 7}
+       ]}],
+       "else": [{"id": "five", "type": "switch_item", "slot": 5}]},
+      {"id": "last", "type": "switch_item", "slot": 8},
+      {"id": "settle", "type": "wait", "durationMs": 500}
+    ]
+  }
+}

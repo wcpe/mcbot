@@ -24,18 +24,20 @@ var exampleJSON []byte
 const defaultConfigPath = "scenario.yaml"
 
 type configReport struct {
-	Command  string `json:"command"`
-	OK       bool   `json:"ok"`
-	Code     string `json:"code,omitempty"`
-	At       string `json:"at,omitempty"`
-	Message  string `json:"message"`
-	Source   string `json:"source,omitempty"`
-	Platform string `json:"platform,omitempty"`
-	Version  string `json:"version,omitempty"`
-	Warning  string `json:"warning,omitempty"`
-	Protocol int32  `json:"protocol,omitempty"`
-	Bots     int    `json:"bots,omitempty"`
-	Steps    int    `json:"steps,omitempty"`
+	Branches []branchOutcome `json:"branches,omitempty"`
+	Omitted  int             `json:"omitted,omitempty"`
+	Command  string          `json:"command"`
+	OK       bool            `json:"ok"`
+	Code     string          `json:"code,omitempty"`
+	At       string          `json:"at,omitempty"`
+	Message  string          `json:"message"`
+	Source   string          `json:"source,omitempty"`
+	Platform string          `json:"platform,omitempty"`
+	Version  string          `json:"version,omitempty"`
+	Warning  string          `json:"warning,omitempty"`
+	Protocol int32           `json:"protocol,omitempty"`
+	Bots     int             `json:"bots,omitempty"`
+	Steps    int             `json:"steps,omitempty"`
 }
 
 func (p *processControl) runConfigCLI(command string, args []string, out, errOut io.Writer) int {
@@ -58,12 +60,26 @@ func (p *processControl) runConfigCLI(command string, args []string, out, errOut
 			msg += fmt.Sprintf("  mcbot %s %s %s", report.Version, report.Platform, report.Source)
 		}
 		if report.Protocol != 0 {
-			msg += fmt.Sprintf("  协议 %d，%d 名 Bot，每名 %d 步", report.Protocol, report.Bots, report.Steps)
+			msg += fmt.Sprintf("  协议 %d，%d 名 Bot，每名 %d 个顶层步骤", report.Protocol, report.Bots, report.Steps)
 		}
 		if report.Warning != "" {
 			msg += "\n" + report.Warning
 		}
 		_, err = fmt.Fprintln(out, msg)
+	}
+	if !asJSON && err == nil {
+		dest := out
+		if problem != nil {
+			dest = errOut
+		}
+		for _, branch := range report.Branches {
+			if _, err = fmt.Fprintf(dest, "Bot %d %s %s\n", branch.Bot, branch.At, branch.Status); err != nil {
+				break
+			}
+		}
+		if report.Omitted > 0 && err == nil {
+			_, err = fmt.Fprintf(dest, "另有 %d 个分支结果未显示\n", report.Omitted)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(errOut, "output_error 输出场景结果失败")
@@ -75,8 +91,30 @@ func (p *processControl) runConfigCLI(command string, args []string, out, errOut
 func (p *processControl) configCommand(r *configReport, args []string) (int, *configError) {
 	var path string
 	var help, jsonFlag bool
-	for _, a := range args {
+	options := fileOptions{values: make(map[string]string)}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--set" || a == "--profile" {
+			i++
+			if i == len(args) || strings.HasPrefix(args[i], "-") {
+				return 2, invalidConfig("$", "缺少覆盖选项的值")
+			}
+			a += "=" + args[i]
+		}
 		switch {
+		case r.Command != "init" && strings.HasPrefix(a, "--set="):
+			key, value, ok := strings.Cut(strings.TrimPrefix(a, "--set="), "=")
+			_, duplicate := options.values[key]
+			if !ok || duplicate || !variableName.MatchString(key) || !validVariable(value) {
+				return 2, invalidConfig("--set", "需要不重复的变量名和值")
+			}
+			options.values[key] = value
+		case r.Command != "init" && strings.HasPrefix(a, "--profile="):
+			name := strings.TrimPrefix(a, "--profile=")
+			if options.profile != "" || !scenarioIDPattern.MatchString(name) {
+				return 2, invalidConfig("--profile", "需要一个已声明的画像名")
+			}
+			options.profile = name
 		case a == "--json" && !jsonFlag:
 			jsonFlag = true
 		case a == "-h" || a == "--help":
@@ -84,7 +122,7 @@ func (p *processControl) configCommand(r *configReport, args []string) (int, *co
 		case a != "" && !strings.HasPrefix(a, "-") && path == "":
 			path = a
 		default:
-			return 2, &configError{"CLI_INVALID_ARGUMENT", "$", "仅接受一个文件路径和 --json，请用 --help 查看用法"}
+			return 2, &configError{"CLI_INVALID_ARGUMENT", "$", "参数无效或文件路径重复，请用 --help 查看用法"}
 		}
 	}
 	if help {
@@ -95,6 +133,9 @@ func (p *processControl) configCommand(r *configReport, args []string) (int, *co
 			"run":      "按组和用户名顺序连接服务器并运行场景",
 		}
 		r.Message = fmt.Sprintf("用法：mcbot %s [文件] [--json]\n%s。默认 scenario.yaml，支持 .yaml、.yml 和 .json。", r.Command, description[r.Command])
+		if r.Command != "init" {
+			r.Message += "\n可选 --profile 名称、--set 名称=值。敏感值只使用配置中的环境变量引用。"
+		}
 		return 0, nil
 	}
 	implicit := path == ""
@@ -122,20 +163,20 @@ func (p *processControl) configCommand(r *configReport, args []string) (int, *co
 	var plan *filePlan
 	var problem *configError
 	if r.Source == "example" {
-		plan, problem = parseConfig(exampleYAML, ".yaml")
+		plan, problem = parseConfigWithOptions(exampleYAML, ".yaml", options)
 	} else {
-		plan, problem = loadConfig(path)
+		plan, problem = loadConfigWithOptions(path, options)
 	}
 	if problem != nil {
 		return 2, problem
 	}
-	r.Protocol, r.Steps = plan.Protocol, len(plan.Scenario.Steps)
+	r.Protocol, r.Steps = plan.Protocol, len(plan.Groups[0].Scenario.Steps)
 	for _, group := range plan.Groups {
 		r.Bots += len(group.Usernames)
 	}
 	r.Message = "离线配置与协议动作检查通过"
 	if r.Command == "run" {
-		if problem := plan.execute(p.ctx); problem != nil {
+		if problem := plan.execute(p.ctx, r); problem != nil {
 			return 1, problem
 		}
 		r.Message = "客户端已完成场景"

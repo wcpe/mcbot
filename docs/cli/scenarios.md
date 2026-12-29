@@ -67,7 +67,7 @@ scenario:
 ```
 
 - 文件按扩展名解析，支持 `.yaml`、`.yml`、`.json`。使用单份 UTF-8 文档，最多 1 MiB、32 层嵌套。字段区分大小写，拒绝未知字段、重复键、显式空值、YAML 锚点、引用、合并键和显式标签。数值用 JSON 十进制写法。
-- 文件显式值优先，缺省字段使用内置默认值。数组保持声明顺序。不会合并环境变量、旧启动参数或 Worker 配置。文件中无需凭据，只支持离线模式登录。
+- 文件显式值优先，缺省字段使用内置默认值。数组保持声明顺序。只读取显式引用的场景变量，旧启动参数和 Worker 配置互不影响。文件入口只支持离线模式登录。
 - `server.address` 必填，包含端口，IPv6 地址用方括号。协议默认 763，可填 763–774 的协议号或支持的游戏版本字符串。游戏版本请加引号，避免 YAML 把它解析成小数。
 - 画像默认 `vanilla`。也可选择 `forge`、`fabric` 或 `neoforge`，并提供 `mods` 标识数组和 `channels` 通道数组。画像用于消息协商，不加载真实模组。
 - 分组名、场景键、步骤标识以小写字母开头，可含小写字母、数字和短横线，最长 64 个字符。分组名不可重复，步骤标识在场景内唯一。所有组共 1–64 个用户名，不区分大小写查重。每名 Bot 使用同一份 1–100 步的场景。
@@ -77,9 +77,102 @@ scenario:
 | --- | --- |
 | `wait_spawn` | 等待服务端首次下发位置 |
 | `wait` | `durationMs` 为 1–3600000，且不能超过步骤超时 |
-| `send_command` | `command` 为以 `/` 开头的单行命令，不支持模板，避免误发聊天消息 |
+| `send_command` | `command` 为以 `/` 开头的单行命令，可插入场景变量 |
 | `switch_item`、`use_item` | 前者指定 `slot` 为 0–8，后者可指定 `hand` 为 0 或 1，默认主手 0 |
 | `move`、`look`、`look_move` | 移动需要 `x/y/z`，转向需要 `yaw/pitch`，组合动作需要两组参数 |
 | `move_to` | 指定 `x/y/z`，可选非负 `radius`，省略或填 0 时为 0.6。设置移动目标后继续执行，不等待到达 |
 | `attack`、`interact_entity` | 指定正整数 `entityId` |
 | `swing`、`respawn`、`close_window` | 无额外参数 |
+
+## 共享画像和步骤
+
+以下组合与控制语法适用于 `mcbot run --help` 列出 `--profile` 和 `--set` 的构建。v0.29.0 只支持上面的基础格式。
+
+把以下内容保存为 `shared.yaml`。公共文件声明 `library: true`，只提供定义，不能单独执行。
+
+```yaml
+schemaVersion: 1
+library: true
+profiles:
+  - name: plain
+    value: {loader: vanilla}
+  - name: modded
+    value: {loader: forge, channels: ["demo:events"]}
+vars: {slot: 1}
+fragments:
+  - name: select
+    steps:
+      - {id: spawn, type: wait_spawn}
+      - {id: pick, type: switch_item, slot: "{{slot}}"}
+      - {id: settle, type: wait, durationMs: 500}
+```
+
+在同一目录保存入口 `scenario.yaml`。第一组使用 Forge 画像，选择槽 5。第二组沿用原版画像，选择槽 2。
+
+```yaml
+schemaVersion: 1
+include: [shared.yaml]
+vars: {slot: 2, version: "1.20.1"}
+server: {address: "127.0.0.1:25565", protocol: "{{version}}"}
+profile: plain
+groups:
+  - {name: mod, usernames: [DemoMod], profile: modded, vars: {slot: 5}}
+  - {name: plain, usernames: [DemoPlain]}
+scenario:
+  key: demo
+  steps:
+    - {id: select-once, use: select}
+```
+
+```sh
+mcbot validate scenario.yaml --profile plain --set slot=7 --set version=1.21.1
+```
+
+- `include` 相对声明它的文件解析，路径使用正斜杠。入口目录是边界，拒绝跨界链接、绝对路径、网络地址和循环引用。含入口最多 32 个文件，合计 1 MiB，文件引用和片段调用各最多 8 层。错误位置中的 `$.include[0]` 指向第一份引用文件。
+- 同类定义名必须唯一。预检会核对所有片段的引用，包括尚未调用的片段。`use` 可包含其他片段，每次调用使用独立的步骤标识前缀。每组先独立展开，所有组检查通过才会连接。多层引用可参考[配对示例](https://github.com/wcpe/mcbot/tree/main/cmd/mcbot/testdata/compose)。
+- 变量从低到高依次为公共文件（先处理子引用，同级后者优先）、入口、分组、命令行 `--set`。每层最多 64 个变量，名称以英文字母开头，只含字母和数字，最长 32 个字符。命令行只覆盖入口及公共文件已声明的普通变量。`--profile` 指定所有组使用的已命名画像，优先于分组、入口和内置原版默认值。
+- 服务器地址和版本使用入口作用域。动作数值字段可用完整占位符，命令文本可嵌入多个变量。只展开一次，展开后重新校验范围。普通变量接受短字符串、数值和布尔值。
+- 环境引用写作 `vars: {label: {env: MCBOT_VAR_LABEL}}`。只读取以 `MCBOT_VAR_` 开头且明确声明的环境变量，未设置或为空会报错。环境引用不能被明文覆盖。诊断不回显值和路径。只运行可信文件，命令参数会发给服务器，禁止在模板和命令行中填写账号凭据。
+
+## 控制步骤
+
+将上面入口中的 `scenario` 替换为以下代码即可试用。两个分支都在同一名 Bot 上运行。第一个分支等待 500 毫秒，第二个分支在玩家已出生时执行两轮切槽。两个分支都结束后才开始最后的等待。
+
+```yaml
+scenario:
+  key: demo
+  steps:
+    - {id: spawn, type: wait_spawn}
+    - id: together
+      type: parallel
+      limit: 2
+      timeoutMs: 3000
+      branches:
+        - [{id: pause, type: wait, durationMs: 500}]
+        - - id: choose
+            type: if
+            when: {spawned: true}
+            then:
+              - id: rounds
+                type: repeat
+                count: 2
+                steps:
+                  - {id: pick, type: switch_item, slot: "{{slot}}"}
+                  - {id: reset, type: switch_item, slot: 0}
+    - {id: settle, type: wait, durationMs: 500}
+```
+
+| 类型 | 配置和执行规则 |
+| --- | --- |
+| `sequence` | `steps` 的顺序与顶层相同。可为整段步骤设置统一超时 |
+| `parallel` | `branches` 包含 2–8 个步骤数组，`limit` 为 1–4，默认 4。先按声明顺序推进活动分支，再用空位启动排队分支 |
+| `if` | 进入时只判断一次 `when`。支持 `spawned`、`dead` 的布尔判断，或 `var` 和 `equals` 的文本相等比较。满足时执行 `then`，否则执行可选的 `else`。两边都在联网前校验 |
+| `repeat` | `count` 为 1–32 的整数或完整变量引用。每轮使用新状态，重新判断条件。上一轮完成后按调度时钟推进，避免即时动作连续占用执行线程 |
+
+分组仍串行登录。`parallel` 共享当前 Bot 的调度时钟，同一拍的即时动作按分支顺序串行提交。若一个分支包含 `move_to`，另一个可能同时移动、转向或重生，预检将拒绝该配置。可改用 `sequence` 或将 `limit` 设为 1。
+
+控制结构最多嵌套 6 层。每名 Bot 最多展开 100 个步骤节点，按较长的条件路径和全部重复轮次计算，最多执行 1024 个步骤。预检会计算所有嵌套分支的峰值，并发上限为 4。步骤标识在同一个步骤数组中唯一，不同分支可以复用标识。
+
+控制步骤的 `timeoutMs` 默认 30000，含排队和重复时间。父步骤超时、首个子步骤失败、外部取消或断线都会终止未完成的子步骤，跳过排队分支及后续步骤。已提交的动作无法撤回。整次执行仍受 `run.timeoutMs` 限制。
+
+`run --json` 的 `steps` 是展开片段后的顶层步骤数。`branches` 按结束顺序记录 Bot 序号（从 1 开始）、配置位置和结果，结果为 `succeeded`、`failed`、`cancelled` 或 `skipped`。最多返回 1024 项，超出的数量记在 `omitted`。失败时 `at` 指向最先失败的步骤，片段错误同时显示调用和定义位置。完整示例见[控制步骤 JSON](https://github.com/wcpe/mcbot/blob/main/cmd/mcbot/testdata/control.json)。

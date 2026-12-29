@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "library": true,
+  "profiles": [
+    {"name": "plain", "value": {"loader": "vanilla"}},
+    {"name": "modded", "value": {"loader": "forge", "mods": ["example"], "channels": ["demo:events"]}}
+  ]
+}
