@@ -15,8 +15,13 @@ import (
 
 // 消费端复制文档命令时也应得到与实际会话相同的约束。此处只读取公开示例，不依赖实现源码。
 func TestMessageExamples(t *testing.T) {
+	checkIPCExamples(t, "messages.md")
+}
+
+func checkIPCExamples(t *testing.T, filename string) {
+	t.Helper()
 	c := loadContract(t)
-	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "ipc", "messages.md"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "ipc", filename))
 	if err != nil {
 		t.Fatal(err)
 	}

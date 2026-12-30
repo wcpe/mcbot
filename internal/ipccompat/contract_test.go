@@ -5,6 +5,7 @@ package ipccompat
 import (
 	"bytes"
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,7 @@ import (
 	"github.com/wcpe/mcbot/ipcclient"
 )
 
-var sessions = []string{"session", "lifecycle", "failure", "messages"}
+var sessions = []string{"session", "lifecycle", "failure", "messages", "payloads"}
 
 type contract struct {
 	dir                        string
@@ -28,10 +29,12 @@ type contract struct {
 }
 
 type peerOp struct {
-	ID   string
-	Op   string
-	Slot *byte
-	Text string
+	ID         string
+	Op         string
+	Slot       *byte
+	Text       string
+	Channel    string
+	DataBase64 *string `json:"data_base64"`
 }
 
 type step struct {
@@ -124,7 +127,17 @@ func (c contract) decode(data []byte) ([]step, error) {
 			if message != (op.Text != "") || len(op.Text) > 1024 {
 				return nil, fmt.Errorf("第 %d 步下行正文缺失、过长或操作类型错误", i+1)
 			}
-			if op.ID == "" || (op.Op == "slot") != (op.Slot != nil) || !slices.Contains([]string{"login", "reject", "finish", "position", "respawn", "slot", "block", "drop", "system", "overlay"}, op.Op) {
+			payload := op.Op == "payload" || op.Op == "expect_payload"
+			if payload != (op.Channel != "") || payload != (op.DataBase64 != nil) || len(op.Channel) > 128 {
+				return nil, fmt.Errorf("第 %d 步对端频道或数据字段无效", i+1)
+			}
+			if payload {
+				data, err := base64.StdEncoding.DecodeString(*op.DataBase64)
+				if err != nil || base64.StdEncoding.EncodeToString(data) != *op.DataBase64 || len(data) > 1024 {
+					return nil, fmt.Errorf("第 %d 步对端数据无效或超出样例预算", i+1)
+				}
+			}
+			if op.ID == "" || (op.Op == "slot") != (op.Slot != nil) || !slices.Contains([]string{"login", "reject", "finish", "position", "respawn", "slot", "block", "drop", "system", "overlay", "payload", "expect_payload"}, op.Op) {
 				return nil, fmt.Errorf("第 %d 步对端操作无效", i+1)
 			}
 		}

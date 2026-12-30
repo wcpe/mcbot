@@ -20,7 +20,13 @@
     "lifecycle_events": {"type": "boolean", "default": false, "description": "协商 v1 后，按本次 spawn 显式启用。"},
     "subscription_id": {"type": "string"},
     "category": {"type": "string"},
-    "generation": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615, "default": 0, "description": "wait_message 必须指定正代次。订阅和取消可选，0 选择当前连接。其他命令不得指定非零代次。"},
+    "generation": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615, "default": 0, "description": "wait_message 和插件消息操作（含取消其订阅）必须指定正代次。其他订阅和取消可选，0 选择当前连接。"},
+    "channel": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$", "not": {"enum": ["minecraft:register", "minecraft:unregister"]}},
+    "data_base64": {
+      "type": "string", "maxLength": 43692, "description": "带填充的标准 Base64，空串表示零字节。",
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$",
+      "if": {"minLength": 43692}, "then": {"pattern": "==$"}
+    },
     "include_component": {"type": "boolean", "default": false, "description": "仅订阅 message 时可开启原始正文组件。"},
     "after_cursor": {"$ref": "#/$defs/uint64", "description": "排他游标，0 表示回看本代开头。"},
     "since_ms": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807, "description": "含起点的接收时间（Unix 毫秒）。"},
@@ -72,7 +78,7 @@
           "subscription_id": {"$ref": "#/$defs/subscriptionKey"}
         },
         "if": {"properties": {"cmd": {"const": "subscribe"}}},
-        "then": {"required": ["category"], "properties": {"category": {"enum": ["block_change", "message", "position_correction"]}}},
+        "then": {"required": ["category"], "properties": {"category": {"enum": ["block_change", "message", "payload", "position_correction"]}}},
         "else": {"properties": {"category": {"const": ""}}}
       },
       "else": {"properties": {"category": {"const": ""}, "subscription_id": {"const": ""}}}
@@ -82,8 +88,27 @@
       "then": {"properties": {"cmd": {"const": "subscribe"}, "category": {"const": "message"}}}
     },
     {
-      "if": {"properties": {"cmd": {"enum": ["subscribe", "unsubscribe", "cancel", "wait_message"]}}},
+      "if": {"properties": {"cmd": {"enum": ["subscribe", "unsubscribe", "cancel", "wait_message", "register_channel", "unregister_channel", "send_payload"]}}},
       "else": {"properties": {"generation": {"const": 0}}}
+    },
+    {
+      "if": {"anyOf": [
+        {"properties": {"cmd": {"enum": ["register_channel", "unregister_channel", "send_payload"]}}},
+        {"required": ["category"], "properties": {"cmd": {"const": "subscribe"}, "category": {"const": "payload"}}}
+      ]},
+      "then": {
+        "required": ["id", "request_id", "generation", "channel"],
+        "properties": {
+          "id": {"$ref": "#/$defs/subscriptionKey"}, "request_id": {"$ref": "#/$defs/subscriptionKey"},
+          "generation": {"minimum": 1}, "timeout_ms": {"minimum": 0, "maximum": 86400000}
+        }
+      },
+      "else": {"properties": {"channel": false}}
+    },
+    {
+      "if": {"properties": {"cmd": {"const": "send_payload"}}},
+      "then": {"required": ["data_base64"]},
+      "else": {"properties": {"data_base64": false}}
     },
     {
       "if": {"properties": {"cmd": {"const": "wait_message"}}},
@@ -126,7 +151,7 @@
     }
   ],
   "$defs": {
-    "actionName": {"enum": ["attack", "behave", "chat", "close_window", "command", "dig", "interact_entity", "jump", "look", "look_move", "move", "move_to", "respawn", "swing", "switch_item", "use_item", "wait_message"]},
+    "actionName": {"enum": ["attack", "behave", "chat", "close_window", "command", "dig", "interact_entity", "jump", "look", "look_move", "move", "move_to", "register_channel", "respawn", "send_payload", "swing", "switch_item", "unregister_channel", "use_item", "wait_message"]},
     "nonBlank": {"type": "string", "pattern": "\\S"},
     "subscriptionKey": {"$ref": "#/$defs/nonBlank", "maxLength": 128, "description": "还须单独检查 UTF-8 长度不超过 128 字节。"},
     "uint64": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},

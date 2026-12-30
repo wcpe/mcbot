@@ -42,6 +42,10 @@ sidebar_position: 2
 | `close_window` | `CloseContainer` | `close_window` | `close_window` | `close_window` | 默认使用当前窗口 |
 | `respawn` | `Respawn` | `respawn` | `respawn` | `respawn` | 保留服务端死亡状态裁决 |
 
+## 插件消息
+
+普通 IPC v1 的 [`register_channel`、`unregister_channel` 和 `send_payload`](payloads.md) 走动作回执。前两项调用 Go 的 `SetChannelRegistration`，发送调用 `SendPayload`。本地监听用 `subscribe` 和 `unsubscribe` 管理。动作完成只说明本地声明已满足或数据已入队，控制端应单独处理服务端下行。此扩展不改变 Worker 或文件场景的动作集合。
+
 ## 消息等待
 
 普通 IPC 的 [消息等待](messages.md) 只观察下行消息，不发起游戏操作。协商后按连接代次和请求标识异步等待，只有成功终态携带匹配正文。文件场景的 [等待响应](../cli/responses.md) 仍沿用其独立的请求关联规则。
