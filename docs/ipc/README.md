@@ -59,6 +59,43 @@ sidebar_position: 1
 {"event":"protocol_error","request_id":"hello-1","error_code":"ipc_version_unsupported","error":"没有可用的 IPC 协议版本","supported_ipc_versions":[1]}
 ```
 
+### Bot 生命周期事件
+
+进程首行 `ready` 表示可以发送控制命令，即使还没有创建 Bot 也会收到。`connected` 仍表示已完成登录和必要的配置协商，进入 play 阶段。需要位置的动作请等 `spawned`，需要落地等条件的动作还应查询 `capabilities`。服务端插件是否就绪由对应场景单独判断。
+
+旧脚本无需改动。未协商或只协商 IPC v1 时，`spawn` 默认保留原有事件流。要观察单次连接，先协商 v1 并检查 `capabilities.events` 含 `login`、`spawned` 和 `respawned`，再在该次 `spawn` 中设置 `lifecycle_events: true`。旧程序可能忽略不认识的字段，请勿直接等待其不支持的事件。Go 控制端使用 `ipcclient.Command.LifecycleEvents`。重新连接时需再次选择是否启用。
+
+```json
+{"cmd":"spawn","id":"b1","request_id":"join","username":"DemoBot","addr":"127.0.0.1:25565","game_protocol":767,"lifecycle_events":true}
+```
+
+下表列出开启观察后每个连接代次可能收到的事件，按发生顺序排列。
+
+| 事件 | 触发条件 |
+|---|---|
+| `login` | 已解析登录成功包。协议 764 及以上接下来还需完成配置，此时不能假定能执行玩家动作 |
+| `connected` | 登录与配置均完成，可向该连接提交 play 阶段命令 |
+| `spawned` | 首次确认服务端下发的有效玩家位置，`spawn_round` 为 1 |
+| `respawned` | 服务端重生后首次确认新的有效位置，`spawn_round` 从 2 递增。普通传送和位置校正不增加轮次 |
+| `connect_failed` 或 `disconnected` | 交付连接前失败或交付后断开。每次尝试只产生其中一个终态，带 `terminal: true` |
+
+一次成功进入世界、重生、主动离场的示例如下。
+
+```jsonl
+{"event":"login","id":"b1","request_id":"join","game_protocol":767,"generation":1,"sequence":1}
+{"event":"connected","id":"b1","request_id":"join","game_protocol":767,"generation":1,"sequence":2}
+{"event":"spawned","id":"b1","game_protocol":767,"generation":1,"sequence":3,"spawn_round":1}
+{"event":"respawned","id":"b1","game_protocol":767,"generation":1,"sequence":4,"spawn_round":2}
+{"event":"disconnected","id":"b1","request_id":"join","game_protocol":767,"generation":1,"sequence":5,"reason":"disconnect","terminal":true}
+```
+
+- 登录被拒时只收到 `connect_failed`。登录后配置中断时收到 `login → connect_failed`。进入 play 后、首个有效位置之前断开时收到 `login → connected → disconnected`，没有出生事件。
+- 用 `id` 和 `generation` 一起识别一次连接。开始拨号即分配代次，包括之后失败的尝试。参数无效、标识已占用或协议不支持时未拨号，`connect_failed` 通过请求标识关联，不携带代次和序号，也不会终止已有连接。
+- `sequence` 只对同一代次的生命周期事件从 1 递增。动作和遥测可穿插，按事件类型分别处理。新的连接代次重新计算 `sequence` 和 `spawn_round`。
+- 开启观察时按 Bot 递增代次。默认模式沿用原有进程计数。为限制长期运行的内存占用，进程最多保留 4096 个不超过 128 字节的 Bot 标识的代次记录，预算外的标识沿用进程计数。混用模式或超出预算时，代次可能跳号，不能据此推断漏报。
+
+Go SDK 的 `Bot.OnLogin` 在登录和配置之间同步调用。`Bot.OnSpawnRound` 接收每次确认的出生轮次，`Bot.OnSpawn` 仍只在首次出生时触发。同步回调应快速返回。
+
 ## 命令与事件
 
 使用 `negotiate` 协商版本后，可用 `capabilities` 检查动作条件，用 `cancel` 取消待处理动作。原有的 `ping`、`spawn`、`disconnect` 和 `quit` 仍兼容旧客户端。普通 IPC 的动作清单以当前程序的查询结果为准。
@@ -230,7 +267,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 目标动作会收到 `status: "cancelled"` 的终态，取消命令本身会收到 `action: "cancel"` 的完成事件，其中也会带回 `target_request_id`。未知或已经结束的目标会让取消命令以 `ACTION_REQUEST_NOT_FOUND` 失败。
 
-同一 Bot 代次内重复使用已经等待或已经结束的 `request_id` 会得到 `DUPLICATE_REQUEST_ID`，不会创建第二个动作。每次 `spawn` 都会产生新的 `generation`。旧连接的迟到完成、取消和超时事件不能完成新连接代次的请求。连接断开会释放该代次的等待者，并以 `ACTION_CONNECTION_ENDED` 终止尚未结束的动作。
+同一 Bot 代次内重复使用已经等待或已经结束的 `request_id` 会得到 `DUPLICATE_REQUEST_ID`，不会创建第二个动作。每次通过预检开始连接时都会分配新的 `generation`。旧连接的迟到完成、取消和超时事件不能完成新连接代次的请求。连接断开会释放该代次的等待者，并以 `ACTION_CONNECTION_ENDED` 终止尚未结束的动作。
 
 ## 错误与退出
 
@@ -325,7 +362,8 @@ Go 的 `ipcclient` 和 [Node.js 控制端](https://github.com/wcpe/mcbot/blob/ma
 | 失败位置 | 排查方法 |
 | --- | --- |
 | `session` | 按步骤检查协议版本、连接代次和请求标识。旧模式由模拟服务端收到切槽后断开，预期 `CONNECT_ENDED`。重连后检查过期订阅被拒、方块广播、挖掘超时和主动退出。 |
+| `lifecycle` | 在协议 767 上单独开启生命周期事件，核对登录、配置结束后的连接交付和未出生即离场的唯一终态。 |
 | `invalid_json` | 错误帧应返回可恢复的 `action_error`，后续探活和退出仍应成功。 |
 | `output_frame_too_large` | 转义后响应超过上限，检查标准错误中的固定分类、退出码 1 和标准输出是否留有半帧。 |
 
-旧模式没有动作回执。发送后立即断开可能丢弃尚未写出的包。需要确认送达时，先等待服务端的观测结果再离场。协商模式的 `completed` 也只表示本地执行完成。上面的回归检查协议 763 模拟服务端收到的真实数据包，真服业务验收须另行检查服务端 harness 的结果文件。
+旧模式没有动作回执。发送后立即断开可能丢弃尚未写出的包。需要确认送达时，先等待服务端的观测结果再离场。协商模式的 `completed` 也只表示本地执行完成。上面的回归使用协议 763 和 767 的受控对端，真服业务验收须另行检查服务端 harness 的结果文件。

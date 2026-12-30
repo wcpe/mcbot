@@ -34,9 +34,10 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 	b.pursuitUntil.Store(0)
 	b.sincePosition = 0
 	b.poseSeq++
+	spawnRound := int64(0)
 	if !b.motionReady {
 		b.worldSeq++
-		b.spawnSeq.Add(1)
+		spawnRound = b.spawnSeq.Add(1)
 	}
 	b.motionReady = true
 	if b.World != nil {
@@ -53,6 +54,9 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 			go func() { defer b.recoverLoop("出生通知"); b.OnSpawn() }()
 		}
 	})
+	if spawnRound > 0 && b.OnSpawnRound != nil {
+		b.OnSpawnRound(spawnRound)
+	}
 	return nil
 }
 

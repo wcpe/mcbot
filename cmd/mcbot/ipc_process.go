@@ -257,12 +257,12 @@ func (p *processControl) runIPC() int {
 	return end.code
 }
 
-func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, generation uint64) *ipcBot {
+func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, serial uint64) *ipcBot {
 	c.Protocol = c.EffectiveGameProtocol()
 	if c.Protocol == 0 {
 		c.Protocol = 763
 	}
-	ev := ipcEvent{Event: "connect_failed", ID: c.ID, RequestID: c.RequestID, GameProtocol: c.Protocol}
+	ev := ipcEvent{Event: "connect_failed", ID: c.ID, RequestID: c.RequestID, GameProtocol: c.Protocol, Terminal: c.LifecycleEvents}
 	switch {
 	case strings.TrimSpace(c.ID) == "" || !validBotUsername(c.Username) || !validServerAddress(c.Addr) || c.MoveHz < 0 || c.MoveHz > 20:
 		ev.ErrorCode, ev.Error = "INVALID_CONFIG", "请检查机器人标识、用户名、地址和频率"
@@ -274,6 +274,17 @@ func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, gene
 			break
 		}
 		b := newIPCBot(c, s.registry)
+		generation := s.connectionGeneration(c.ID, serial, c.LifecycleEvents)
+		if c.LifecycleEvents {
+			ev.Generation, ev.Sequence = generation, 1
+			// 登录和配置有不同的成功边界。配置中断时仍须交付登录事实及本代的唯一失败终态。
+			b.OnLogin = func() {
+				login := ev
+				login.Event, login.Terminal = "login", false
+				p.emit(login)
+				ev.Sequence++
+			}
+		}
 		if err := b.ConnectContext(p.ctx, c.Addr); err != nil {
 			if p.ctx.Err() != nil {
 				err = context.Canceled
@@ -281,10 +292,13 @@ func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, gene
 			ev.ErrorCode, ev.Error, ev.Retryable = connectionFailure(err)
 			break
 		}
-		inst := &ipcBot{process: p, b: b, done: make(chan struct{}), generation: generation, actions: newIPCActionRegistry(generation)}
+		inst := &ipcBot{
+			process: p, b: b, done: make(chan struct{}), generation: generation,
+			actions: newIPCActionRegistry(generation),
+		}
 		b.OnBlockChange = inst.blockChanged
 		b.OnPositionCorrection = inst.corrected
-		ev.Event, ev.Generation = "connected", generation
+		ev.Event, ev.Generation, ev.Terminal = "connected", generation, false
 		p.emit(ev)
 		go inst.serve(ev)
 		return inst

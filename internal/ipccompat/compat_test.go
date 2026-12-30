@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -65,6 +66,33 @@ func TestIPCCompatibility(t *testing.T) {
 		t.Run(client, func(t *testing.T) {
 			t.Run("session", func(t *testing.T) {
 				testSession(t, binaryPath, client, steps)
+			})
+			t.Run("lifecycle", func(t *testing.T) {
+				// 原始 session 样例保持不变，单独验证新控制端显式启用后的时序。
+				server := &testkit.MockServer{Addr: "127.0.0.1:0", Configuration: true}
+				if err := server.Listen(); err != nil {
+					t.Fatal(err)
+				}
+				defer server.Close()
+				input := strings.Join([]string{
+					`{"cmd":"negotiate","ipc_versions":[1]}`,
+					fmt.Sprintf(`{"cmd":"spawn","id":"b","username":"Compat","game_protocol":767,"request_id":"join","addr":%q,"lifecycle_events":true}`, server.BoundAddr().String()),
+					`{"cmd":"disconnect","id":"b"}`,
+					`{"cmd":"quit"}`, "",
+				}, "\r\n")
+				events := runPipe(t, binaryPath, client, "", input, "")
+				names := []string{"ready", "negotiated", "login", "connected", "disconnected", "exiting"}
+				if len(events) != len(names) || server.Connections() != 1 {
+					t.Fatalf("未进入世界时收到 %d 条事件，连接 %d 次", len(events), server.Connections())
+				}
+				for i, e := range events {
+					if e.Event != names[i] || e.Terminal != (i == 4) || e.SpawnRound != 0 {
+						t.Fatalf("第 %d 条生命周期事件不符 %+v", i+1, e)
+					}
+					if i >= 2 && i <= 4 && (e.ID != "b" || e.RequestID != "join" || e.GameProtocol != 767 || e.Generation != 1 || e.Sequence != uint64(i-1)) {
+						t.Fatalf("第 %d 条事件归属或序号错误 %+v", i+1, e)
+					}
+				}
 			})
 			t.Run("invalid_json", func(t *testing.T) {
 				input := "{\"cmd\":\r\n{\"cmd\":\"ping\"}\r\n{\"cmd\":\"quit\"}\r\n"

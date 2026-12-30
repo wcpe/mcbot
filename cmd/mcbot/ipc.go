@@ -46,9 +46,14 @@ type ipcSession struct {
 	negotiatedVersion int
 	registry          *version.Registry
 	byProtocol        map[int32]ipcActionSet
+	generations       map[string]uint64
 }
 
 func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
+	if c.LifecycleEvents && c.Cmd != "spawn" {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
+			ErrorCode: "ipc_invalid_field", Error: "lifecycle_events 仅适用于 spawn"}
+	}
 	subscription := c.Cmd == "subscribe" || c.Cmd == "unsubscribe"
 	if !subscription && (c.SubscriptionID != "" || c.Category != "" || c.Generation != 0) {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
@@ -61,7 +66,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	if c.Cmd == "negotiate" {
 		return nil
 	}
-	if s.negotiatedVersion == 0 && (subscription || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
+	if s.negotiatedVersion == 0 && (subscription || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
 		return &ipcEvent{
 			Event:     "protocol_error",
 			RequestID: c.RequestID,
@@ -160,7 +165,7 @@ func (x *ipcBot) endingLocked() bool {
 
 func (x *ipcBot) serve(ev ipcEvent) {
 	defer close(x.done)
-	err := x.b.Run()
+	err := x.runConnection(&ev)
 	x.mu.Lock()
 	expected := x.stopping || x.process.ctx.Err() != nil
 	x.stopping = true
@@ -172,6 +177,10 @@ func (x *ipcBot) serve(ev ipcEvent) {
 	x.workers.Wait()
 	x.d.halt()
 	ev.Event, ev.Reason = "disconnected", "disconnect"
+	if ev.Sequence != 0 {
+		ev.Sequence++
+		ev.Terminal = true
+	}
 	if !expected && err != nil {
 		ev.ErrorCode, ev.Reason = "CONNECT_ENDED", "连接意外中断"
 	}

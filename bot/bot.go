@@ -49,8 +49,13 @@ type Bot struct {
 	spawnCh      chan struct{}
 	// OnDisconnect 断开回调（服务端 kick/网络错误）。
 	OnDisconnect func(reason string)
+	// OnLogin 在登录成功后、配置协商前同步调用。此时尚不可执行玩家动作，回调应快速返回。
+	OnLogin func()
 	// OnSpawn 进图回调：首次传送确认（首批世界数据到达）触发一次。
 	OnSpawn func()
+	// OnSpawnRound 在首次进入世界和每次重生后确认位置时触发，轮次从 1 开始。
+	// 普通位置校正不会触发该回调。回调在收包循环内执行，应快速返回。
+	OnSpawnRound func(round int64)
 	// OnPayload 自定义负载观察钩子（调试用）。
 	OnPayload func(channel string, data []byte)
 	// OnSystemMessage 旁观已解码的普通系统消息，忽略动作栏。回调不得阻塞收包。
@@ -177,6 +182,11 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 		c.Close()
 		return fmt.Errorf("登录失败: %w", err)
 	}
+	if b.OnLogin != nil {
+		if err := b.notifyLogin(); err != nil {
+			return err
+		}
+	}
 	// 764（1.20.2）起才有配置阶段。763 的加载器画像只需在 play 阶段宣告。
 	vc := session.NewVersionedConn(c, reg, b.Protocol)
 	if b.Protocol >= 764 {
@@ -236,6 +246,17 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 			b.Close()
 		}
 	}()
+	return nil
+}
+
+// 连接尚未交给 Run，回调异常必须由 ConnectContext 收回本次拨号资源。
+func (b *Bot) notifyLogin() (err error) {
+	defer func() {
+		if recover() != nil {
+			err = fmt.Errorf("登录通知异常已隔离")
+		}
+	}()
+	b.OnLogin()
 	return nil
 }
 
