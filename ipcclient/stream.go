@@ -5,6 +5,8 @@ import "encoding/json"
 const (
 	// CategoryMessage 订阅按连接排序的聊天、系统消息和动作栏。
 	CategoryMessage = "message"
+	// CategoryPayload 订阅指定频道的二进制插件消息。
+	CategoryPayload = "payload"
 	// CategoryBlockChange 订阅服务端下发的单个方块状态变更。
 	CategoryBlockChange = "block_change"
 	// CategoryPositionCorrection 订阅已完成确认的服务端位置校正。
@@ -22,12 +24,19 @@ type EventStream struct {
 	MaxSubscriptionsPerBot int      `json:"max_subscriptions_per_bot"`
 	// MaxSubscriptionIDBytes 分别限制订阅索引中的 Bot ID 和订阅 ID。
 	MaxSubscriptionIDBytes int `json:"max_subscription_id_bytes"`
+	// 插件消息的大小按原始字节计，编码后还须满足整帧预算。
+	PayloadEncoding         string `json:"payload_encoding,omitempty"`
+	MaxChannelBytes         int    `json:"max_channel_bytes,omitempty"`
+	MaxOutboundPayloadBytes int    `json:"max_outbound_payload_bytes,omitempty"`
+	MaxInboundPayloadBytes  int    `json:"max_inbound_payload_bytes,omitempty"`
 }
 
 // QueueStats 统计写出退出事件前的峰值。仅可合并的订阅样本计入 Coalesced 和 Discarded。
 type QueueStats struct {
 	// DroppedMessages 统计输出拥塞期间未能交付的订阅消息份数。
-	DroppedMessages   uint64 `json:"dropped_messages,omitempty"`
+	DroppedMessages uint64 `json:"dropped_messages,omitempty"`
+	// DroppedPayloads 单独统计因输出拥塞而丢弃的插件消息份数。
+	DroppedPayloads   uint64 `json:"dropped_payloads,omitempty"`
 	PeakControlFrames int    `json:"peak_control_frames"`
 	PeakControlBytes  int    `json:"peak_control_bytes"`
 	PeakTelemetry     int    `json:"peak_telemetry"`
