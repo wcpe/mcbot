@@ -56,7 +56,7 @@ type Bot struct {
 	// OnSpawnRound 在首次进入世界和每次重生后确认位置时触发，轮次从 1 开始。
 	// 普通位置校正不会触发该回调。回调在收包循环内执行，应快速返回。
 	OnSpawnRound func(round int64)
-	// OnPayload 自定义负载观察钩子（调试用）。
+	// OnPayload 在分发前同步观察游戏阶段下行负载。回调不能阻塞，跨回调保存数据须复制。
 	OnPayload func(channel string, data []byte)
 	// OnSystemMessage 旁观已解码的普通系统消息，忽略动作栏。回调不得阻塞收包。
 	OnSystemMessage func(text string)
@@ -100,12 +100,14 @@ type Bot struct {
 	waitingLoad                          bool
 	physTickCount                        int
 
-	payloads      *payloadHub
-	payloadsMu    sync.RWMutex
-	ownEntityID   atomic.Int32
-	spawnSeq      atomic.Int64
-	combatHostile atomic.Bool
-	configuring   atomic.Bool
+	payloads       *payloadHub
+	payloadsMu     sync.RWMutex
+	registrationMu sync.Mutex // 串行处理画像公告和主动注册，避免检查后重复声明。
+	declared       []string   // 本轮 play 的只读有序快照，声明变更或重配置后失效。
+	ownEntityID    atomic.Int32
+	spawnSeq       atomic.Int64
+	combatHostile  atomic.Bool
+	configuring    atomic.Bool
 	// pursuitUntil 追击窗口截止（unix nano）——追击步进写入时刷新。
 	// 游走循环据此处裁移动写入权：追击激活期间游走让位并重同步，
 	// 两写入源互拽是原地抖动/橡皮筋误判的第一成因。
@@ -208,6 +210,7 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 	}
 	_ = c.SetReadDeadline(time.Time{})
 	b.conn = vc
+	b.declared = nil
 	b.conn.OnCustomPayload = func(channel string, data []byte) bool {
 		if b.OnPayload != nil {
 			b.OnPayload(channel, data)
@@ -399,6 +402,9 @@ func (b *Bot) handleStartConfiguration(pending [][]byte) error {
 	}
 	b.configuring.Store(true)
 	defer b.configuring.Store(false)
+	b.registrationMu.Lock()
+	b.declared = nil
+	b.registrationMu.Unlock()
 	if err := b.conn.SendPlay("configuration_acknowledged", map[string]any{}); err != nil {
 		return fmt.Errorf("发送 configuration_acknowledged 失败: %w", err)
 	}

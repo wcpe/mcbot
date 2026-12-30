@@ -1,0 +1,132 @@
+[
+  {"send": [],
+   "want": [{"event":"ready","transport":"stdio-json","application_version":"dev","supported_ipc_versions":[1]}]},
+  {"send": [{"cmd":"negotiate","request_id":"协商","ipc_versions":[1]}],
+   "want": [{"event":"negotiated","transport":"stdio-json","application_version":"dev","ipc_version":1,"supported_ipc_versions":[1],"request_id":"协商"}]},
+  {"send": [{"cmd":"spawn","id":"a","request_id":"入服甲","addr":"example.invalid:25565","username":"CompatA","game_protocol":763,"lifecycle_events":true}],
+   "peer": [{"id":"a","op":"login"}],
+   "want": [
+     {"event":"login","id":"a","request_id":"入服甲","game_protocol":763,"generation":1,"sequence":1},
+     {"event":"connected","id":"a","request_id":"入服甲","game_protocol":763,"generation":1,"sequence":2}
+   ]},
+  {"send": [{"cmd":"spawn","id":"b","request_id":"入服乙","addr":"example.invalid:25565","username":"CompatB","game_protocol":767,"lifecycle_events":true}],
+   "peer": [{"id":"b","op":"login"}],
+   "want": [{"event":"login","id":"b","request_id":"入服乙","game_protocol":767,"generation":1,"sequence":1}]},
+  {"send": [],
+   "peer": [{"id":"b","op":"finish"}],
+   "want": [{"event":"connected","id":"b","request_id":"入服乙","game_protocol":767,"generation":1,"sequence":2}]},
+  {"send": [{"cmd":"subscribe","id":"a","request_id":"s1","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply"}],
+   "want": [{"event":"subscribed","id":"a","request_id":"s1","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply"}]},
+  {"send": [{"cmd":"subscribe","id":"b","request_id":"s1","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply"}],
+   "want": [{"event":"subscribed","id":"b","request_id":"s1","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply"}]},
+  {"send": [{"cmd":"subscribe","id":"a","request_id":"s2","generation":1,"subscription_id":"notices","category":"payload","channel":"demo:notice"}],
+   "want": [{"event":"subscribed","id":"a","request_id":"s2","generation":1,"subscription_id":"notices","category":"payload","channel":"demo:notice"}]},
+  {"send": [{"cmd":"register_channel","id":"a","request_id":"r1","generation":1,"channel":"demo:reply"}],
+   "peer": [{"id":"a","op":"expect_payload","channel":"minecraft:register","data_base64":"ZGVtbzpyZXBseQA="}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"r1","action":"register_channel","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"r1","action":"register_channel","status":"completed","terminal":true}
+   ]},
+  {"send": [{"cmd":"register_channel","id":"a","request_id":"r2","generation":1,"channel":"demo:reply"}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"r2","action":"register_channel","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"r2","action":"register_channel","status":"completed","terminal":true}
+   ]},
+  {"send": [{"cmd":"register_channel","id":"a","request_id":"r3","generation":1,"channel":"demo:notice"}],
+   "peer": [{"id":"a","op":"expect_payload","channel":"minecraft:register","data_base64":"ZGVtbzpub3RpY2UA"}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"r3","action":"register_channel","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"r3","action":"register_channel","status":"completed","terminal":true}
+   ]},
+  {"send": [{"cmd":"register_channel","id":"b","request_id":"r1","generation":1,"channel":"demo:reply"}],
+   "peer": [{"id":"b","op":"expect_payload","channel":"minecraft:register","data_base64":"ZGVtbzpyZXBseQA="}],
+   "want": [
+     {"event":"action","id":"b","generation":1,"request_id":"r1","action":"register_channel","status":"accepted"},
+     {"event":"action","id":"b","generation":1,"request_id":"r1","action":"register_channel","status":"completed","terminal":true}
+   ]},
+  {"send": [{"cmd":"send_payload","id":"a","request_id":"tx1","generation":1,"channel":"demo:request","data_base64":"EQD/gAE="}],
+   "peer": [{"id":"a","op":"expect_payload","channel":"demo:request","data_base64":"EQD/gAE="}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"tx1","action":"send_payload","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"tx1","action":"send_payload","status":"completed","terminal":true}
+   ]},
+  {"send": [],
+   "peer": [
+     {"id":"a","op":"payload","channel":"demo:other","data_base64":"AP4="},
+     {"id":"a","op":"payload","channel":"demo:reply","data_base64":"cQEA4/4="}
+   ],
+   "want": [{"event":"payload","id":"a","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply","data_base64":"cQEA4/4="}]},
+  {"send": [{"cmd":"send_payload","id":"b","request_id":"tx1","generation":1,"channel":"demo:request","data_base64":"EQD/gAI="}],
+   "peer": [{"id":"b","op":"expect_payload","channel":"demo:request","data_base64":"EQD/gAI="}],
+   "want": [
+     {"event":"action","id":"b","generation":1,"request_id":"tx1","action":"send_payload","status":"accepted"},
+     {"event":"action","id":"b","generation":1,"request_id":"tx1","action":"send_payload","status":"completed","terminal":true}
+   ]},
+  {"send": [],
+   "peer": [{"id":"b","op":"payload","channel":"demo:reply","data_base64":"cQIA4/4="}],
+   "want": [{"event":"payload","id":"b","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply","data_base64":"cQIA4/4="}]},
+  {"send": [{"cmd":"send_payload","id":"a","request_id":"tx2","generation":1,"channel":"demo:request","data_base64":"EQD/gAM="}],
+   "peer": [{"id":"a","op":"expect_payload","channel":"demo:request","data_base64":"EQD/gAM="}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"tx2","action":"send_payload","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"tx2","action":"send_payload","status":"completed","terminal":true}
+   ]},
+  {"send": [],
+   "peer": [{"id":"a","op":"payload","channel":"demo:reply","data_base64":"cQMA4/4="}],
+   "want": [{"event":"payload","id":"a","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply","data_base64":"cQMA4/4="}]},
+  {"send": [{"cmd":"unsubscribe","id":"a","request_id":"s3","generation":1,"subscription_id":"response"}],
+   "want": [{"event":"unsubscribed","id":"a","request_id":"s3","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply"}]},
+  {"send": [],
+   "peer": [
+     {"id":"a","op":"payload","channel":"demo:reply","data_base64":"/QA="},
+     {"id":"a","op":"payload","channel":"demo:notice","data_base64":"4QA="}
+   ],
+   "want": [{"event":"payload","id":"a","generation":1,"subscription_id":"notices","category":"payload","channel":"demo:notice","data_base64":"4QA="}]},
+  {"send": [{"cmd":"subscribe","id":"a","request_id":"s4","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply"}],
+   "want": [{"event":"subscribed","id":"a","request_id":"s4","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply"}]},
+  {"send": [{"cmd":"unregister_channel","id":"a","request_id":"u1","generation":1,"channel":"demo:reply"}],
+   "peer": [{"id":"a","op":"expect_payload","channel":"minecraft:unregister","data_base64":"ZGVtbzpyZXBseQA="}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"u1","action":"unregister_channel","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"u1","action":"unregister_channel","status":"completed","terminal":true}
+   ]},
+  {"send": [{"cmd":"unregister_channel","id":"a","request_id":"u2","generation":1,"channel":"demo:reply"}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"u2","action":"unregister_channel","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"u2","action":"unregister_channel","status":"completed","terminal":true}
+   ]},
+  {"send": [],
+   "peer": [
+     {"id":"a","op":"payload","channel":"demo:reply","data_base64":"/AA="},
+     {"id":"a","op":"payload","channel":"demo:notice","data_base64":"4gA="}
+   ],
+   "want": [{"event":"payload","id":"a","generation":1,"subscription_id":"notices","category":"payload","channel":"demo:notice","data_base64":"4gA="}]},
+  {"send": [{"cmd":"register_channel","id":"a","request_id":"r4","generation":1,"channel":"demo:reply"}],
+   "peer": [{"id":"a","op":"expect_payload","channel":"minecraft:register","data_base64":"ZGVtbzpyZXBseQA="}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"r4","action":"register_channel","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"r4","action":"register_channel","status":"completed","terminal":true}
+   ]},
+  {"send": [{"cmd":"send_payload","id":"a","request_id":"tx3","generation":1,"channel":"demo:request","data_base64":""}],
+   "peer": [{"id":"a","op":"expect_payload","channel":"demo:request","data_base64":""}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"tx3","action":"send_payload","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"tx3","action":"send_payload","status":"completed","terminal":true}
+   ]},
+  {"send": [],
+   "peer": [
+     {"id":"a","op":"payload","channel":"demo:reply","data_base64":"cQQA4/4="},
+     {"id":"a","op":"payload","channel":"demo:notice","data_base64":""}
+   ],
+   "want": [
+     {"event":"payload","id":"a","generation":1,"subscription_id":"response","category":"payload","channel":"demo:reply","data_base64":"cQQA4/4="},
+     {"event":"payload","id":"a","generation":1,"subscription_id":"notices","category":"payload","channel":"demo:notice","data_base64":""}
+   ]},
+  {"send": [{"cmd":"quit","request_id":"bye"}],
+   "order": "by_bot",
+   "want": [
+     {"event":"disconnected","id":"a","request_id":"入服甲","game_protocol":763,"generation":1,"sequence":3,"terminal":true,"reason":"disconnect"},
+     {"event":"disconnected","id":"b","request_id":"入服乙","game_protocol":767,"generation":1,"sequence":3,"terminal":true,"reason":"disconnect"},
+     {"event":"exiting","reason":"quit","queue":{"peak_control_frames":1,"peak_control_bytes":1500,"peak_telemetry":0,"coalesced":0,"discarded":0},"request_id":"bye"}
+   ]}
+]

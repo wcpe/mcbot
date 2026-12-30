@@ -5,6 +5,7 @@ package ipccompat
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -93,18 +94,18 @@ func login(t *testing.T, ln *net.TCPListener, cmd ipcclient.Command, reject bool
 	return p
 }
 
-// 位置确认是同步点。其间可穿插移动和挖掘，不能跳过任何意外切槽或重复确认。
+// 位置确认是同步点。其间可穿插移动和挖掘，不能跳过意外切槽、插件消息或重复确认。
 func (p *gamePeer) expect(t *testing.T, want []byte) {
 	t.Helper()
-	slot := byte(0x28)
+	slot, payload := byte(0x28), byte(0x0d)
 	if p.protocol == 767 {
-		slot = 0x2f
+		slot, payload = 0x2f, 0x12
 	}
 	for {
 		frame := p.read(t)
-		if len(frame) == 0 || frame[0] == slot || frame[0] == 0 {
+		if len(frame) == 0 || frame[0] == slot || frame[0] == payload || frame[0] == 0 {
 			if !bytes.Equal(frame, want) {
-				t.Fatalf("协议 %d 的切槽或传送确认不符，期望 %x，收到 %d 字节", p.protocol, want, len(frame))
+				t.Fatalf("协议 %d 的控制帧不符，期望包号 %x、%d 字节，收到 %d 字节", p.protocol, want[0], len(want), len(frame))
 			}
 			return
 		}
@@ -121,6 +122,25 @@ func (p *gamePeer) apply(t *testing.T, op peerOp) {
 		}
 	case "drop":
 		_ = p.Close()
+	case "payload", "expect_payload":
+		// 上下行内容分别取自独立的对端步骤，不从刚读到的请求构造回复。
+		in, out := byte(0x17), byte(0x0d)
+		if p.protocol == 767 {
+			in, out = 0x19, 0x12
+		}
+		data, err := base64.StdEncoding.DecodeString(*op.DataBase64)
+		if err != nil {
+			t.Fatal("对端插件消息编码无效")
+		}
+		body := binary.AppendUvarint([]byte{in}, uint64(len(op.Channel)))
+		body = append(body, op.Channel...)
+		body = append(body, data...)
+		if op.Op == "expect_payload" {
+			body[0] = out
+			p.expect(t, body)
+		} else {
+			p.send(t, body)
+		}
 	case "slot":
 		id := byte(0x28)
 		if p.protocol == 767 {

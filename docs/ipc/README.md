@@ -20,6 +20,7 @@ sidebar_position: 1
 | v0.25.0 | `ready`、`pong`、`exiting`、进程退出码 0 | 协商后可使用请求标识、异步动作与取消 |
 | v0.34.0 | 每次创建时可选择生命周期事件 | 尚无消息订阅与等待 |
 | v0.35.0 | 通过能力查询检查消息扩展 | 支持[消息订阅、历史等待与取消](messages.md) |
+| 未发布 | 检查 `payload` 事件和订阅类别 | 支持[频道声明及二进制插件消息](payloads.md) |
 
 旧客户端可以直接发送原有命令。进程首行仍然是 `ready`，`ping` 仍然得到 `pong`，`quit` 仍然正常结束进程。`ready` 增加的字段可以被旧客户端忽略。
 
@@ -189,7 +190,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 {"cmd":"subscribe","id":"b1","generation":1,"request_id":"s2","subscription_id":"pose","category":"position_correction"}
 ```
 
-`request_id` 关联本次控制命令，`subscription_id` 持续标识订阅。两者与 `id` 均须非空。订阅时 `id` 和 `subscription_id` 各自最多 128 个 UTF-8 字节。省略 `generation` 或填 0 会选择当前连接。建议保留代次，防止重连后误取消同名订阅。
+`request_id` 关联本次控制命令，`subscription_id` 持续标识订阅。两者与 `id` 均须非空。订阅时 `id` 和 `subscription_id` 各自最多 128 个 UTF-8 字节。插件消息的订阅和取消必须提供正代次，其他类别省略 `generation` 或填 0 会选择当前连接。建议始终提供代次，防止重连后误取消同名订阅。
 
 ```jsonl
 {"event":"subscribed","id":"b1","generation":1,"request_id":"s1","subscription_id":"blocks","category":"block_change"}
@@ -201,7 +202,8 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 - `block_change` 给出绝对方块坐标和对应游戏版本的状态编号。服务端可能在区块首次发送时已经包含某次变化。订阅没有历史回放，验收增量广播前应先确认服务端已下发目标区块。
 - `position_correction` 只报告收到并确认的服务端位置校正，已解析相对坐标。不会逐帧输出本地运动推算。
 - `message` 交付聊天、系统消息和动作栏，原始组件按需选择。需要接收登记之前的消息时，使用[带起点的等待](messages.md#等待先到或后到的消息)。
-- 相同连接、标识、类别和组件选项重复订阅会再确认一次，仍只保留一份订阅。不同订阅标识可以监听同一类别。每个连接最多 8 份，全进程最多 4096 份。
+- `payload` 按频道交付[二进制插件消息](payloads.md)。先创建本地订阅，再声明该应答频道。取消订阅和注销频道相互独立。
+- 相同连接、标识、类别、频道和组件选项重复订阅会再确认一次，仍只保留一份订阅。不同订阅标识可以监听同一类别。每个连接最多 8 份，全进程最多 4096 份。
 
 取消时只指定订阅标识和连接，不传 `category`。
 
@@ -219,7 +221,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 | --- | --- |
 | `ipc_invalid_field` | 核对命令、类别、标识及其长度 |
 | `ipc_generation_mismatch` | 重新确认当前连接代次 |
-| `subscription_conflict` | 同名订阅已用于其他类别或组件选项，换标识或先取消 |
+| `subscription_conflict` | 同名订阅已用于其他类别、频道或组件选项，换标识或先取消 |
 | `subscription_not_found` | 当前连接没有该订阅，检查是否已取消或重连 |
 | `subscription_limit` | 先释放不再使用的订阅 |
 
@@ -235,7 +237,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 单帧恰好等于上限时可读。空白计入长度，LF 或 CRLF 行尾除外。最后一条命令也可以由 EOF 结束。队列预算不包含正在编解码或写入的帧、系统管道、Go 对象和消费端已取出的数据。
 
-二进制字段若使用标准带填充 Base64，`n` 个原始字节需 `4 × ceil(n / 3)` 个文本字节。先编码空字段测得整条 JSON 的长度 `h`，再按 `3 × floor((帧上限 - h) / 4)` 计算可容纳的最大原始字节数。1 MiB 原始数据展开为 1,398,104 字节，保留原文和一份编码结果至少需要 2,446,680 字节，另计信封、分配器和临时副本。此计算不代表已支持插件频道命令。
+插件消息的 `data_base64` 使用标准带填充 Base64，`n` 个原始字节需 `4 × ceil(n / 3)` 个文本字节。先编码空字段测得整条 JSON 的长度 `h`，再按 `3 × floor((帧上限 - h) / 4)` 计算可容纳的最大原始字节数，并与[插件消息上限](payloads.md#状态与边界)取较小值。1 MiB 原始数据展开为 1,398,104 字节，保留原文和一份编码结果至少需要 2,446,680 字节，另计信封、分配器和临时副本。
 
 消息事件按顺序进入控制队列，最多使用一半的帧数和字节预算，不合并正文。控制队列优先于方块和位置遥测写出。同一遥测订阅短时间积压多个样本时，仅保留最新一个，即使方块坐标不同也会合并。`telemetry.coalesced` 与取消回执中的 `coalesced` 为该订阅累计替换次数，省略表示 0。需要完整变更历史时应使用服务端记录。协商后的 `exiting.queue` 汇总退出帧入队前的统计。
 
@@ -245,10 +247,11 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 | `peak_telemetry` | 同时有待发样本的订阅数峰值 |
 | `coalesced`、`discarded` | 全进程被新值替换的样本数、因取消或断线移除的待发样本数 |
 | `dropped_messages` | 输出拥塞未交付的订阅消息份数，零时省略。每份消息订阅的累计值见 `dropped` |
+| `dropped_payloads` | 同一预算内未交付的插件消息份数，零时省略。每份插件消息订阅的累计值见 `dropped` |
 
 ## 异步动作
 
-协商后为动作提供 `request_id` 时，动作会异步执行，旧请求仍保持原来的同步输入和错误事件行为。异步动作支持 `timeout_ms`，范围是 `0..86400000`，零表示不添加 IPC 层截止时间，`wait_message` 例外，零或省略都使用 10000 毫秒。`dig` 还接受与动作契约一致的 `duration_ms`。
+协商后为动作提供 `request_id` 时，使用受理和终态回执，旧请求仍保持原来的同步输入和错误事件行为。插件消息的三个动作按输入顺序完成本地入队，其他动作可并发执行。`timeout_ms` 范围是 `0..86400000`，零表示不添加 IPC 层截止时间，`wait_message` 例外，零或省略都使用 10000 毫秒。`dig` 还接受与动作契约一致的 `duration_ms`。
 
 等待受理回执进入控制队列的时间也计入 `timeout_ms`。入队时已经超时的动作会按顺序报告受理和超时，不会再启动执行。受理回执无法入队导致进程收尾时，也不会启动该动作。
 

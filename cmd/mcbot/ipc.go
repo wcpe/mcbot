@@ -60,6 +60,11 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	}
 	subscription := c.Cmd == "subscribe" || c.Cmd == "unsubscribe"
 	wait := c.Cmd == waitMessageCommand
+	payload := isPayloadAction(c.Cmd)
+	if (!payload && !(c.Cmd == "subscribe" && c.Category == ipcclient.CategoryPayload) && c.Channel != "") ||
+		(c.DataBase64 != nil && c.Cmd != sendPayloadCommand) {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "频道或二进制字段不适用于此命令"}
+	}
 	if !wait && (c.AfterCursor != nil || c.SinceMS != nil || c.Contains != "" || c.MessageKind != "" || c.SpawnRound != 0 || c.LiteralOnly) {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "消息条件仅适用于 wait_message"}
 	}
@@ -67,7 +72,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
 			ErrorCode: "ipc_invalid_field", Error: "订阅字段仅适用于 subscribe 和 unsubscribe"}
 	}
-	if !subscription && !wait && c.Cmd != "cancel" && c.Generation != 0 {
+	if !subscription && !wait && !payload && c.Cmd != "cancel" && c.Generation != 0 {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "此命令不支持指定连接代次"}
 	}
 	if c.RequiredActions != nil && c.Cmd != "capabilities" {
@@ -77,7 +82,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	if c.Cmd == "negotiate" {
 		return nil
 	}
-	if s.negotiatedVersion == 0 && (subscription || wait || c.Generation != 0 || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
+	if s.negotiatedVersion == 0 && (subscription || wait || payload || c.Generation != 0 || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
 		return &ipcEvent{
 			Event:     "protocol_error",
 			RequestID: c.RequestID,
@@ -99,6 +104,9 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	}
 	if wait && !validMessageWait(c) {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "请检查消息等待的标识、代次、起点、条件和时限"}
+	}
+	if payload && !validPayloadAction(c) {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "请检查插件消息的标识、代次、频道和数据字段"}
 	}
 	return nil
 }
@@ -291,9 +299,22 @@ func (x *ipcBot) startAsyncAction(c ipcCommand, actions ipcActionSet) error {
 			x.completeLocked(action.requestID, ipcclient.IPCActionStatusTimeout, &ipcActionError{code: ipcActionErrorTimeout, message: "动作执行超时"}, "")
 			return nil
 		}
-		action.timer = time.AfterFunc(remaining, func() {
-			x.timeoutActions(time.Now())
-		})
+		if !isPayloadAction(c.Cmd) {
+			action.timer = time.AfterFunc(remaining, func() {
+				x.timeoutActions(time.Now())
+			})
+		}
+	}
+	// 注册、发送和注销只做有界解码和非阻塞入队。按输入顺序完成，避免同批次乱序。
+	if isPayloadAction(c.Cmd) {
+		defer cancel()
+		err := actions.dispatchPayload(ipcCall{ipcCommand: c, inst: x, ctx: ctx})
+		status := ipcclient.IPCActionStatusCompleted
+		if err != nil {
+			status = ipcclient.IPCActionStatusFailed
+		}
+		x.completeLocked(action.requestID, status, err, "")
+		return nil
 	}
 	x.workers.Add(1)
 	go func() {

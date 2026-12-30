@@ -1,7 +1,11 @@
 package bot
 
 import (
+	"slices"
 	"sync"
+
+	"github.com/wcpe/mcproto/modproto"
+	"github.com/wcpe/mcproto/session"
 )
 
 // 自定义 mod 协议包收发 API——mod 业务通道的自由收发面。
@@ -12,7 +16,68 @@ import (
 // SendPayload 向服务器发送自定义通道负载（play 态）。
 // 例：fabric 通道同步、插件消息队列业务包、自定义 mod 上行协议。
 func (b *Bot) SendPayload(channel string, data []byte) error {
+	if b == nil || b.conn == nil {
+		return session.ErrConnClosed
+	}
+	if channel == modproto.RegisterChannel || channel == modproto.UnregisterChannel {
+		b.registrationMu.Lock()
+		defer b.registrationMu.Unlock()
+		b.declared = nil
+	}
 	return b.conn.SendCustomPayload(channel, data)
+}
+
+// ChannelRegistered 只表示当前游戏阶段的本地声明已入队。重配置会清空声明。
+func (b *Bot) ChannelRegistered(channel string) bool {
+	if b == nil || b.conn == nil || b.conn.Conn == nil {
+		return false
+	}
+	b.registrationMu.Lock()
+	defer b.registrationMu.Unlock()
+	return b.channelRegisteredLocked(channel)
+}
+
+// mcproto 负责实际声明和阶段切换。只在首次查询或声明失效后取快照，
+// 避免每次下行都复制并排序整个本地及对端频道集合。
+func (b *Bot) channelRegisteredLocked(channel string) bool {
+	if b.conn.State() != session.StatePlay {
+		return false
+	}
+	if b.declared == nil {
+		b.declared = b.conn.PluginChannels().Local
+	}
+	_, found := slices.BinarySearch(b.declared, channel)
+	return found
+}
+
+// SetChannelRegistration 在本轮游戏阶段幂等地声明或撤销单个频道。它不增删本地订阅。
+func (b *Bot) SetChannelRegistration(channel string, register bool) error {
+	if b == nil || b.conn == nil {
+		return session.ErrConnClosed
+	}
+	profile := modproto.SimProfile{Channels: []string{channel}}
+	if channel == "" || channel == modproto.RegisterChannel || channel == modproto.UnregisterChannel || profile.Validate() != nil {
+		return session.ErrPayloadChannel
+	}
+	b.registrationMu.Lock()
+	defer b.registrationMu.Unlock()
+	// 快照和入队之间可能重新配置。绑定本轮发送器，禁止把上一轮的决定带到下一轮。
+	send, err := b.conn.PlayPayloadSender()
+	if err != nil {
+		return err
+	}
+	if b.channelRegisteredLocked(channel) == register {
+		return nil
+	}
+	name := modproto.RegisterChannel
+	if !register {
+		name = modproto.UnregisterChannel
+	}
+	if err := send(name, modproto.ChannelRegistration(profile.Channels)); err != nil {
+		return err
+	}
+	b.declared = nil
+	return nil
 }
 
 // PayloadSubscriber 通道订阅回调。返回 true 表示消费（拦截默认分派）。

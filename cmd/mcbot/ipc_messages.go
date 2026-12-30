@@ -26,7 +26,7 @@ func (x *ipcBot) receivedMessage(in bot.ReceivedMessage) {
 	var targets [ipcMaxSubscriptionsPerBot]*ipcSubscription
 	n := 0
 	q.mu.Lock()
-	for _, s := range x.observers.byCategory[ipcclient.CategoryMessage] {
+	for _, s := range x.observers.byTopic[ipcTopic{category: ipcclient.CategoryMessage}] {
 		targets[n] = s
 		n++
 	}
@@ -40,35 +40,51 @@ func (x *ipcBot) receivedMessage(in bot.ReceivedMessage) {
 				event.ComponentOmitted = true
 			}
 		}
-		q.offerMessage(s, &event)
+		q.offerStream(s, 0, ipcEvent{Event: "message", Message: &event})
 	}
 }
 
-// 控制流保留至少一半队列。消息按顺序独立编码，积压时拒绝新样本并计数，
-// 收包协程不等待下游读取。编码期间可能取消后重新订阅，入队时必须再核对对象身份。
-func (q *ipcOutput) offerMessage(s *ipcSubscription, msg *ipcclient.Message) {
+// 控制流保留至少一半队列。先按数据长度排除必然溢出的样本，避免满载时仍为每个
+// 订阅编码大帧。编码期间可能取消后重新订阅，入队时重新核对对象身份和完整帧长度。
+func (q *ipcOutput) offerStream(s *ipcSubscription, epoch uint64, ev ipcEvent) {
+	minBytes := 0
+	if ev.DataBase64 != nil {
+		minBytes = len(*ev.DataBase64)
+	}
 	q.mu.Lock()
-	if s.owner.byID[s.id] != s || q.failure.Load() != nil {
+	if !q.allowStreamLocked(s, epoch, minBytes) {
 		q.mu.Unlock()
 		return
 	}
-	dropped := s.dropped
+	ev.Dropped = s.dropped
 	q.mu.Unlock()
-	line := q.encode(ipcEvent{Event: "message", ID: s.botID, Generation: s.generation, SubscriptionID: s.id,
-		Category: s.category, Message: msg, Dropped: dropped})
+	ev.ID, ev.Generation, ev.SubscriptionID = s.botID, s.generation, s.id
+	ev.Category, ev.Channel = s.category, s.channel
+	line := q.encode(ev)
 	if line == nil {
 		return
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if s.owner.byID[s.id] != s || q.failure.Load() != nil {
-		return
+	if q.allowStreamLocked(s, epoch, len(line)) {
+		q.enqueueLocked(ipcFrame{line: line})
+		signalIPC(q.wake)
 	}
-	if len(q.control) >= ipcControlFrames/2 || q.bytes+len(line) > ipcControlBytes/2 {
+}
+
+// 已释放的订阅不再计数，只有真正的队列拥塞才增加丢弃数。
+func (q *ipcOutput) allowStreamLocked(s *ipcSubscription, epoch uint64, size int) bool {
+	if s.owner.byID[s.id] != s || s.payloadEpoch != epoch || q.failure.Load() != nil {
+		return false
+	}
+	if len(q.control) >= ipcControlFrames/2 || q.bytes+size > ipcControlBytes/2 {
 		s.dropped++
-		q.stats.DroppedMessages++
-		return
+		if s.category == ipcclient.CategoryPayload {
+			q.stats.DroppedPayloads++
+		} else {
+			q.stats.DroppedMessages++
+		}
+		return false
 	}
-	q.enqueueLocked(ipcFrame{line: line})
-	signalIPC(q.wake)
+	return true
 }

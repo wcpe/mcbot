@@ -60,7 +60,7 @@ func TestIPCOutputCoalescing(t *testing.T) {
 	end := readQueued(t, q, "unsubscribed")
 	stats := q.snapshot()
 	if end.Coalesced != 9999 || q.next().line != nil || stats.PeakTelemetry != 1 || stats.Coalesced != 9999 || stats.Discarded != 1 ||
-		q.subscriptions != 0 || x.observers.active.Load() || x.observers.byID != nil || x.observers.byCategory != nil {
+		q.subscriptions != 0 || x.observers.active.Load() || x.observers.byID != nil || x.observers.byTopic != nil {
 		t.Fatalf("取消后仍有残留或统计错误 %+v", stats)
 	}
 	t.Logf("暂停读取期间 10000 个样本，峰值 %d，合并 %d，取消清除 %d", stats.PeakTelemetry, stats.Coalesced, stats.Discarded)

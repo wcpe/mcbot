@@ -43,6 +43,9 @@ type Command struct {
 	// SubscriptionID 在单个 Bot 的连接代次内标识一份订阅，和命令的 RequestID 相互独立。
 	SubscriptionID string `json:"subscription_id,omitempty"`
 	Category       string `json:"category,omitempty"`
+	// Channel 是插件消息的完整频道名。DataBase64 仅用于发送，空串表示零字节。
+	Channel    string  `json:"channel,omitempty"`
+	DataBase64 *string `json:"data_base64,omitempty"`
 	// IncludeComponent 仅允许在订阅 message 时请求原始正文组件。
 	IncludeComponent bool `json:"include_component,omitempty"`
 	// AfterCursor 只匹配该游标之后的消息。显式传 0 可回看本代开头。
@@ -56,7 +59,7 @@ type Command struct {
 	// SpawnRound 非零时只匹配该出生轮次，LiteralOnly 排除翻译和未知组件。
 	SpawnRound  uint64 `json:"spawn_round,omitempty"`
 	LiteralOnly bool   `json:"literal_only,omitempty"`
-	// Generation 在消息等待时必填，订阅及取消时可选。非零时只允许操作本代连接。
+	// Generation 在消息等待和插件消息操作时必填。非零时只允许操作本代连接。
 	Generation      uint64          `json:"generation,omitempty"`
 	Addr            string          `json:"addr,omitempty"`
 	Protocol        int32           `json:"protocol,omitempty"`
@@ -125,6 +128,9 @@ type Event struct {
 	Capabilities         *Capabilities `json:"capabilities,omitempty"`
 	SubscriptionID       string        `json:"subscription_id,omitempty"`
 	Category             string        `json:"category,omitempty"`
+	// Channel 随插件消息和订阅回执返回。DataBase64 仅在收到真实下行时存在。
+	Channel    string  `json:"channel,omitempty"`
+	DataBase64 *string `json:"data_base64,omitempty"`
 	// Coalesced 是本订阅自创建以来被更新值替换的累计样本数。
 	Coalesced uint64              `json:"coalesced,omitempty"`
 	Block     *BlockChange        `json:"block,omitempty"`

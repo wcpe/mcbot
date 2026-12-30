@@ -23,7 +23,7 @@ mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库�
 | [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0) | v0.13.0 | IPC v1、版本协商和异步动作生命周期 / 0.2.0 | `accepted` 表示受理，终态为 `completed`、`failed`、`cancelled` 或 `timeout`。请求按连接代次隔离 |
 | [v0.34.0](https://github.com/wcpe/mcbot/releases/tag/v0.34.0) | v0.13.0 | IPC v1、按连接代次报告生命周期 / 0.2.0 | 消息订阅与等待接入前的回退版本 |
 | [v0.35.0](https://github.com/wcpe/mcbot/releases/tag/v0.35.0) | [v0.14.0](https://github.com/wcpe/mcproto/releases/tag/v0.14.0) | IPC v1、[消息订阅与等待](../ipc/messages.md) / 0.2.0 | 763 和 767 的聊天、系统消息、动作栏、历史游标、取消和重连隔离 |
-| 开发中 | [v0.15.0](https://github.com/wcpe/mcproto/releases/tag/v0.15.0) | IPC v1 / 0.2.0 | 763 的 Forge 队列满处理，768 的连续重配置、频道重申、旧发送函数失效和 NeoForge 超限应答 |
+| 开发中 | [v0.15.0](https://github.com/wcpe/mcproto/releases/tag/v0.15.0) | IPC v1、[二进制插件消息](../ipc/payloads.md) / 0.2.0 | 763 的 Forge 队列满处理，763 和 767 的频道声明与消息隔离，768 的连续重配置、频道重申、旧发送函数失效和 NeoForge 超限应答 |
 
 消费工具按目标版本核对协议依赖。本次候选程序的 `version --json` 应报告 `mcprotoVersion` 为 `v0.15.0`，`mcprotoReplaced` 为 `false`。用 `consume` 回退到 v0.35.0 时仍应报告 v0.14.0，回退到 v0.34.0 时应报告 v0.13.0。各版本均拒绝本地替换。
 

@@ -18,11 +18,13 @@ const (
 
 func ipcStreamCapabilities() *ipcclient.EventStream {
 	return &ipcclient.EventStream{
-		Categories:      []string{ipcclient.CategoryBlockChange, ipcclient.CategoryMessage, ipcclient.CategoryPositionCorrection},
+		Categories:      []string{ipcclient.CategoryBlockChange, ipcclient.CategoryMessage, ipcclient.CategoryPayload, ipcclient.CategoryPositionCorrection},
 		MaxCommandBytes: ipcclient.MaxCommandBytes, MaxEventBytes: ipcclient.MaxEventBytes,
 		MaxControlFrames: ipcControlFrames, MaxControlBytes: ipcControlBytes,
 		MaxSubscriptions: ipcMaxSubscriptions, MaxSubscriptionsPerBot: ipcMaxSubscriptionsPerBot,
 		MaxSubscriptionIDBytes: ipcMaxSubscriptionIDBytes,
+		PayloadEncoding:        "base64", MaxChannelBytes: ipcMaxChannelBytes,
+		MaxOutboundPayloadBytes: session.MaxServerboundPayloadBytes, MaxInboundPayloadBytes: session.MaxClientboundPayloadBytes,
 	}
 }
 
@@ -32,7 +34,12 @@ type ipcObservers struct {
 	rawMessages atomic.Bool
 	rawCount    int
 	byID        map[string]*ipcSubscription
-	byCategory  map[string]map[string]*ipcSubscription
+	byTopic     map[ipcTopic]map[string]*ipcSubscription
+}
+
+// 非插件消息类别的频道恒为空。收包时只访问订阅当前类别和精确频道的监听者。
+type ipcTopic struct {
+	category, channel string
 }
 
 type ipcSubscription struct {
@@ -40,6 +47,8 @@ type ipcSubscription struct {
 	botID        string
 	generation   uint64
 	id, category string
+	channel      string
+	payloadEpoch uint64 // 注销时递增，阻止编码中的旧事件跨过注销回执。
 	component    bool
 	dropped      uint64
 	pending      *list.Element
@@ -65,13 +74,14 @@ func (q *ipcOutput) attachLocked(s *ipcSubscription) {
 	o := s.owner
 	if o.byID == nil {
 		o.byID = make(map[string]*ipcSubscription)
-		o.byCategory = make(map[string]map[string]*ipcSubscription)
+		o.byTopic = make(map[ipcTopic]map[string]*ipcSubscription)
 	}
-	if o.byCategory[s.category] == nil {
-		o.byCategory[s.category] = make(map[string]*ipcSubscription)
+	topic := ipcTopic{s.category, s.channel}
+	if o.byTopic[topic] == nil {
+		o.byTopic[topic] = make(map[string]*ipcSubscription)
 	}
 	o.byID[s.id] = s
-	o.byCategory[s.category][s.id] = s
+	o.byTopic[topic][s.id] = s
 	q.subscriptions++
 	if s.component {
 		o.rawCount++
@@ -88,7 +98,11 @@ func (q *ipcOutput) detachLocked(s *ipcSubscription) {
 	}
 	o := s.owner
 	delete(o.byID, s.id)
-	delete(o.byCategory[s.category], s.id)
+	topic := ipcTopic{s.category, s.channel}
+	delete(o.byTopic[topic], s.id)
+	if len(o.byTopic[topic]) == 0 {
+		delete(o.byTopic, topic)
+	}
 	q.subscriptions--
 	if s.component {
 		o.rawCount--
@@ -97,7 +111,7 @@ func (q *ipcOutput) detachLocked(s *ipcSubscription) {
 	if len(o.byID) == 0 {
 		o.active.Store(false)
 		o.byID = nil
-		o.byCategory = nil
+		o.byTopic = nil
 	}
 }
 
@@ -129,7 +143,7 @@ func (x *ipcBot) observe(category string, block ipcclient.BlockChange, position 
 	q := x.process.ipc
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for _, s := range x.observers.byCategory[category] {
+	for _, s := range x.observers.byTopic[ipcTopic{category: category}] {
 		s.block, s.position = block, position
 		if s.pending != nil {
 			s.coalesced++
@@ -171,22 +185,24 @@ func (p *processControl) subscription(c ipcCommand, x *ipcBot) {
 	switch {
 	case c.Cmd == "unsubscribe" && s == nil:
 		ev.ErrorCode, ev.Error = "subscription_not_found", "当前连接没有该订阅"
+	case c.Cmd == "unsubscribe" && s.category == ipcclient.CategoryPayload && c.Generation == 0:
+		ev.ErrorCode, ev.Error = "ipc_invalid_field", "取消插件消息订阅必须指定连接代次"
 	case c.Cmd == "unsubscribe":
 		// 已被写协程取走的样本一定先于取消回执写出，仍在队列中的样本直接摘除。
 		q.detachLocked(s)
 		ev.Event, ev.Category, ev.Coalesced = "unsubscribed", s.category, s.coalesced
-	case s != nil && (s.category != c.Category || s.component != c.IncludeComponent):
-		ev.ErrorCode, ev.Error = "subscription_conflict", "订阅标识已用于其他类别或组件选项"
+	case s != nil && (s.category != c.Category || s.channel != c.Channel || s.component != c.IncludeComponent):
+		ev.ErrorCode, ev.Error = "subscription_conflict", "订阅标识已用于其他类别、频道或组件选项"
 	case s != nil:
 		ev.Event, ev.Category, ev.Coalesced = "subscribed", s.category, s.coalesced
 	case q.subscriptions >= ipcMaxSubscriptions || len(x.observers.byID) >= ipcMaxSubscriptionsPerBot:
 		ev.ErrorCode, ev.Error = "subscription_limit", "订阅数已达上限"
 	default:
-		add = &ipcSubscription{owner: &x.observers, botID: c.ID, generation: x.generation, id: c.SubscriptionID, category: c.Category, component: c.IncludeComponent}
-		ev.Event, ev.Category = "subscribed", c.Category
+		add = &ipcSubscription{owner: &x.observers, botID: c.ID, generation: x.generation, id: c.SubscriptionID, category: c.Category, component: c.IncludeComponent, channel: c.Channel}
+		ev.Event, ev.Category, ev.Channel = "subscribed", c.Category, c.Channel
 	}
 	if s != nil && ev.ErrorCode == "" {
-		ev.Dropped = s.dropped
+		ev.Dropped, ev.Channel = s.dropped, s.channel
 	}
 	q.mu.Unlock()
 	p.outMu.Lock()
@@ -201,6 +217,9 @@ func validSubscription(c ipcCommand) bool {
 	}
 	if c.Cmd == "unsubscribe" {
 		return c.Category == ""
+	}
+	if c.Category == ipcclient.CategoryPayload {
+		return c.Generation > 0 && len(c.RequestID) <= ipcMaxSubscriptionIDBytes && validPayloadChannel(c.Channel)
 	}
 	return c.Category == ipcclient.CategoryBlockChange || c.Category == ipcclient.CategoryMessage || c.Category == ipcclient.CategoryPositionCorrection
 }

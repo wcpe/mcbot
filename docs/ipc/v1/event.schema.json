@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["event"],
   "properties": {
-    "event": {"enum": ["action", "action_error", "behavior_changed", "capabilities", "connect_failed", "connected", "disconnected", "exiting", "login", "message", "negotiated", "pong", "protocol_error", "ready", "respawned", "spawned", "subscribed", "telemetry", "unsubscribed"]},
+    "event": {"enum": ["action", "action_error", "behavior_changed", "capabilities", "connect_failed", "connected", "disconnected", "exiting", "login", "message", "negotiated", "payload", "pong", "protocol_error", "ready", "respawned", "spawned", "subscribed", "telemetry", "unsubscribed"]},
     "id": {"$ref": "#/$defs/text"},
     "request_id": {"$ref": "#/$defs/text"},
     "error": {"$ref": "#/$defs/text"},
@@ -27,6 +27,12 @@
     "capabilities": {"$ref": "#/$defs/capabilities"},
     "subscription_id": {"$ref": "#/$defs/text"},
     "category": {"$ref": "#/$defs/text"},
+    "channel": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$", "not": {"enum": ["minecraft:register", "minecraft:unregister"]}},
+    "data_base64": {
+      "type": "string", "maxLength": 1398104, "description": "带填充的标准 Base64，空串表示零字节。",
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$",
+      "if": {"minLength": 1398104}, "then": {"pattern": "==$"}
+    },
     "message": {"$ref": "#/$defs/message"},
     "dropped": {"$ref": "#/$defs/positive"},
     "coalesced": {"$ref": "#/$defs/positive"},
@@ -146,7 +152,26 @@
     },
     {
       "if": {"required": ["dropped"]},
-      "then": {"properties": {"event": {"enum": ["message", "subscribed", "unsubscribed"]}, "category": {"const": "message"}}}
+      "then": {"required": ["category"], "properties": {"event": {"enum": ["message", "payload", "subscribed", "unsubscribed"]}, "category": {"enum": ["message", "payload"]}}}
+    },
+    {
+      "if": {"properties": {"event": {"const": "payload"}}},
+      "then": {
+        "required": ["id", "generation", "subscription_id", "category", "channel", "data_base64"],
+        "properties": {"category": {"const": "payload"}, "request_id": false, "action": false}
+      },
+      "else": {"properties": {"data_base64": false}}
+    },
+    {
+      "if": {"required": ["category"], "properties": {"category": {"const": "payload"}}},
+      "then": {
+        "required": ["channel"],
+        "properties": {
+          "event": {"enum": ["payload", "subscribed", "unsubscribed"]},
+          "block": false, "position": false, "coalesced": false
+        }
+      },
+      "else": {"properties": {"channel": false}}
     },
     {
       "if": {"properties": {"event": {"const": "behavior_changed"}}},
@@ -230,7 +255,11 @@
         "max_control_bytes": {"$ref": "#/$defs/positive"},
         "max_subscriptions": {"$ref": "#/$defs/positive"},
         "max_subscriptions_per_bot": {"$ref": "#/$defs/positive"},
-        "max_subscription_id_bytes": {"$ref": "#/$defs/positive"}
+        "max_subscription_id_bytes": {"$ref": "#/$defs/positive"},
+        "payload_encoding": {"const": "base64"},
+        "max_channel_bytes": {"$ref": "#/$defs/positive"},
+        "max_outbound_payload_bytes": {"$ref": "#/$defs/positive"},
+        "max_inbound_payload_bytes": {"$ref": "#/$defs/positive"}
       }
     },
     "message": {
@@ -281,7 +310,8 @@
         "peak_telemetry": {"type": "integer", "minimum": 0},
         "coalesced": {"$ref": "#/$defs/uint64"},
         "discarded": {"$ref": "#/$defs/uint64"},
-        "dropped_messages": {"$ref": "#/$defs/positive"}
+        "dropped_messages": {"$ref": "#/$defs/positive"},
+        "dropped_payloads": {"$ref": "#/$defs/positive"}
       }
     },
     "block": {
