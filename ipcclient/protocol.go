@@ -38,6 +38,8 @@ type Command struct {
 	IPCVersions     []int    `json:"ipc_versions,omitempty"`
 	IPCVersion      int      `json:"ipc_version,omitempty"`
 	RequiredActions []string `json:"required_actions,omitempty"`
+	// LifecycleEvents 在协商 v1 后通过 spawn 显式开启本次连接的登录与出生事件。
+	LifecycleEvents bool `json:"lifecycle_events,omitempty"`
 	// SubscriptionID 在单个 Bot 的连接代次内标识一份订阅，和命令的 RequestID 相互独立。
 	SubscriptionID string `json:"subscription_id,omitempty"`
 	Category       string `json:"category,omitempty"`
@@ -95,25 +97,21 @@ type Event struct {
 	// Retryable 仅提示条件改变后可重新尝试，不保证重放已有副作用的命令安全。
 	Retryable bool `json:"retryable,omitempty"`
 	// Fatal 表示控制进程不能继续工作。缺省时错误只影响当前命令或 Bot。
-	Fatal                bool   `json:"fatal,omitempty"`
-	Reason               string `json:"reason,omitempty"`
-	Transport            string `json:"transport,omitempty"`
-	ApplicationVersion   string `json:"application_version,omitempty"`
-	IPCVersion           int    `json:"ipc_version,omitempty"`
-	SupportedIPCVersions []int  `json:"supported_ipc_versions,omitempty"`
-	GameProtocol         int32  `json:"game_protocol,omitempty"`
-	// Sequence 是单个 Bot 生命周期事件的递增序号，不跨 Bot 共享。
-	Sequence uint64 `json:"sequence,omitempty"`
-	// SpawnRound 是服务端权威出生位置的轮次。首次进入世界为 1，重生后递增。
-	SpawnRound      uint64        `json:"spawn_round,omitempty"`
-	Action          string        `json:"action,omitempty"`
-	Status          string        `json:"status,omitempty"`
-	Terminal        bool          `json:"terminal,omitempty"`
-	Generation      uint64        `json:"generation,omitempty"`
-	TargetRequestID string        `json:"target_request_id,omitempty"`
-	Capabilities    *Capabilities `json:"capabilities,omitempty"`
-	SubscriptionID  string        `json:"subscription_id,omitempty"`
-	Category        string        `json:"category,omitempty"`
+	Fatal                bool          `json:"fatal,omitempty"`
+	Reason               string        `json:"reason,omitempty"`
+	Transport            string        `json:"transport,omitempty"`
+	ApplicationVersion   string        `json:"application_version,omitempty"`
+	IPCVersion           int           `json:"ipc_version,omitempty"`
+	SupportedIPCVersions []int         `json:"supported_ipc_versions,omitempty"`
+	GameProtocol         int32         `json:"game_protocol,omitempty"`
+	Action               string        `json:"action,omitempty"`
+	Status               string        `json:"status,omitempty"`
+	Terminal             bool          `json:"terminal,omitempty"`
+	Generation           uint64        `json:"generation,omitempty"`
+	TargetRequestID      string        `json:"target_request_id,omitempty"`
+	Capabilities         *Capabilities `json:"capabilities,omitempty"`
+	SubscriptionID       string        `json:"subscription_id,omitempty"`
+	Category             string        `json:"category,omitempty"`
 	// Coalesced 是本订阅自创建以来被更新值替换的累计样本数。
 	Coalesced uint64              `json:"coalesced,omitempty"`
 	Block     *BlockChange        `json:"block,omitempty"`
@@ -122,6 +120,10 @@ type Event struct {
 	Queue *QueueStats `json:"queue,omitempty"`
 	// RequiredActionIndex 从零计数，预检失败时即使动作名不受信任也能定位原始请求。
 	RequiredActionIndex *int `json:"required_action_index,omitempty"`
+	// Sequence 在启用生命周期事件的每个连接代次内从 1 递增。
+	Sequence uint64 `json:"sequence,omitempty"`
+	// SpawnRound 是服务端权威出生位置的轮次。首次进入世界为 1，重生后递增。
+	SpawnRound uint64 `json:"spawn_round,omitempty"`
 }
 
 // SendCommand 使用类型化命令发送一行 JSON。

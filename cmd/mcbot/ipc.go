@@ -46,9 +46,14 @@ type ipcSession struct {
 	negotiatedVersion int
 	registry          *version.Registry
 	byProtocol        map[int32]ipcActionSet
+	generations       map[string]uint64
 }
 
 func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
+	if c.LifecycleEvents && c.Cmd != "spawn" {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
+			ErrorCode: "ipc_invalid_field", Error: "lifecycle_events 仅适用于 spawn"}
+	}
 	subscription := c.Cmd == "subscribe" || c.Cmd == "unsubscribe"
 	if !subscription && (c.SubscriptionID != "" || c.Category != "" || c.Generation != 0) {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
@@ -61,7 +66,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	if c.Cmd == "negotiate" {
 		return nil
 	}
-	if s.negotiatedVersion == 0 && (subscription || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
+	if s.negotiatedVersion == 0 && (subscription || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
 		return &ipcEvent{
 			Event:     "protocol_error",
 			RequestID: c.RequestID,
@@ -114,29 +119,18 @@ var ipcApplicationVersion = sync.OnceValue(func() string {
 })
 
 type ipcBot struct {
-	process     *processControl
-	b           *bot.Bot
-	d           driver
-	done        chan struct{}
-	generation  uint64
-	versioned   bool
-	spawnEvents chan uint64
-	actions     *ipcActionRegistry
-	observers   ipcObservers
+	process    *processControl
+	b          *bot.Bot
+	d          driver
+	done       chan struct{}
+	generation uint64
+	actions    *ipcActionRegistry
+	observers  ipcObservers
 
 	// 注册表保证唯一终态，额外的锁保证定时器发布、事件写出与断线按相同次序发生。
 	mu       sync.Mutex
 	stopping bool
-	sequence uint64
 	workers  sync.WaitGroup
-}
-
-func (x *ipcBot) lifecycle(ev ipcEvent) ipcEvent {
-	x.mu.Lock()
-	x.sequence++
-	ev.Sequence = x.sequence
-	x.mu.Unlock()
-	return ev
 }
 
 func (x *ipcBot) stop() {
@@ -171,25 +165,7 @@ func (x *ipcBot) endingLocked() bool {
 
 func (x *ipcBot) serve(ev ipcEvent) {
 	defer close(x.done)
-	emitterDone := make(chan struct{})
-	go func() {
-		defer close(emitterDone)
-		for round := range x.spawnEvents {
-			if !x.versioned {
-				continue
-			}
-			name := "spawned"
-			if round > 1 {
-				name = "respawned"
-			}
-			x.process.emit(x.lifecycle(ipcEvent{
-				Event: name, ID: ev.ID, Generation: x.generation, SpawnRound: round,
-			}))
-		}
-	}()
-	err := x.b.Run()
-	close(x.spawnEvents)
-	<-emitterDone
+	err := x.runConnection(&ev)
 	x.mu.Lock()
 	expected := x.stopping || x.process.ctx.Err() != nil
 	x.stopping = true
@@ -200,11 +176,15 @@ func (x *ipcBot) serve(ev ipcEvent) {
 	// 等待已受理的动作返回后再停行为，避免晚启动的行为遗漏在清理之外。
 	x.workers.Wait()
 	x.d.halt()
-	ev.Event, ev.Reason, ev.Terminal = "disconnected", "disconnect", true
+	ev.Event, ev.Reason = "disconnected", "disconnect"
+	if ev.Sequence != 0 {
+		ev.Sequence++
+		ev.Terminal = true
+	}
 	if !expected && err != nil {
 		ev.ErrorCode, ev.Reason = "CONNECT_ENDED", "连接意外中断"
 	}
-	x.process.emit(x.lifecycle(ev))
+	x.process.emit(ev)
 }
 
 func (x *ipcBot) cancelPending(code, message string) {

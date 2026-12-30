@@ -47,12 +47,6 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 	if b.OnPositionCorrection != nil {
 		b.OnPositionCorrection(p)
 	}
-	if spawnRound > 0 && b.OnSpawnRound != nil {
-		func() {
-			defer b.recoverLoop("出生轮次通知")
-			b.OnSpawnRound(spawnRound)
-		}()
-	}
 	b.announceSync.Do(func() {
 		close(b.spawnCh)
 		close(b.announceOnce)
@@ -60,6 +54,9 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 			go func() { defer b.recoverLoop("出生通知"); b.OnSpawn() }()
 		}
 	})
+	if spawnRound > 0 && b.OnSpawnRound != nil {
+		b.OnSpawnRound(spawnRound)
+	}
 	return nil
 }
 

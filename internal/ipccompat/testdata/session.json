@@ -2,9 +2,9 @@
   {"send": [], "want": [{"event":"ready","transport":"stdio-json","supported_ipc_versions":[1]}]},
   {"send": [{"cmd":"ping"}], "want": [{"event":"pong"}]},
   {"send": [{"cmd":"spawn","id":"b","username":"Compat","protocol":763}],
-   "want": [{"event":"connected","id":"b","generation":1,"game_protocol":763,"sequence":1}]},
+   "want": [{"event":"connected","id":"b","generation":1,"game_protocol":763}]},
   {"send": [{"cmd":"switch_item","id":"b","slot":2}],
-   "want": [{"event":"disconnected","id":"b","generation":1,"game_protocol":763,"error_code":"CONNECT_ENDED","terminal":true,"sequence":2}]},
+   "want": [{"event":"disconnected","id":"b","generation":1,"game_protocol":763,"error_code":"CONNECT_ENDED"}]},
   {"send": [{"cmd":"negotiate","request_id":"bad","ipc_versions":[99]}],
    "want": [{"event":"protocol_error","request_id":"bad","error_code":"ipc_version_unsupported","supported_ipc_versions":[1]}]},
   {"send": [{"cmd":"ping"}], "want": [{"event":"pong"}]},
@@ -13,8 +13,7 @@
   {"send": [{"cmd":"capabilities","request_id":"offline","game_protocol":763,"required_actions":["switch_item","dig"]}],
    "want": [{"event":"capabilities","request_id":"offline","ipc_version":1,"game_protocol":763,"capabilities":{"scope":"offline","connection_state":"offline","session_ready":false}}]},
   {"send": [{"cmd":"spawn","id":"b","request_id":"join","username":"Compat","game_protocol":763}],
-   "want": [{"event":"connected","id":"b","request_id":"join","generation":2,"game_protocol":763,"sequence":1},
-            {"event":"login","id":"b","generation":2,"game_protocol":763,"sequence":2}]},
+   "want": [{"event":"connected","id":"b","request_id":"join","generation":2,"game_protocol":763}]},
   {"send": [{"cmd":"capabilities","id":"b","request_id":"live","required_actions":["switch_item","dig"]}],
    "want": [{"event":"capabilities","id":"b","request_id":"live","generation":2,"ipc_version":1,"game_protocol":763,"capabilities":{"scope":"connection","connection_state":"connected","session_ready":true}}]},
   {"send": [{"cmd":"subscribe","id":"b","generation":1,"request_id":"old","subscription_id":"s","category":"block_change"}],
@@ -32,6 +31,6 @@
      {"event":"telemetry","id":"b","generation":2,"subscription_id":"s","category":"block_change","block":{"x":7,"y":65,"z":3,"state_id":19}}
    ]},
   {"send": [{"cmd":"quit","request_id":"bye"}],
-   "want": [{"event":"disconnected","id":"b","request_id":"join","generation":2,"game_protocol":763,"reason":"disconnect","terminal":true,"sequence":3},
+   "want": [{"event":"disconnected","id":"b","request_id":"join","generation":2,"game_protocol":763,"reason":"disconnect"},
             {"event":"exiting","request_id":"bye","reason":"quit","queue":{}}]}
 ]

@@ -27,20 +27,12 @@ func newTestIPCOutput(t testing.TB, dst io.Writer) *processControl {
 
 func readQueued(t *testing.T, q *ipcOutput, name string) ipcEvent {
 	t.Helper()
-	for {
-		frame := q.next()
-		var ev ipcEvent
-		if json.Unmarshal(frame.line, &ev) != nil {
-			t.Fatalf("等待 %s 得到无效事件，长度 %d", name, len(frame.line))
-		}
-		if (ev.Event == "login" || ev.Event == "spawned" || ev.Event == "respawned") && ev.Event != name {
-			continue
-		}
-		if ev.Event != name {
-			t.Fatalf("等待 %s 得到 %s，长度 %d", name, ev.Event, len(frame.line))
-		}
-		return ev
+	frame := q.next()
+	var ev ipcEvent
+	if json.Unmarshal(frame.line, &ev) != nil || ev.Event != name {
+		t.Fatalf("等待 %s 得到 %s，长度 %d", name, ev.Event, len(frame.line))
 	}
+	return ev
 }
 
 func TestIPCOutputCoalescing(t *testing.T) {
