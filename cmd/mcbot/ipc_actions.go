@@ -33,6 +33,7 @@ type ipcPendingAction struct {
 	cancel     context.CancelFunc
 	deadline   time.Time
 	timer      *time.Timer
+	wait       *ipcMessageWait
 }
 
 // ipcActionRegistry 只管理一个 Bot 代次内的动作请求。终态请求会保留墓碑，

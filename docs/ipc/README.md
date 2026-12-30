@@ -8,6 +8,8 @@ sidebar_position: 1
 
 普通 IPC 通过 `mcbot -ipc` 使用标准输入和标准输出通信。每行必须是一个 UTF-8 JSON 对象。标准输出只承载协议事件，诊断日志写入标准错误。协议不绑定 JianManager，父进程可以用任意语言实现控制端。
 
+[IPC v1 机器可读契约与会话样例](v1.md)提供可离线加载的命令和事件 Schema、固定版本获取方式与 Kotlin 读取示例。
+
 ## 版本与兼容
 
 从 mcbot v0.25.0 起支持普通 IPC v1，传输名称为 `stdio-json`。先读取 `ready`，根据 `supported_ipc_versions` 决定是否协商。进程版本、控制协议版本和游戏协议号各自独立。
@@ -16,6 +18,8 @@ sidebar_position: 1
 | --- | --- | --- |
 | v0.24.0 | `ready`、`pong`、进程退出码 0，无 `exiting` | 旧命令，不支持 v1 协商 |
 | v0.25.0 | `ready`、`pong`、`exiting`、进程退出码 0 | 协商后可使用请求标识、异步动作与取消 |
+| v0.34.0 | 每次创建时可选择生命周期事件 | 尚无消息订阅与等待 |
+| 开发中 | 通过能力查询检查消息扩展 | 支持[消息订阅、历史等待与取消](messages.md) |
 
 旧客户端可以直接发送原有命令。进程首行仍然是 `ready`，`ping` 仍然得到 `pong`，`quit` 仍然正常结束进程。`ready` 增加的字段可以被旧客户端忽略。
 
@@ -26,7 +30,7 @@ sidebar_position: 1
 | 字段 | 作用域 | 说明 |
 |---|---|---|
 | `id` | Bot | 一个进程内的机器人标识。`spawn`、动作和 `disconnect` 使用它选择 Bot |
-| `request_id` | 请求 | 由消费端生成的请求标识。协商、探测和已产生事件的命令会原样带回 |
+| `request_id` | 请求 | 由消费端生成。断线沿用创建请求标识，出生和重生事件按连接归属 |
 | `ipc_version` | 控制协议 | 当前是 `1`。它不是 Minecraft 游戏协议号 |
 | `game_protocol` | Minecraft 连接 | 例如 `763` 或 `767`。它不是 IPC 版本，也不是 mcbot 应用版本 |
 | `application_version` | mcbot 进程 | 来自 mcbot 构建信息，例如 `v0.25.0` 或 `dev` |
@@ -127,6 +131,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 | `supported_game_protocols`、`game_protocol`、`game_version`、`protocol_supported` | 内置游戏协议号列表，以及本次选择的协议、对应游戏版本和加载结果 |
 | `scope`、`connection_state`、`session_ready` | 查询范围、连接状态和当前连接是否处于可操作的 play 阶段 |
 | `actions`、`events` | 当前二进制已注册的普通 IPC 动作和可能发出的事件，按名称排序 |
+| `message_history` | 当前消息游标、保留窗口、等待数量与容量。旧进程可能省略，不含消息正文 |
 | `event_stream` | 可订阅的 `categories`、双向帧上限、控制队列和订阅数预算。旧版缺少此对象时不要发送订阅命令 |
 | `cli_mod_profiles`、`ipc_spawn_profiles` | 直连 CLI 支持原版、Fabric、Forge 和 NeoForge 画像，普通 IPC 的 `spawn` 目前仅支持原版 |
 | `worker_features` | 专用 Worker 的能力标识，独立于普通 IPC 动作清单 |
@@ -195,7 +200,8 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 - `block_change` 给出绝对方块坐标和对应游戏版本的状态编号。服务端可能在区块首次发送时已经包含某次变化。订阅没有历史回放，验收增量广播前应先确认服务端已下发目标区块。
 - `position_correction` 只报告收到并确认的服务端位置校正，已解析相对坐标。不会逐帧输出本地运动推算。
-- 相同连接、标识和类别重复订阅会再确认一次，仍只保留一份订阅。不同订阅标识可以监听同一类别。每个连接最多 8 份，全进程最多 4096 份。
+- `message` 交付聊天、系统消息和动作栏，原始组件按需选择。需要接收登记之前的消息时，使用[带起点的等待](messages.md#等待先到或后到的消息)。
+- 相同连接、标识、类别和组件选项重复订阅会再确认一次，仍只保留一份订阅。不同订阅标识可以监听同一类别。每个连接最多 8 份，全进程最多 4096 份。
 
 取消时只指定订阅标识和连接，不传 `category`。
 
@@ -207,13 +213,13 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 {"event":"unsubscribed","id":"b1","generation":1,"request_id":"u1","subscription_id":"blocks","category":"block_change"}
 ```
 
-收到 `unsubscribed` 后该订阅不会再交付样本。已开始写出的样本排在回执前，尚在队列中的样本会被移除。断线释放此代次全部订阅，重连后需要重新订阅。未连接时返回 `action_error` 和 `ACTION_NOT_CONNECTED`。以下错误通过 `protocol_error` 返回。
+收到 `unsubscribed` 后该订阅不会再交付样本。已经入队的消息按顺序排在回执前。方块和位置遥测已开始写出的样本排在回执前，尚在队列中的会被移除。断线释放此代次全部订阅，重连后需要重新订阅。未连接时返回 `action_error` 和 `ACTION_NOT_CONNECTED`。以下错误通过 `protocol_error` 返回。
 
 | 错误码 | 处理方式 |
 | --- | --- |
 | `ipc_invalid_field` | 核对命令、类别、标识及其长度 |
 | `ipc_generation_mismatch` | 重新确认当前连接代次 |
-| `subscription_conflict` | 同名订阅已用于其他类别，换标识或先取消 |
+| `subscription_conflict` | 同名订阅已用于其他类别或组件选项，换标识或先取消 |
 | `subscription_not_found` | 当前连接没有该订阅，检查是否已取消或重连 |
 | `subscription_limit` | 先释放不再使用的订阅 |
 
@@ -231,17 +237,18 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 二进制字段若使用标准带填充 Base64，`n` 个原始字节需 `4 × ceil(n / 3)` 个文本字节。先编码空字段测得整条 JSON 的长度 `h`，再按 `3 × floor((帧上限 - h) / 4)` 计算可容纳的最大原始字节数。1 MiB 原始数据展开为 1,398,104 字节，保留原文和一份编码结果至少需要 2,446,680 字节，另计信封、分配器和临时副本。此计算不代表已支持插件频道命令。
 
-写出时优先处理控制回应和动作终态。同一订阅短时间积压多个样本时，仅保留最新一个，即使方块坐标不同也会合并。`telemetry.coalesced` 与取消回执中的 `coalesced` 为该订阅累计替换次数，省略表示 0。需要完整变更历史时应使用服务端记录。协商后的 `exiting.queue` 汇总退出帧入队前的统计。
+消息事件按顺序进入控制队列，最多使用一半的帧数和字节预算，不合并正文。控制队列优先于方块和位置遥测写出。同一遥测订阅短时间积压多个样本时，仅保留最新一个，即使方块坐标不同也会合并。`telemetry.coalesced` 与取消回执中的 `coalesced` 为该订阅累计替换次数，省略表示 0。需要完整变更历史时应使用服务端记录。协商后的 `exiting.queue` 汇总退出帧入队前的统计。
 
 | 字段 | 含义 |
 | --- | --- |
 | `peak_control_frames`、`peak_control_bytes` | 待发控制帧数、总字节数各自的峰值 |
 | `peak_telemetry` | 同时有待发样本的订阅数峰值 |
 | `coalesced`、`discarded` | 全进程被新值替换的样本数、因取消或断线移除的待发样本数 |
+| `dropped_messages` | 输出拥塞未交付的订阅消息份数，零时省略。每份消息订阅的累计值见 `dropped` |
 
 ## 异步动作
 
-协商后为动作提供 `request_id` 时，动作会异步执行，旧请求仍保持原来的同步输入和错误事件行为。异步动作支持 `timeout_ms`，范围是 `0..86400000`，零表示不添加 IPC 层截止时间。`dig` 还接受与动作契约一致的 `duration_ms`。
+协商后为动作提供 `request_id` 时，动作会异步执行，旧请求仍保持原来的同步输入和错误事件行为。异步动作支持 `timeout_ms`，范围是 `0..86400000`，零表示不添加 IPC 层截止时间，`wait_message` 例外，零或省略都使用 10000 毫秒。`dig` 还接受与动作契约一致的 `duration_ms`。
 
 等待受理回执进入控制队列的时间也计入 `timeout_ms`。入队时已经超时的动作会按顺序报告受理和超时，不会再启动执行。受理回执无法入队导致进程收尾时，也不会启动该动作。
 
@@ -259,7 +266,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 稳定状态包括 `accepted`、`completed`、`failed`、`cancelled` 和 `timeout`。`completed` 只表示 mcbot 已完成本地动作执行或网络写入，不代表 Paper、Folia 或插件已经完成业务处理。服务端业务结果仍由服务端 Harness 判定。
 
-取消请求需要新的 `request_id` 和目标请求标识：
+取消请求可带 `generation` 以拒绝对旧连接的操作。需要新的 `request_id` 和目标请求标识：
 
 ```json
 {"cmd":"cancel","id":"b1","request_id":"cancel-1","target_request_id":"dig-1","ipc_version":1}
@@ -352,18 +359,21 @@ mcbot -ipc < cmd/mcbot/testdata/ipc-compat.jsonl
 从仓库根目录运行以下命令。需要 Go 和 Node.js 24，只用 Node.js 内置模块。普通 Go 测试不依赖 Node.js。
 
 ```sh
-GOWORK=off go test -mod=readonly -count=1 -tags=ipccompat -timeout=3m -v ./internal/ipccompat
+GOWORK=off go run -p=2 ./internal/testrun -- go test -p=2 -mod=readonly -count=1 -tags=ipccompat -timeout=3m -v ./internal/ipccompat
 ```
 
-Windows PowerShell 先执行 `$env:GOWORK = 'off'`，再运行上面从 `go test` 开始的命令。默认构建一次本机二进制。CI 设置 `MCBOT_TEST_DIST` 为本机发行文件所在目录的绝对路径，直接测试已校验的制品。缺少对应文件时测试失败。当前在 Windows amd64、Linux amd64 和 Linux arm64 任务中执行。
+Windows PowerShell 先执行 `$env:GOWORK = 'off'`，再运行上面从 `go run` 开始的命令。默认构建一次本机二进制。CI 设置 `MCBOT_TEST_DIST` 为本机发行文件所在目录的绝对路径，直接测试已校验的制品。缺少对应文件时测试失败。当前在 Windows amd64、Linux amd64 和 Linux arm64 任务中执行。
 
-Go 的 `ipcclient` 和 [Node.js 控制端](https://github.com/wcpe/mcbot/blob/main/internal/ipccompat/testdata/client.mjs) 使用[同一份会话样例](https://github.com/wcpe/mcbot/blob/main/internal/ipccompat/testdata/session.json)。每步发送 `send` 中的命令，连接地址由测试动态分配。两端分别用 LF 和 CRLF 写入 UTF-8 行。核对 `want` 时，异步请求按 `id`、`generation` 和 `request_id` 关联，订阅事件另核对 `subscription_id`。不同请求可以交错，单个请求须先受理再到达唯一终态。
+Go 控制端和 [Node.js 控制端](https://github.com/wcpe/mcbot/blob/main/internal/ipccompat/testdata/client.mjs) 使用[同一套公开样例](v1.md#回放格式)。只运行离线契约和 Go 端测试时，在 `./internal/ipccompat` 前加 `-skip TestIPCCompatibility/Node`，无需 Node.js。
 
 | 失败位置 | 排查方法 |
 | --- | --- |
 | `session` | 按步骤检查协议版本、连接代次和请求标识。旧模式由模拟服务端收到切槽后断开，预期 `CONNECT_ENDED`。重连后检查过期订阅被拒、方块广播、挖掘超时和主动退出。 |
-| `lifecycle` | 在协议 767 上单独开启生命周期事件，核对登录、配置结束后的连接交付和未出生即离场的唯一终态。 |
+| `lifecycle` | 交错驱动 763 和 767 两个 Bot，核对登录与配置边界、位置确认、重生、取消、重连及同时退出。 |
+| `messages` | 核对消息回看、实时订阅、游标与轮次、取消和超时，检查对端收到的实际切槽。 |
+| `failure` | 检查登录拒绝和配置中断、非法切槽未发包、未出生即断开及关闭标准输入后的收尾。 |
 | `invalid_json` | 错误帧应返回可恢复的 `action_error`，后续探活和退出仍应成功。 |
+| `framing` | 核对 UTF-8、错误字段类型、LF 与 CRLF 以及命令上限。 |
 | `output_frame_too_large` | 转义后响应超过上限，检查标准错误中的固定分类、退出码 1 和标准输出是否留有半帧。 |
 
 旧模式没有动作回执。发送后立即断开可能丢弃尚未写出的包。需要确认送达时，先等待服务端的观测结果再离场。协商模式的 `completed` 也只表示本地执行完成。上面的回归使用协议 763 和 767 的受控对端，真服业务验收须另行检查服务端 harness 的结果文件。

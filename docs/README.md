@@ -18,6 +18,8 @@ sidebar_position: 2
 - [等待响应与提取字段](cli/responses.md) 用服务端返回的数据选择选项，检查后续提交
 - [发行指南](releases/distribution.md) 了解五平台程序、npm 包、清单和离线验收
 - [普通 JSON IPC](ipc/README.md) 了解版本协商、请求关联、异步动作、[事件订阅与流量控制](ipc/README.md#事件订阅与流量控制)、[关闭次序](ipc/README.md#错误与退出)和[跨语言回归](ipc/README.md#跨语言回归)
+- [消息订阅与等待](ipc/messages.md) 按 Bot、代次、出生轮次及游标匹配服务端通知
+- [IPC v1 契约与会话样例](ipc/v1.md) 离线校验 JSON Schema，在 Kotlin 等控制端回放连接、动作、错误和退出
 - [动作执行语义](ipc/action-contract.md) 了解 CLI、IPC、Worker 和场景动作的共用边界
 - [容器说明](../container/README.md) 了解 OCI 构建、摘要运行和只读容器验收
 

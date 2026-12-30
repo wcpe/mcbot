@@ -42,6 +42,10 @@ sidebar_position: 2
 | `close_window` | `CloseContainer` | `close_window` | `close_window` | `close_window` | 默认使用当前窗口 |
 | `respawn` | `Respawn` | `respawn` | `respawn` | `respawn` | 保留服务端死亡状态裁决 |
 
+## 消息等待
+
+普通 IPC 的 [消息等待](messages.md) 只观察下行消息，不发起游戏操作。协商后按连接代次和请求标识异步等待，只有成功终态携带匹配正文。文件场景的 [等待响应](../cli/responses.md) 仍沿用其独立的请求关联规则。
+
 ## 兼容边界
 
 普通 IPC 的旧字段和命令保持不变。旧 Worker 的 `move` 仍是走向目标，旧 IPC 的 `move` 仍是绝对位置包。新编排统一使用显式的 `move_to`，需要绝对位置包的 Worker 调用可以使用 `bot_op` 的 `move`。

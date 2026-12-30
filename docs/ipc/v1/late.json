@@ -1,0 +1,9 @@
+{
+  "pending": {"event":"action","id":"a","generation":2,"request_id":"切槽","action":"switch_item","status":"accepted"},
+  "ignore": [
+    {"event":"action","id":"a","generation":1,"request_id":"切槽","action":"switch_item","status":"completed","terminal":true},
+    {"event":"action","id":"b","generation":2,"request_id":"切槽","action":"switch_item","status":"completed","terminal":true},
+    {"event":"action","id":"a","generation":2,"request_id":"旧请求","action":"switch_item","status":"timeout","terminal":true,"error_code":"ACTION_TIMEOUT","error":"动作执行超时"}
+  ],
+  "match": {"event":"action","id":"a","generation":2,"request_id":"切槽","action":"switch_item","status":"completed","terminal":true}
+}

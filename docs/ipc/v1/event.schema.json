@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mcbot:ipc:v1:event",
+  "title": "普通 IPC v1 标准输出事件",
+  "description": "一行 UTF-8 JSON，行尾之外最多 2097152 字节。适用于本修订所列事件，允许扩展字段。",
+  "type": "object",
+  "required": ["event"],
+  "properties": {
+    "event": {"enum": ["action", "action_error", "behavior_changed", "capabilities", "connect_failed", "connected", "disconnected", "exiting", "login", "message", "negotiated", "pong", "protocol_error", "ready", "respawned", "spawned", "subscribed", "telemetry", "unsubscribed"]},
+    "id": {"$ref": "#/$defs/text"},
+    "request_id": {"$ref": "#/$defs/text"},
+    "error": {"$ref": "#/$defs/text"},
+    "error_code": {"$ref": "#/$defs/text"},
+    "retryable": {"const": true, "description": "缺省为 false。"},
+    "fatal": {"const": true, "description": "缺省为 false。"},
+    "reason": {"$ref": "#/$defs/text"},
+    "transport": {"const": "stdio-json"},
+    "application_version": {"$ref": "#/$defs/text"},
+    "ipc_version": {"const": 1},
+    "supported_ipc_versions": {"type": "array", "minItems": 1, "items": {"type": "integer"}, "contains": {"const": 1}},
+    "game_protocol": {"$ref": "#/$defs/int32"},
+    "action": {"$ref": "#/$defs/text"},
+    "status": {"enum": ["accepted", "completed", "failed", "cancelled", "timeout"]},
+    "terminal": {"const": true, "description": "缺省为 false。旧模式的连接结束事件也省略此字段。"},
+    "generation": {"$ref": "#/$defs/positive"},
+    "target_request_id": {"$ref": "#/$defs/text"},
+    "capabilities": {"$ref": "#/$defs/capabilities"},
+    "subscription_id": {"$ref": "#/$defs/text"},
+    "category": {"$ref": "#/$defs/text"},
+    "message": {"$ref": "#/$defs/message"},
+    "dropped": {"$ref": "#/$defs/positive"},
+    "coalesced": {"$ref": "#/$defs/positive"},
+    "block": {"$ref": "#/$defs/block"},
+    "position": {"$ref": "#/$defs/position"},
+    "queue": {"$ref": "#/$defs/queue"},
+    "required_action_index": {"type": "integer", "minimum": 0},
+    "sequence": {"$ref": "#/$defs/positive"},
+    "spawn_round": {"$ref": "#/$defs/positive"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"event": {"enum": ["ready", "negotiated"]}}},
+      "then": {"required": ["transport", "application_version", "supported_ipc_versions"]}
+    },
+    {
+      "if": {"properties": {"event": {"const": "negotiated"}}},
+      "then": {"required": ["ipc_version"]}
+    },
+    {
+      "if": {"properties": {"event": {"const": "capabilities"}}},
+      "then": {"required": ["ipc_version", "capabilities"]}
+    },
+    {
+      "if": {"properties": {"event": {"enum": ["protocol_error", "action_error", "connect_failed"]}}},
+      "then": {"required": ["error_code", "error"]}
+    },
+    {
+      "if": {"required": ["error_code"], "properties": {"error_code": {"const": "ipc_version_unsupported"}}},
+      "then": {"required": ["supported_ipc_versions"]}
+    },
+    {
+      "if": {"properties": {"event": {"enum": ["login", "connected", "spawned", "respawned", "disconnected"]}}},
+      "then": {"required": ["id", "game_protocol", "generation"]}
+    },
+    {
+      "if": {"properties": {"event": {"const": "login"}}},
+      "then": {"required": ["sequence"], "properties": {"sequence": {"const": 1}}}
+    },
+    {
+      "if": {"properties": {"event": {"const": "connected"}}},
+      "then": {"properties": {"sequence": {"const": 2}}}
+    },
+    {
+      "if": {"properties": {"event": {"enum": ["spawned", "respawned"]}}},
+      "then": {
+        "required": ["sequence", "spawn_round"],
+        "properties": {"request_id": false},
+        "if": {"properties": {"event": {"const": "spawned"}}},
+        "then": {"properties": {"sequence": {"const": 3}, "spawn_round": {"const": 1}}},
+        "else": {"properties": {"sequence": {"minimum": 4}, "spawn_round": {"minimum": 2}}}
+      },
+      "else": {"properties": {"spawn_round": false}}
+    },
+    {
+      "if": {"properties": {"event": {"const": "connect_failed"}}},
+      "then": {
+        "required": ["game_protocol"],
+        "dependentRequired": {"generation": ["id", "sequence", "terminal"], "sequence": ["generation"]},
+        "properties": {"sequence": {"enum": [1, 2]}}
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "disconnected"}}},
+      "then": {
+        "required": ["reason"],
+        "dependentRequired": {"sequence": ["terminal"], "terminal": ["sequence"]},
+        "properties": {"sequence": {"minimum": 3}}
+      }
+    },
+    {
+      "if": {"properties": {"event": {"enum": ["login", "connected", "spawned", "respawned", "connect_failed", "disconnected"]}}},
+      "else": {"properties": {"sequence": false}}
+    },
+    {
+      "if": {"properties": {"event": {"const": "action"}}},
+      "then": {
+        "required": ["id", "generation", "request_id", "action", "status"],
+        "if": {"properties": {"status": {"const": "accepted"}}},
+        "then": {"properties": {"terminal": false, "error_code": false, "error": false}},
+        "else": {
+          "required": ["terminal"],
+          "if": {"properties": {"status": {"const": "completed"}}},
+          "then": {"properties": {"error_code": false, "error": false}},
+          "else": {"required": ["error_code", "error"]}
+        }
+      },
+      "else": {"properties": {"status": false}}
+    },
+    {
+      "if": {"required": ["terminal"]},
+      "then": {"properties": {"event": {"enum": ["action", "connect_failed", "disconnected"]}}}
+    },
+    {
+      "if": {"properties": {"event": {"const": "action"}, "action": {"const": "cancel"}}, "required": ["action"]},
+      "then": {"required": ["target_request_id"]}
+    },
+    {
+      "if": {"properties": {"event": {"const": "message"}}},
+      "then": {
+        "required": ["id", "generation", "subscription_id", "category", "message"],
+        "properties": {"category": {"const": "message"}, "request_id": false, "coalesced": false}
+      },
+      "else": {
+        "if": {
+          "required": ["action", "status"],
+          "properties": {"event": {"const": "action"}, "action": {"const": "wait_message"}, "status": {"const": "completed"}}
+        },
+        "then": {
+          "required": ["message"],
+          "properties": {
+            "message": {"properties": {"text": {"minLength": 1}, "component": false, "component_omitted": false, "text_omitted": false}}
+          }
+        },
+        "else": {"properties": {"message": false}}
+      }
+    },
+    {
+      "if": {"required": ["dropped"]},
+      "then": {"properties": {"event": {"enum": ["message", "subscribed", "unsubscribed"]}, "category": {"const": "message"}}}
+    },
+    {
+      "if": {"properties": {"event": {"const": "behavior_changed"}}},
+      "then": {"required": ["id"]}
+    },
+    {
+      "if": {"properties": {"event": {"enum": ["subscribed", "unsubscribed", "telemetry"]}}},
+      "then": {
+        "required": ["id", "generation", "subscription_id", "category"],
+        "if": {"properties": {"event": {"const": "telemetry"}}},
+        "then": {
+          "properties": {"request_id": false},
+          "oneOf": [
+            {"properties": {"category": {"const": "block_change"}, "position": false}, "required": ["block"]},
+            {"properties": {"category": {"const": "position_correction"}, "block": false}, "required": ["position"]}
+          ]
+        },
+        "else": {"required": ["request_id"]}
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "exiting"}}},
+      "then": {
+        "required": ["reason"],
+        "properties": {"reason": {"enum": ["quit", "eof", "sigint", "sigterm", "input_error"]}},
+        "if": {"properties": {"reason": {"const": "quit"}}},
+        "else": {"properties": {"request_id": false}}
+      },
+      "else": {"properties": {"queue": false}}
+    }
+  ],
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "uint64": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+    "positive": {"$ref": "#/$defs/uint64", "minimum": 1},
+    "int32": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "names": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+    "capabilities": {
+      "type": "object",
+      "required": ["scope", "transport", "application_version", "ipc_version", "supported_game_protocols", "protocol_supported", "connection_state", "session_ready", "cli_mod_profiles", "ipc_spawn_profiles", "worker_features", "actions", "events"],
+      "properties": {
+        "scope": {"enum": ["offline", "connection"]},
+        "transport": {"const": "stdio-json"},
+        "application_version": {"$ref": "#/$defs/text"},
+        "ipc_version": {"const": 1},
+        "game_protocol": {"$ref": "#/$defs/int32"},
+        "game_version": {"$ref": "#/$defs/text"},
+        "supported_game_protocols": {"type": "array", "items": {"$ref": "#/$defs/int32"}},
+        "protocol_supported": {"type": "boolean"},
+        "connection_state": {"enum": ["offline", "connected", "disconnected"]},
+        "session_ready": {"type": "boolean"},
+        "cli_mod_profiles": {"$ref": "#/$defs/names"},
+        "ipc_spawn_profiles": {"$ref": "#/$defs/names"},
+        "worker_features": {"$ref": "#/$defs/names"},
+        "actions": {"type": "array", "items": {"$ref": "#/$defs/action"}},
+        "events": {"$ref": "#/$defs/names"},
+        "event_stream": {"$ref": "#/$defs/stream"},
+        "message_history": {"$ref": "#/$defs/messageHistory"}
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": ["name", "requires_connection", "supports_async", "protocol_supported", "available"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "requires_connection": {"type": "boolean"},
+        "supports_async": {"type": "boolean"},
+        "protocol_supported": {"type": "boolean"},
+        "available": {"type": "boolean"},
+        "unavailable_reason": {"$ref": "#/$defs/text"}
+      }
+    },
+    "stream": {
+      "type": "object",
+      "required": ["categories", "max_command_bytes", "max_event_bytes", "max_control_frames", "max_control_bytes", "max_subscriptions", "max_subscriptions_per_bot", "max_subscription_id_bytes"],
+      "properties": {
+        "categories": {"$ref": "#/$defs/names"},
+        "max_command_bytes": {"const": 1048576},
+        "max_event_bytes": {"const": 2097152},
+        "max_control_frames": {"$ref": "#/$defs/positive"},
+        "max_control_bytes": {"$ref": "#/$defs/positive"},
+        "max_subscriptions": {"$ref": "#/$defs/positive"},
+        "max_subscriptions_per_bot": {"$ref": "#/$defs/positive"},
+        "max_subscription_id_bytes": {"$ref": "#/$defs/positive"}
+      }
+    },
+    "message": {
+      "type": "object",
+      "required": ["cursor", "received_at_ms", "spawn_round", "kind", "packet", "text", "literal"],
+      "properties": {
+        "cursor": {"$ref": "#/$defs/positive"},
+        "received_at_ms": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+        "spawn_round": {"$ref": "#/$defs/positive"},
+        "kind": {"enum": ["chat", "system", "action_bar"]},
+        "packet": {"enum": ["player_chat", "profileless_chat", "system_chat", "action_bar"]},
+        "text": {"type": "string", "maxLength": 65536},
+        "literal": {"type": "boolean"},
+        "text_omitted": {"const": true},
+        "component": {"type": ["object", "array", "string", "number", "boolean"]},
+        "component_omitted": {"const": true}
+      },
+      "oneOf": [
+        {"properties": {"kind": {"const": "chat"}, "packet": {"enum": ["player_chat", "profileless_chat"]}}},
+        {"properties": {"kind": {"const": "system"}, "packet": {"const": "system_chat"}}},
+        {"properties": {"kind": {"const": "action_bar"}, "packet": {"enum": ["system_chat", "action_bar"]}}}
+      ],
+      "if": {"required": ["text_omitted"]},
+      "then": {"properties": {"text": {"const": ""}}},
+      "not": {"required": ["component", "component_omitted"]}
+    },
+    "messageHistory": {
+      "type": "object",
+      "required": ["cursor", "oldest_cursor", "retained", "waiters", "max_messages", "max_bytes", "max_waiters", "max_text_bytes", "max_component_bytes"],
+      "properties": {
+        "cursor": {"$ref": "#/$defs/uint64"},
+        "oldest_cursor": {"$ref": "#/$defs/uint64"},
+        "retained": {"type": "integer", "minimum": 0},
+        "waiters": {"type": "integer", "minimum": 0},
+        "max_messages": {"$ref": "#/$defs/positive"},
+        "max_bytes": {"$ref": "#/$defs/positive"},
+        "max_waiters": {"$ref": "#/$defs/positive"},
+        "max_text_bytes": {"$ref": "#/$defs/positive"},
+        "max_component_bytes": {"$ref": "#/$defs/positive"}
+      }
+    },
+    "queue": {
+      "type": "object",
+      "required": ["peak_control_frames", "peak_control_bytes", "peak_telemetry", "coalesced", "discarded"],
+      "properties": {
+        "peak_control_frames": {"type": "integer", "minimum": 0},
+        "peak_control_bytes": {"type": "integer", "minimum": 0},
+        "peak_telemetry": {"type": "integer", "minimum": 0},
+        "coalesced": {"$ref": "#/$defs/uint64"},
+        "discarded": {"$ref": "#/$defs/uint64"},
+        "dropped_messages": {"$ref": "#/$defs/positive"}
+      }
+    },
+    "block": {
+      "type": "object",
+      "required": ["x", "y", "z", "state_id"],
+      "properties": {
+        "x": {"$ref": "#/$defs/int32"},
+        "y": {"$ref": "#/$defs/int32"},
+        "z": {"$ref": "#/$defs/int32"},
+        "state_id": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807}
+      }
+    },
+    "position": {
+      "type": "object",
+      "required": ["x", "y", "z", "yaw", "pitch"],
+      "properties": {
+        "x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"},
+        "yaw": {"type": "number"}, "pitch": {"type": "number"}
+      }
+    }
+  }
+}

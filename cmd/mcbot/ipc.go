@@ -50,14 +50,25 @@ type ipcSession struct {
 }
 
 func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
+	if c.IncludeComponent && (c.Cmd != "subscribe" || c.Category != ipcclient.CategoryMessage) {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
+			ErrorCode: "ipc_invalid_field", Error: "include_component 仅适用于消息订阅"}
+	}
 	if c.LifecycleEvents && c.Cmd != "spawn" {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
 			ErrorCode: "ipc_invalid_field", Error: "lifecycle_events 仅适用于 spawn"}
 	}
 	subscription := c.Cmd == "subscribe" || c.Cmd == "unsubscribe"
-	if !subscription && (c.SubscriptionID != "" || c.Category != "" || c.Generation != 0) {
+	wait := c.Cmd == waitMessageCommand
+	if !wait && (c.AfterCursor != nil || c.SinceMS != nil || c.Contains != "" || c.MessageKind != "" || c.SpawnRound != 0 || c.LiteralOnly) {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "消息条件仅适用于 wait_message"}
+	}
+	if !subscription && (c.SubscriptionID != "" || c.Category != "") {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
 			ErrorCode: "ipc_invalid_field", Error: "订阅字段仅适用于 subscribe 和 unsubscribe"}
+	}
+	if !subscription && !wait && c.Cmd != "cancel" && c.Generation != 0 {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "此命令不支持指定连接代次"}
 	}
 	if c.RequiredActions != nil && c.Cmd != "capabilities" {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
@@ -66,7 +77,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	if c.Cmd == "negotiate" {
 		return nil
 	}
-	if s.negotiatedVersion == 0 && (subscription || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
+	if s.negotiatedVersion == 0 && (subscription || wait || c.Generation != 0 || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
 		return &ipcEvent{
 			Event:     "protocol_error",
 			RequestID: c.RequestID,
@@ -85,6 +96,9 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	if subscription && !validSubscription(c) {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
 			ErrorCode: "ipc_invalid_field", Error: "请检查机器人、请求标识、订阅标识和事件类别"}
+	}
+	if wait && !validMessageWait(c) {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "请检查消息等待的标识、代次、起点、条件和时限"}
 	}
 	return nil
 }
@@ -126,6 +140,7 @@ type ipcBot struct {
 	generation uint64
 	actions    *ipcActionRegistry
 	observers  ipcObservers
+	messages   ipcMessageHistory
 
 	// 注册表保证唯一终态，额外的锁保证定时器发布、事件写出与断线按相同次序发生。
 	mu       sync.Mutex
@@ -171,6 +186,7 @@ func (x *ipcBot) serve(ev ipcEvent) {
 	x.stopping = true
 	x.detachObservers()
 	x.cancelPending(ipcActionErrorConnectionEnded, "机器人连接已结束")
+	x.messages.clear()
 	x.mu.Unlock()
 
 	// 等待已受理的动作返回后再停行为，避免晚启动的行为遗漏在清理之外。
@@ -209,6 +225,12 @@ func (x *ipcBot) emitAction(action *ipcPendingAction, status string, terminal bo
 		Generation:      action.generation,
 		TargetRequestID: targetRequestID,
 	}
+	if terminal && action.wait != nil {
+		result := x.messages.release(action.wait)
+		if status == ipcclient.IPCActionStatusCompleted {
+			event.Message = result
+		}
+	}
 	if actionErr != nil {
 		event.ErrorCode, event.Error = actionFailure(actionErr)
 	}
@@ -223,6 +245,9 @@ func (x *ipcBot) startAsyncAction(c ipcCommand, actions ipcActionSet) error {
 	}
 	if c.RequestID == "" {
 		return &ipcActionError{code: ipcActionErrorRequestRequired, message: "异步动作必须提供 request_id"}
+	}
+	if c.Cmd == waitMessageCommand && c.TimeoutMS == 0 {
+		c.TimeoutMS = messageWaitDefaultMS
 	}
 	if c.TimeoutMS < 0 || c.TimeoutMS > 86400000 {
 		return &ipcActionError{code: bot.ActionErrorInvalidArgument, message: "timeout_ms 应为 0..86400000"}
@@ -242,7 +267,17 @@ func (x *ipcBot) startAsyncAction(c ipcCommand, actions ipcActionSet) error {
 		cancel()
 		return err
 	}
+	// 先在收件箱中登记，再发 accepted，避免控制端见到回执后立刻发出的消息落空。
+	var waitErr *ipcActionError
+	if c.Cmd == waitMessageCommand {
+		action.wait, waitErr = x.messages.register(c, action.deadline)
+	}
 	x.emitAction(action, ipcclient.IPCActionStatusAccepted, false, nil, "")
+	if waitErr != nil {
+		cancel()
+		x.completeLocked(action.requestID, ipcclient.IPCActionStatusFailed, waitErr, "")
+		return nil
+	}
 	// 等待受理回执入队也占用动作预算。输出失败或超时后不再启动有副作用的动作。
 	if x.process.ctx.Err() != nil {
 		cancel()
@@ -269,7 +304,7 @@ func (x *ipcBot) startAsyncAction(c ipcCommand, actions ipcActionSet) error {
 				cancel()
 			}
 		}()
-		err := actions.dispatch(ipcCall{ipcCommand: c, inst: x, ctx: ctx, waitBehavior: true})
+		err := actions.dispatch(ipcCall{ipcCommand: c, inst: x, ctx: ctx, waitBehavior: true, wait: action.wait})
 		if err == nil {
 			x.completeAction(action.requestID, ipcclient.IPCActionStatusCompleted, nil, "")
 			cancel()

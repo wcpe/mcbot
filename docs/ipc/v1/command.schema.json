@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mcbot:ipc:v1:command",
+  "title": "普通 IPC v1 标准输入命令",
+  "description": "一行 UTF-8 JSON，行尾之外最多 1048576 字节。字段描述发送端格式，协议协商、动作参数及连接条件由进程另行检查。",
+  "type": "object",
+  "required": ["cmd"],
+  "properties": {
+    "cmd": {
+      "anyOf": [
+        {"enum": ["ping", "negotiate", "capabilities", "spawn", "disconnect", "subscribe", "unsubscribe", "cancel", "quit"]},
+        {"$ref": "#/$defs/actionName"}
+      ]
+    },
+    "id": {"type": "string"},
+    "request_id": {"type": "string", "description": "为动作提供非空值才走异步路径。同一 Bot 代次内不可复用异步请求标识。"},
+    "ipc_versions": {"type": "array", "items": {"type": "integer"}},
+    "ipc_version": {"type": "integer", "default": 0, "description": "0 表示不核对。非零值必须与协商版本一致。"},
+    "required_actions": {"type": "array", "items": {"type": "string"}},
+    "lifecycle_events": {"type": "boolean", "default": false, "description": "协商 v1 后，按本次 spawn 显式启用。"},
+    "subscription_id": {"type": "string"},
+    "category": {"type": "string"},
+    "generation": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615, "default": 0, "description": "wait_message 必须指定正代次。订阅和取消可选，0 选择当前连接。其他命令不得指定非零代次。"},
+    "include_component": {"type": "boolean", "default": false, "description": "仅订阅 message 时可开启原始正文组件。"},
+    "after_cursor": {"$ref": "#/$defs/uint64", "description": "排他游标，0 表示回看本代开头。"},
+    "since_ms": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807, "description": "含起点的接收时间（Unix 毫秒）。"},
+    "message_kind": {"enum": ["", "system", "chat", "action_bar"]},
+    "contains": {"type": "string", "maxLength": 1024},
+    "spawn_round": {"$ref": "#/$defs/uint64", "default": 0},
+    "literal_only": {"type": "boolean", "default": false},
+    "addr": {"type": "string", "minLength": 1, "description": "主机与端口，如 example.invalid:25565。"},
+    "protocol": {"$ref": "#/$defs/int32", "description": "旧版游戏协议号。"},
+    "game_protocol": {"$ref": "#/$defs/int32", "description": "非零值优先于 protocol。创建和离线查询两者均未指定时使用 763。"},
+    "username": {"type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[^\u0000\r\n \t]+$", "description": "至多 16 个 UTF-8 字节。"},
+    "message": {"type": "string"},
+    "text": {"type": "string"},
+    "x": {"type": "number"},
+    "y": {"type": "number"},
+    "z": {"type": "number"},
+    "radius": {"type": "number"},
+    "yaw": {"type": "number"},
+    "pitch": {"type": "number"},
+    "hand": {"$ref": "#/$defs/int32"},
+    "entity": {"$ref": "#/$defs/int32"},
+    "face": {"type": "integer", "minimum": -128, "maximum": 127},
+    "slot": {"type": "integer", "minimum": -32768, "maximum": 32767, "default": 0, "description": "线格式为 int16，动作执行只接受 0 到 8。"},
+    "role": {"type": "string"},
+    "move_hz": {"type": "integer"},
+    "config": {"type": ["object", "null"], "description": "behave 的行为配置，null 表示不提供配置。"},
+    "target": {"type": "string"},
+    "duration_ms": {"$ref": "#/$defs/milliseconds"},
+    "timeout_ms": {"$ref": "#/$defs/milliseconds", "description": "异步动作使用。wait_message 为 0 或省略时默认 10000 毫秒，其余动作为 0 时无 IPC 截止时间。"},
+    "target_request_id": {"type": "string"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"cmd": {"const": "negotiate"}}},
+      "then": {"required": ["ipc_versions"], "properties": {"ipc_versions": {"minItems": 1}}}
+    },
+    {
+      "if": {"properties": {"cmd": {"const": "spawn"}}},
+      "then": {"required": ["id", "username", "addr"], "properties": {"id": {"$ref": "#/$defs/nonBlank"}}},
+      "else": {"properties": {"lifecycle_events": {"const": false}}}
+    },
+    {
+      "if": {"properties": {"cmd": {"enum": ["subscribe", "unsubscribe"]}}},
+      "then": {
+        "required": ["id", "request_id", "subscription_id"],
+        "properties": {
+          "id": {"$ref": "#/$defs/subscriptionKey"},
+          "request_id": {"$ref": "#/$defs/nonBlank"},
+          "subscription_id": {"$ref": "#/$defs/subscriptionKey"}
+        },
+        "if": {"properties": {"cmd": {"const": "subscribe"}}},
+        "then": {"required": ["category"], "properties": {"category": {"enum": ["block_change", "message", "position_correction"]}}},
+        "else": {"properties": {"category": {"const": ""}}}
+      },
+      "else": {"properties": {"category": {"const": ""}, "subscription_id": {"const": ""}}}
+    },
+    {
+      "if": {"properties": {"include_component": {"const": true}}, "required": ["include_component"]},
+      "then": {"properties": {"cmd": {"const": "subscribe"}, "category": {"const": "message"}}}
+    },
+    {
+      "if": {"properties": {"cmd": {"enum": ["subscribe", "unsubscribe", "cancel", "wait_message"]}}},
+      "else": {"properties": {"generation": {"const": 0}}}
+    },
+    {
+      "if": {"properties": {"cmd": {"const": "wait_message"}}},
+      "then": {
+        "required": ["id", "request_id", "generation"],
+        "properties": {
+          "id": {"$ref": "#/$defs/subscriptionKey"},
+          "request_id": {"$ref": "#/$defs/subscriptionKey"},
+          "generation": {"minimum": 1},
+          "text": {"maxLength": 1024},
+          "timeout_ms": {"minimum": 0, "maximum": 86400000}
+        },
+        "oneOf": [
+          {"required": ["text"], "properties": {"text": {"minLength": 1}}},
+          {"required": ["contains"], "properties": {"contains": {"minLength": 1}}}
+        ],
+        "not": {"required": ["after_cursor", "since_ms"]}
+      },
+      "else": {
+        "properties": {
+          "after_cursor": false, "since_ms": false, "contains": {"const": ""},
+          "message_kind": {"const": ""}, "spawn_round": {"const": 0}, "literal_only": {"const": false}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"cmd": {"const": "cancel"}}},
+      "then": {
+        "required": ["request_id", "target_request_id"],
+        "properties": {"request_id": {"minLength": 1}, "target_request_id": {"minLength": 1}}
+      }
+    },
+    {
+      "if": {"properties": {"cmd": {"anyOf": [{"$ref": "#/$defs/actionName"}, {"enum": ["cancel", "disconnect"]}]}}},
+      "then": {"required": ["id"], "properties": {"id": {"$ref": "#/$defs/nonBlank"}}}
+    },
+    {
+      "if": {"required": ["required_actions"]},
+      "then": {"properties": {"cmd": {"const": "capabilities"}}}
+    }
+  ],
+  "$defs": {
+    "actionName": {"enum": ["attack", "behave", "chat", "close_window", "command", "dig", "interact_entity", "jump", "look", "look_move", "move", "move_to", "respawn", "swing", "switch_item", "use_item", "wait_message"]},
+    "nonBlank": {"type": "string", "pattern": "\\S"},
+    "subscriptionKey": {"$ref": "#/$defs/nonBlank", "maxLength": 128, "description": "还须单独检查 UTF-8 长度不超过 128 字节。"},
+    "uint64": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+    "int32": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "milliseconds": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807, "default": 0, "description": "线格式为 int64，执行时有效范围为 0 到 86400000。"}
+  }
+}

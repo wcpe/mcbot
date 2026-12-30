@@ -43,7 +43,20 @@ type Command struct {
 	// SubscriptionID 在单个 Bot 的连接代次内标识一份订阅，和命令的 RequestID 相互独立。
 	SubscriptionID string `json:"subscription_id,omitempty"`
 	Category       string `json:"category,omitempty"`
-	// Generation 非零时，订阅操作只允许作用于指定连接。
+	// IncludeComponent 仅允许在订阅 message 时请求原始正文组件。
+	IncludeComponent bool `json:"include_component,omitempty"`
+	// AfterCursor 只匹配该游标之后的消息。显式传 0 可回看本代开头。
+	AfterCursor *uint64 `json:"after_cursor,omitempty"`
+	// SinceMS 是包含起点的接收时间下限，与 AfterCursor 互斥。
+	SinceMS *int64 `json:"since_ms,omitempty"`
+	// MessageKind 可限制 wait_message 的消息类别。
+	MessageKind string `json:"message_kind,omitempty"`
+	// Contains 为正文子串，和完全匹配用的 Text 二选一。
+	Contains string `json:"contains,omitempty"`
+	// SpawnRound 非零时只匹配该出生轮次，LiteralOnly 排除翻译和未知组件。
+	SpawnRound  uint64 `json:"spawn_round,omitempty"`
+	LiteralOnly bool   `json:"literal_only,omitempty"`
+	// Generation 在消息等待时必填，订阅及取消时可选。非零时只允许操作本代连接。
 	Generation      uint64          `json:"generation,omitempty"`
 	Addr            string          `json:"addr,omitempty"`
 	Protocol        int32           `json:"protocol,omitempty"`
@@ -124,6 +137,10 @@ type Event struct {
 	Sequence uint64 `json:"sequence,omitempty"`
 	// SpawnRound 是服务端权威出生位置的轮次。首次进入世界为 1，重生后递增。
 	SpawnRound uint64 `json:"spawn_round,omitempty"`
+	// Message 为下行消息的结构化内容，不使用上行聊天请求作为回显。
+	Message *Message `json:"message,omitempty"`
+	// Dropped 为该订阅累计因输出预算不足而未交付的消息数。
+	Dropped uint64 `json:"dropped,omitempty"`
 }
 
 // SendCommand 使用类型化命令发送一行 JSON。

@@ -60,6 +60,11 @@ type Bot struct {
 	OnPayload func(channel string, data []byte)
 	// OnSystemMessage 旁观已解码的普通系统消息，忽略动作栏。回调不得阻塞收包。
 	OnSystemMessage func(text string)
+	// OnMessage 按接收顺序旁观实际下行的聊天、系统消息和动作栏。回调不得阻塞收包。
+	OnMessage func(ReceivedMessage)
+	// WantMessageComponent 按需决定是否提取原始正文组件。默认仅提供可读文本。
+	WantMessageComponent func() bool
+	messageCursor        uint64
 	// OnBlockChange 方块变更旁观钩子：block_change 广播解码后回调。
 	// 服务端权威世界状态广播——挖掘/放置验收的正统裁决通道。
 	OnBlockChange func(x, y, z int32, state int64)
@@ -299,6 +304,12 @@ func (b *Bot) Run() (runErr error) {
 			}
 			if name == "system_chat" && b.OnSystemMessage != nil {
 				b.observeSystemMessage(stripPacketID(p))
+			}
+			if b.OnMessage != nil {
+				switch name {
+				case "player_chat", "profileless_chat", "system_chat", "action_bar":
+					b.observeMessage(name, stripPacketID(p))
+				}
 			}
 			if name == "start_configuration" {
 				if len(stripPacketID(p)) != 0 {

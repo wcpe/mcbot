@@ -78,6 +78,14 @@ func (q *ipcOutput) encode(ev ipcEvent) []byte {
 	return append(data, '\n')
 }
 
+// 同一条队列保证订阅消息不会越过订阅回执、取消回执或断线终态。调用方持有 q.mu。
+func (q *ipcOutput) enqueueLocked(frame ipcFrame) {
+	q.control <- frame
+	q.bytes += len(frame.line)
+	q.stats.PeakControlFrames = max(q.stats.PeakControlFrames, len(q.control))
+	q.stats.PeakControlBytes = max(q.stats.PeakControlBytes, q.bytes)
+}
+
 // 控制端的生产者共用 outMu，最多只有一条编码后的控制帧在等空位。
 // 订阅登记和回执入队必须是原子操作，否则首个样本可能早于 subscribed。
 func (q *ipcOutput) pushLocked(ev ipcEvent, add *ipcSubscription) {
@@ -92,10 +100,7 @@ func (q *ipcOutput) pushLocked(ev ipcEvent, add *ipcSubscription) {
 	for q.failure.Load() == nil {
 		q.mu.Lock()
 		if len(q.control) < cap(q.control) && q.bytes+len(frame.line) <= ipcControlBytes {
-			q.control <- frame
-			q.bytes += len(frame.line)
-			q.stats.PeakControlFrames = max(q.stats.PeakControlFrames, len(q.control))
-			q.stats.PeakControlBytes = max(q.stats.PeakControlBytes, q.bytes)
+			q.enqueueLocked(frame)
 			if add != nil {
 				q.attachLocked(add)
 			}
