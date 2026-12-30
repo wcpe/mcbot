@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -229,3 +230,58 @@ type consumerTestError string
 func (e consumerTestError) Error() string { return string(e) }
 
 func assertError(message string) error { return consumerTestError(message) }
+
+// 用当前模块选中的依赖作为独立预期，避免下次升级后仍把正常安装误判为旧协议。
+func TestConsumerMessageProtocolUpgrade(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-mod=readonly", "-m", "-f", "{{.Version}}", protocolModule)
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	current, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest := strings.TrimSpace(string(current))
+	if !stableVersion.MatchString(latest) {
+		t.Fatal("当前协议库必须使用正式版本")
+	}
+	const previous = "v0.13.0"
+	for _, tc := range []struct {
+		version, protocol string
+		valid             bool
+	}{
+		{"v0.25.0", previous, true},
+		{"v0.34.0", previous, true},
+		{"v0.34.0", latest, false},
+		{"v0.34.1", latest, true},
+		{"v1.2.3", latest, true},
+		{"v1.2.3", previous, false},
+		{"v1.2.3", "v0.0.1", false},
+	} {
+		for _, build := range []string{"release", "module"} {
+			revision := strings.Repeat("a", 40)
+			info := struct {
+				Version, ModuleVersion, Build, Revision, MCProtoVersion, GOOS, GOARCH string
+				MCProtoReplaced                                                       bool
+				Modified                                                              *bool
+			}{tc.version, tc.version, build, revision, tc.protocol, runtime.GOOS, runtime.GOARCH, false, new(bool)}
+			if build == "module" {
+				info.Revision = "unknown"
+				info.Modified = nil
+			}
+			raw, err := json.Marshal(info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := checkConsumerVersion(raw, tc.version, revision, build); (err == nil) != tc.valid {
+				t.Errorf("消费检查 %s %s / mcproto %s: %v", build, tc.version, tc.protocol, err)
+			}
+			info.MCProtoReplaced = true
+			raw, err = json.Marshal(info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checkConsumerVersion(raw, tc.version, revision, build) == nil {
+				t.Fatal("接受了本地协议库替换")
+			}
+		}
+	}
+}

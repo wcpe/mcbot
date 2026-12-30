@@ -1,0 +1,85 @@
+[
+  {"send": [],
+   "want": [{"event":"ready","transport":"stdio-json","application_version":"dev","supported_ipc_versions":[1]}]},
+  {"send": [{"cmd":"negotiate","request_id":"协商","ipc_versions":[1]}],
+   "want": [{"event":"negotiated","transport":"stdio-json","application_version":"dev","ipc_version":1,"supported_ipc_versions":[1],"request_id":"协商"}]},
+  {"send": [{"cmd":"spawn","id":"a","request_id":"入服甲","addr":"example.invalid:25565","username":"CompatA","game_protocol":763,"lifecycle_events":true}],
+   "peer": [{"id":"a","op":"login"}],
+   "want": [
+     {"event":"login","id":"a","request_id":"入服甲","game_protocol":763,"generation":1,"sequence":1},
+     {"event":"connected","id":"a","request_id":"入服甲","game_protocol":763,"generation":1,"sequence":2}
+   ]},
+  {"send": [{"cmd":"spawn","id":"b","request_id":"入服乙","addr":"example.invalid:25565","username":"CompatB","game_protocol":767,"lifecycle_events":true}],
+   "peer": [{"id":"b","op":"login"}],
+   "want": [{"event":"login","id":"b","request_id":"入服乙","game_protocol":767,"generation":1,"sequence":1}]},
+  {"send": [],
+   "peer": [{"id":"b","op":"finish"}],
+   "want": [{"event":"connected","id":"b","request_id":"入服乙","game_protocol":767,"generation":1,"sequence":2}]},
+  {"send": [],
+   "peer": [{"id":"a","op":"overlay","text":"E2E_READY:demo"},{"id":"a","op":"system","text":"E2E_READY:demo"},{"id":"a","op":"position"}],
+   "want": [{"event":"spawned","id":"a","game_protocol":763,"generation":1,"sequence":3,"spawn_round":1}]},
+  {"send": [{"cmd":"wait_message","id":"a","generation":1,"request_id":"早到","after_cursor":0,"message_kind":"system","literal_only":true,"spawn_round":1,"text":"E2E_READY:demo"}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"早到","action":"wait_message","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"早到","action":"wait_message","status":"completed","terminal":true,"message":{"cursor":2,"received_at_ms":1002,"spawn_round":1,"kind":"system","packet":"system_chat","text":"E2E_READY:demo","literal":true}}
+   ]},
+  {"send": [{"cmd":"subscribe","id":"a","generation":1,"subscription_id":"feed","request_id":"监听甲","category":"message"}],
+   "want": [{"event":"subscribed","id":"a","generation":1,"subscription_id":"feed","category":"message","request_id":"监听甲"}]},
+  {"send": [{"cmd":"subscribe","id":"b","generation":1,"subscription_id":"feed","request_id":"监听乙","category":"message","include_component":true}],
+   "want": [{"event":"subscribed","id":"b","generation":1,"subscription_id":"feed","category":"message","request_id":"监听乙"}]},
+  {"send": [{"cmd":"wait_message","id":"a","generation":1,"request_id":"实时","contains":"就绪","message_kind":"system","timeout_ms":8000}],
+   "want": [{"event":"action","id":"a","generation":1,"request_id":"实时","action":"wait_message","status":"accepted"}]},
+  {"send": [],
+   "peer": [{"id":"b","op":"system","text":"乙就绪"}],
+   "want": [{"event":"message","id":"b","generation":1,"subscription_id":"feed","category":"message","message":{"cursor":1,"received_at_ms":1001,"spawn_round":1,"kind":"system","packet":"system_chat","text":"乙就绪","literal":true,"component":"乙就绪"}}]},
+  {"send": [],
+   "peer": [{"id":"a","op":"overlay","text":"甲就绪"}],
+   "want": [{"event":"message","id":"a","generation":1,"subscription_id":"feed","category":"message","message":{"cursor":3,"received_at_ms":1003,"spawn_round":1,"kind":"action_bar","packet":"system_chat","text":"甲就绪","literal":true}}]},
+  {"send": [],
+   "peer": [{"id":"a","op":"system","text":"甲就绪"}],
+   "order": "by_request",
+   "want": [
+     {"event":"message","id":"a","generation":1,"subscription_id":"feed","category":"message","message":{"cursor":4,"received_at_ms":1004,"spawn_round":1,"kind":"system","packet":"system_chat","text":"甲就绪","literal":true}},
+     {"event":"action","id":"a","generation":1,"request_id":"实时","action":"wait_message","status":"completed","terminal":true,"message":{"cursor":4,"received_at_ms":1004,"spawn_round":1,"kind":"system","packet":"system_chat","text":"甲就绪","literal":true}}
+   ]},
+  {"send": [{"cmd":"unsubscribe","id":"a","generation":1,"subscription_id":"feed","request_id":"移除甲"}],
+   "want": [{"event":"unsubscribed","id":"a","generation":1,"subscription_id":"feed","category":"message","request_id":"移除甲"}]},
+  {"send": [{"cmd":"wait_message","id":"a","generation":1,"request_id":"新消息","after_cursor":4,"text":"甲就绪"}],
+   "want": [{"event":"action","id":"a","generation":1,"request_id":"新消息","action":"wait_message","status":"accepted"}]},
+  {"send": [{"cmd":"cancel","id":"a","generation":1,"target_request_id":"新消息","request_id":"取消"}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"取消","action":"cancel","status":"accepted","target_request_id":"新消息"},
+     {"event":"action","id":"a","generation":1,"request_id":"新消息","action":"wait_message","status":"cancelled","terminal":true,"error_code":"ACTION_CANCELLED","error":"动作已取消"},
+     {"event":"action","id":"a","generation":1,"request_id":"取消","action":"cancel","status":"completed","terminal":true,"target_request_id":"新消息"}
+   ]},
+  {"send": [{"cmd":"wait_message","id":"a","generation":1,"request_id":"取消后","since_ms":0,"text":"下一条"}],
+   "want": [{"event":"action","id":"a","generation":1,"request_id":"取消后","action":"wait_message","status":"accepted"}]},
+  {"send": [],
+   "peer": [{"id":"a","op":"system","text":"甲就绪"},{"id":"a","op":"system","text":"下一条"}],
+   "want": [{"event":"action","id":"a","generation":1,"request_id":"取消后","action":"wait_message","status":"completed","terminal":true,"message":{"cursor":6,"received_at_ms":1006,"spawn_round":1,"kind":"system","packet":"system_chat","text":"下一条","literal":true}}]},
+  {"send": [{"cmd":"wait_message","id":"a","generation":1,"request_id":"超时","text":"下一条","timeout_ms":100}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"超时","action":"wait_message","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"超时","action":"wait_message","status":"timeout","terminal":true,"error_code":"ACTION_TIMEOUT","error":"动作执行超时"}
+   ]},
+  {"send": [{"cmd":"wait_message","id":"a","generation":1,"request_id":"越界","after_cursor":7,"text":"下一条"}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"越界","action":"wait_message","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"越界","action":"wait_message","status":"failed","terminal":true,"error_code":"MESSAGE_CURSOR_INVALID","error":"消息游标超过当前连接进度"}
+   ]},
+  {"send": [{"cmd":"wait_message","id":"a","generation":2,"request_id":"代次错误","text":"下一条"}],
+   "want": [{"event":"protocol_error","id":"a","request_id":"代次错误","generation":1,"error_code":"ipc_generation_mismatch","error":"命令指定的连接代次已失效"}]},
+  {"send": [{"cmd":"switch_item","id":"a","request_id":"验证","slot":5}],
+   "peer": [{"id":"a","op":"slot","slot":5}],
+   "want": [
+     {"event":"action","id":"a","generation":1,"request_id":"验证","action":"switch_item","status":"accepted"},
+     {"event":"action","id":"a","generation":1,"request_id":"验证","action":"switch_item","status":"completed","terminal":true}
+   ]},
+  {"send": [{"cmd":"quit","request_id":"bye"}],
+   "order": "by_bot",
+   "want": [
+     {"event":"disconnected","id":"a","request_id":"入服甲","game_protocol":763,"generation":1,"sequence":4,"terminal":true,"reason":"disconnect"},
+     {"event":"disconnected","id":"b","request_id":"入服乙","game_protocol":767,"generation":1,"sequence":3,"terminal":true,"reason":"disconnect"},
+     {"event":"exiting","reason":"quit","queue":{"peak_control_frames":1,"peak_control_bytes":3557,"peak_telemetry":0,"coalesced":0,"discarded":0},"request_id":"bye"}
+   ]}
+]

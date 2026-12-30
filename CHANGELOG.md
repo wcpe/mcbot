@@ -2,6 +2,8 @@
 
 ## Unreleased（未发布）
 
+- 普通 IPC v1 增加[消息订阅与等待](docs/ipc/messages.md)。聊天、系统消息和动作栏按 Bot 和代次隔离，支持选择原始组件、有界历史回看、超时及取消。Go SDK 提供 `Bot.OnMessage` 回调。为读取多版本文本组件，mcproto 从 v0.13.0 升至[v0.14.0](docs/development/dependency-upgrades.md#兼容矩阵)，Worker 协议仍为 0.2.0。
+- 公开[普通 IPC v1 命令与事件 Schema 和共享会话样例](docs/ipc/v1.md)。Go 和 Node.js 共用脱敏输入，核对双 Bot 连接代次、重生、消息历史、订阅、动作终态、取消与退出。修复消费验收时误用旧版 mcproto 依赖判定的问题。
 - 普通 IPC v1 可在 `spawn` 中设置 `lifecycle_events: true`，按连接代次观察[登录、首次出生、重生和终态](docs/ipc/README.md#bot-生命周期事件)。默认保留旧事件流。Go SDK 新增 `Bot.OnLogin` 和 `Bot.OnSpawnRound` 回调。
 - 文件场景增加[失败分支、有界清理和执行摘要](docs/cli/failure.md)。只有显式配置的响应等待才会在超时后重试，重发请求必须声明幂等。按成员记录主场景、请求和收尾结果，服务端独立判定业务状态。
 - [场景响应](docs/cli/responses.md)支持先登记等待再发请求，从系统消息、插件 JSON、方块变化或位置校正提取字段，并绑定到条件和后续动作。Go SDK 增加可选的 `Bot.OnSystemMessage` 回调。

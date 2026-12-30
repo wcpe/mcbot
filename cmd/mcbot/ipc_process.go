@@ -203,6 +203,11 @@ func (p *processControl) runIPC() int {
 			default:
 			}
 		}
+		if (c.Cmd == waitMessageCommand || c.Cmd == "cancel") && c.Generation != 0 && x != nil && c.Generation != x.generation {
+			p.emit(ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, Generation: x.generation,
+				ErrorCode: "ipc_generation_mismatch", Error: "命令指定的连接代次已失效"})
+			continue
+		}
 		switch c.Cmd {
 		case "subscribe", "unsubscribe":
 			p.subscription(c, x)
@@ -298,6 +303,8 @@ func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, seri
 		}
 		b.OnBlockChange = inst.blockChanged
 		b.OnPositionCorrection = inst.corrected
+		b.OnMessage = inst.receivedMessage
+		b.WantMessageComponent = inst.observers.rawMessages.Load
 		ev.Event, ev.Generation, ev.Terminal = "connected", generation, false
 		p.emit(ev)
 		go inst.serve(ev)

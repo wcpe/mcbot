@@ -126,10 +126,15 @@ func (s *ipcSession) capabilities(c ipcCommand, x *ipcBot) ipcEvent {
 		IPCSpawnProfiles: []string{"vanilla"}, WorkerFeatures: workerFeatures(),
 		Actions: make([]ipcclient.CapabilityAction, 0, len(ipcActionNames)),
 		Events: []string{ipcclient.IPCActionEvent, "action_error", "behavior_changed", "capabilities",
-			"connect_failed", "connected", "disconnected", "exiting", "login", "negotiated", "pong", "protocol_error", "ready", "respawned", "spawned",
+			"connect_failed", "connected", "disconnected", "exiting", "login", "message", "negotiated", "pong", "protocol_error", "ready", "respawned", "spawned",
 			"subscribed", "telemetry", "unsubscribed"},
 		EventStream: ipcStreamCapabilities(),
 	}
+	var history *ipcMessageHistory
+	if x != nil {
+		history = &x.messages
+	}
+	caps.MessageHistory = history.snapshot()
 	for _, name := range ipcActionNames {
 		_, supported := actions[name]
 		item := ipcclient.CapabilityAction{Name: name, RequiresConnection: true, SupportsAsync: true, ProtocolSupported: supported}

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -771,6 +772,25 @@ func probeGlobalNPM(ctx context.Context, cli, version, revision string) error {
 	return nil
 }
 
+// 上一批正式版仍使用旧协议库。按目标版本分别校验，不能让新旧程序互相顶替。
+// 当前依赖由消费测试与模块清单交叉核对，下一次升级时在这里补充新的历史边界。
+func expectedConsumerProtocol(version string) string {
+	if !stableVersion.MatchString(version) {
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(version, "v0."); ok {
+		minor, _, _ := strings.Cut(rest, ".")
+		n, err := strconv.ParseUint(minor, 10, 64)
+		if err != nil {
+			return ""
+		}
+		if n < 34 || version == "v0.34.0" {
+			return "v0.13.0"
+		}
+	}
+	return "v0.14.0"
+}
+
 func checkConsumerVersion(raw []byte, version, revision, build string) error {
 	var value struct {
 		Version, Build, ModuleVersion, Revision, MCProtoVersion, GOOS, GOARCH string
@@ -779,7 +799,8 @@ func checkConsumerVersion(raw []byte, version, revision, build string) error {
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return fmt.Errorf("版本 JSON 无效")
 	}
-	if value.Version != version || value.ModuleVersion != version || value.MCProtoVersion != "v0.13.0" ||
+	protocol := expectedConsumerProtocol(version)
+	if value.Version != version || value.ModuleVersion != version || protocol == "" || value.MCProtoVersion != protocol ||
 		value.Build != build || value.GOOS != runtime.GOOS || value.GOARCH != runtime.GOARCH ||
 		value.MCProtoReplaced == nil || *value.MCProtoReplaced {
 		return fmt.Errorf("版本、修订、平台或 mcproto 依赖不符")

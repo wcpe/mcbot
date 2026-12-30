@@ -45,11 +45,11 @@ func TestRunCapabilitiesOffline(t *testing.T) {
 				!slices.Equal(caps.IPCSpawnProfiles, []string{"vanilla"}) || len(caps.WorkerFeatures) == 0 {
 				t.Fatalf("画像或 Worker 作用域错误 %+v", caps)
 			}
-			if strings.Join(caps.Events, ",") != "action,action_error,behavior_changed,capabilities,connect_failed,connected,disconnected,exiting,login,negotiated,pong,protocol_error,ready,respawned,spawned,subscribed,telemetry,unsubscribed" {
+			if strings.Join(caps.Events, ",") != "action,action_error,behavior_changed,capabilities,connect_failed,connected,disconnected,exiting,login,message,negotiated,pong,protocol_error,ready,respawned,spawned,subscribed,telemetry,unsubscribed" {
 				t.Fatalf("事件清单错误 %v", caps.Events)
 			}
 			stream := caps.EventStream
-			if stream == nil || !slices.Equal(stream.Categories, []string{"block_change", "position_correction"}) ||
+			if stream == nil || !slices.Equal(stream.Categories, []string{"block_change", "message", "position_correction"}) ||
 				stream.MaxCommandBytes != 1<<20 || stream.MaxEventBytes != 2<<20 || stream.MaxControlFrames != 128 ||
 				stream.MaxControlBytes != 4<<20 || stream.MaxSubscriptions != 4096 || stream.MaxSubscriptionsPerBot != 8 || stream.MaxSubscriptionIDBytes != 128 {
 				t.Fatalf("事件类别或帧与队列上限错误 %+v", stream)
@@ -61,7 +61,7 @@ func TestRunCapabilitiesOffline(t *testing.T) {
 				}
 				names = append(names, a.Name)
 			}
-			if strings.Join(names, ",") != "attack,behave,chat,close_window,command,dig,interact_entity,jump,look,look_move,move,move_to,respawn,swing,switch_item,use_item" {
+			if strings.Join(names, ",") != "attack,behave,chat,close_window,command,dig,interact_entity,jump,look,look_move,move,move_to,respawn,swing,switch_item,use_item,wait_message" {
 				t.Fatalf("包含未注册动作或遗漏普通 IPC 动作 %v", names)
 			}
 		}

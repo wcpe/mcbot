@@ -13,6 +13,7 @@ type ipcCall struct {
 	ctx          context.Context
 	inst         *ipcBot
 	waitBehavior bool
+	wait         *ipcMessageWait
 	report       func(error)
 }
 
@@ -77,9 +78,10 @@ func (actions ipcActionSet) dispatch(c ipcCall) error {
 // 同步、异步和能力查询共用实际处理器。behave 只安装本地行为，
 // 具体角色及配置由 parseBehavior 校验，没有单一固定的上行包。
 var ipcActions = ipcActionSet{
-	"behave":  {run: ipcCall.behave},
-	"chat":    {"chat_message", func(c ipcCall) error { return c.inst.b.Chat(c.Message) }},
-	"command": {"chat_command", func(c ipcCall) error { return c.inst.b.Command(c.Text) }},
+	waitMessageCommand: {run: ipcCall.waitMessage},
+	"behave":           {run: ipcCall.behave},
+	"chat":             {"chat_message", func(c ipcCall) error { return c.inst.b.Chat(c.Message) }},
+	"command":          {"chat_command", func(c ipcCall) error { return c.inst.b.Command(c.Text) }},
 	bot.ActionMove: {"position", func(c ipcCall) error {
 		return c.execute(bot.ActionRequest{X: c.X, Y: c.Y, Z: c.Z})
 	}},

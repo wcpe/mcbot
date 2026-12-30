@@ -1,0 +1,48 @@
+[
+  {"send": [],
+   "want": [{"event":"ready","transport":"stdio-json","application_version":"dev","supported_ipc_versions":[1]}]},
+  {"send": [{"cmd":"spawn","id":"a","request_id":"未协商","addr":"example.invalid:25565","username":"CompatA","game_protocol":763,"lifecycle_events":true}],
+   "want": [{"event":"protocol_error","request_id":"未协商","error_code":"ipc_negotiation_required","error":"使用能力查询或新版控制字段前必须先协商 IPC 版本"}]},
+  {"send": [{"cmd":"negotiate","request_id":"协商","ipc_versions":[1]}],
+   "want": [{"event":"negotiated","transport":"stdio-json","application_version":"dev","ipc_version":1,"supported_ipc_versions":[1],"request_id":"协商"}]},
+  {"send": [{"cmd":"capabilities","request_id":"不支持","game_protocol":763,"required_actions":["switch_item","future_action"]}],
+   "want": [{"event":"action_error","request_id":"不支持","ipc_version":1,"game_protocol":763,"error_code":"ACTION_UNSUPPORTED","error":"普通 IPC 未注册该动作","required_action_index":1}]},
+  {"send": [{"cmd":"spawn","id":"a","request_id":"拒绝","addr":"example.invalid:25565","username":"CompatA","game_protocol":763,"lifecycle_events":true}],
+   "peer": [{"id":"a","op":"reject"}],
+   "want": [{"event":"connect_failed","id":"a","request_id":"拒绝","game_protocol":763,"generation":1,"sequence":1,"terminal":true,"error_code":"CONNECT_FAILED","error":"登录或配置协商失败"}]},
+  {"send": [{"cmd":"spawn","id":"b","request_id":"配置中断","addr":"example.invalid:25565","username":"CompatB","game_protocol":767,"lifecycle_events":true}],
+   "peer": [{"id":"b","op":"login"}],
+   "want": [{"event":"login","id":"b","request_id":"配置中断","game_protocol":767,"generation":1,"sequence":1}]},
+  {"send": [],
+   "peer": [{"id":"b","op":"drop"}],
+   "want": [{"event":"connect_failed","id":"b","request_id":"配置中断","game_protocol":767,"generation":1,"sequence":2,"terminal":true,"error_code":"CONNECT_FAILED","error":"登录或配置协商失败"}]},
+  {"send": [{"cmd":"spawn","id":"b","request_id":"未出生","addr":"example.invalid:25565","username":"CompatB","game_protocol":767,"lifecycle_events":true}],
+   "peer": [{"id":"b","op":"login"}],
+   "want": [{"event":"login","id":"b","request_id":"未出生","game_protocol":767,"generation":2,"sequence":1}]},
+  {"send": [],
+   "peer": [{"id":"b","op":"finish"}],
+   "want": [{"event":"connected","id":"b","request_id":"未出生","game_protocol":767,"generation":2,"sequence":2}]},
+  {"send": [{"cmd":"spawn","id":"b","request_id":"占用","addr":"example.invalid:25565","username":"CompatB","game_protocol":767,"lifecycle_events":true}],
+   "want": [{"event":"connect_failed","id":"b","request_id":"占用","game_protocol":767,"error_code":"DUPLICATE_ID","error":"机器人标识已被占用","terminal":true}]},
+  {"send": [{"cmd":"switch_item","id":"b","request_id":"拒发","slot":9}],
+   "want": [
+     {"event":"action","id":"b","generation":2,"request_id":"拒发","action":"switch_item","status":"accepted"},
+     {"event":"action","id":"b","generation":2,"request_id":"拒发","action":"switch_item","status":"failed","terminal":true,"error_code":"ACTION_INVALID_ARGUMENT","error":"动作参数无效，请检查范围及目标"}
+   ]},
+  {"send": [{"cmd":"switch_item","id":"b","request_id":"合法","slot":6}],
+   "peer": [{"id":"b","op":"slot","slot":6}],
+   "want": [
+     {"event":"action","id":"b","generation":2,"request_id":"合法","action":"switch_item","status":"accepted"},
+     {"event":"action","id":"b","generation":2,"request_id":"合法","action":"switch_item","status":"completed","terminal":true}
+   ]},
+  {"send": [{"cmd":"disconnect","id":"b","request_id":"断开"}],
+   "want": [{"event":"disconnected","id":"b","request_id":"未出生","game_protocol":767,"generation":2,"sequence":3,"terminal":true,"reason":"disconnect"}]},
+  {"send": [
+     {"cmd":"disconnect","id":"b"},
+     {"cmd":"ping","request_id":"断开后"}
+   ],
+   "want": [{"event":"pong","request_id":"断开后"}]},
+  {"send": [],
+   "eof": true,
+   "want": [{"event":"exiting","reason":"eof","queue":{"peak_control_frames":1,"peak_control_bytes":256,"peak_telemetry":0,"coalesced":0,"discarded":0}}]}
+]

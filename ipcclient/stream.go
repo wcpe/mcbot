@@ -1,6 +1,10 @@
 package ipcclient
 
+import "encoding/json"
+
 const (
+	// CategoryMessage 订阅按连接排序的聊天、系统消息和动作栏。
+	CategoryMessage = "message"
 	// CategoryBlockChange 订阅服务端下发的单个方块状态变更。
 	CategoryBlockChange = "block_change"
 	// CategoryPositionCorrection 订阅已完成确认的服务端位置校正。
@@ -22,11 +26,27 @@ type EventStream struct {
 
 // QueueStats 统计写出退出事件前的峰值。仅可合并的订阅样本计入 Coalesced 和 Discarded。
 type QueueStats struct {
+	// DroppedMessages 统计输出拥塞期间未能交付的订阅消息份数。
+	DroppedMessages   uint64 `json:"dropped_messages,omitempty"`
 	PeakControlFrames int    `json:"peak_control_frames"`
 	PeakControlBytes  int    `json:"peak_control_bytes"`
 	PeakTelemetry     int    `json:"peak_telemetry"`
 	Coalesced         uint64 `json:"coalesced"`
 	Discarded         uint64 `json:"discarded"`
+}
+
+// Message 是单个连接收到的正文。Cursor 仅在该代次内有序，独立于生命周期序号。
+type Message struct {
+	Cursor           uint64          `json:"cursor"`
+	ReceivedAtMS     int64           `json:"received_at_ms"`
+	SpawnRound       uint64          `json:"spawn_round"`
+	Kind             string          `json:"kind"`
+	Packet           string          `json:"packet"`
+	Text             string          `json:"text"`
+	TextOmitted      bool            `json:"text_omitted,omitempty"`
+	Literal          bool            `json:"literal"`
+	Component        json.RawMessage `json:"component,omitempty"`
+	ComponentOmitted bool            `json:"component_omitted,omitempty"`
 }
 
 // BlockChange 是服务端广播的绝对方块坐标及对应游戏版本的状态编号。
