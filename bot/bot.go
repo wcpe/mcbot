@@ -199,15 +199,7 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 			return err
 		}
 	}
-	if err := session.TraverseConfiguration(c, reg, b.Protocol, &session.ConfigHooks{
-		OnStart: b.startModConfiguration,
-		OnPayload: func(channel string, data []byte, send func(ch string, payload []byte) error) ([]byte, bool) {
-			if b.modProfile != nil {
-				return b.handleConfigPayload(channel, data, send)
-			}
-			return nil, false
-		},
-	}); err != nil {
+	if err := b.traverseConfiguration(c); err != nil {
 		c.Close()
 		return fmt.Errorf("configuration 阶段失败: %w", err)
 	}
@@ -414,14 +406,7 @@ func (b *Bot) handleStartConfiguration(pending [][]byte) error {
 		return fmt.Errorf("重新配置阶段发送客户端设置失败: %w", err)
 	}
 	b.conn.PushbackFrames(pending)
-	hooks := &session.ConfigHooks{}
-	if b.modProfile != nil {
-		hooks.OnStart = b.startModConfiguration
-		hooks.OnPayload = func(channel string, data []byte, send func(string, []byte) error) ([]byte, bool) {
-			return b.handleConfigPayload(channel, data, send)
-		}
-	}
-	if err := session.TraverseConfiguration(b.conn.Conn, b.reg, b.Protocol, hooks); err != nil {
+	if err := b.traverseConfiguration(b.conn.Conn); err != nil {
 		return fmt.Errorf("重新进入 configuration 阶段失败: %w", err)
 	}
 	return nil

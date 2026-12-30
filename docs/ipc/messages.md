@@ -10,7 +10,7 @@ sidebar_position: 4
 
 先读取 `ready`，协商 v1，再确认 `capabilities.actions` 包含 `wait_message`、`event_stream.categories` 包含 `message`。旧版缺少这些能力时，停止依赖它们的场景或回退到原执行器。旧命令、Worker 和文件场景的 `wait_response` 语义不变。
 
-本页功能属于开发版本，v0.34.0 尚未提供。可从[共享会话样例](v1.md#消息回放约定)核对指令、事件及有序回放。
+本页功能从 v0.35.0 起提供，回退到 v0.34.0 时需停用。可从[共享会话样例](v1.md#消息回放约定)核对指令、事件及有序回放。
 
 ## 等待先到或后到的消息
 

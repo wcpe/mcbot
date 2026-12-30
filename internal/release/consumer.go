@@ -772,8 +772,8 @@ func probeGlobalNPM(ctx context.Context, cli, version, revision string) error {
 	return nil
 }
 
-// 上一批正式版仍使用旧协议库。按目标版本分别校验，不能让新旧程序互相顶替。
-// 当前依赖由消费测试与模块清单交叉核对，下一次升级时在这里补充新的历史边界。
+// 消费检查既验证新程序也验证回退安装。用已发布的版本划分依赖边界，
+// 不预定下一个应用版本号，也不能用候选程序替换历史版本的校验基准。
 func expectedConsumerProtocol(version string) string {
 	if !stableVersion.MatchString(version) {
 		return ""
@@ -787,8 +787,11 @@ func expectedConsumerProtocol(version string) string {
 		if n < 34 || version == "v0.34.0" {
 			return "v0.13.0"
 		}
+		if n == 34 || version == "v0.35.0" {
+			return "v0.14.0"
+		}
 	}
-	return "v0.14.0"
+	return "v0.15.0"
 }
 
 func checkConsumerVersion(raw []byte, version, revision, build string) error {
