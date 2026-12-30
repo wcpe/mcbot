@@ -22,11 +22,16 @@ mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库�
 | [v0.24.0](https://github.com/wcpe/mcbot/releases/tag/v0.24.0) | v0.13.0 | 逐行 JSON，无版本协商 / 0.2.0 | 真实渠道消费验收和独立安装核对 |
 | [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0) | v0.13.0 | IPC v1、版本协商和异步动作生命周期 / 0.2.0 | `accepted` 表示受理，终态为 `completed`、`failed`、`cancelled` 或 `timeout`。请求按连接代次隔离 |
 | [v0.34.0](https://github.com/wcpe/mcbot/releases/tag/v0.34.0) | v0.13.0 | IPC v1、按连接代次报告生命周期 / 0.2.0 | 消息订阅与等待接入前的回退版本 |
-| 开发中 | [v0.14.0](https://github.com/wcpe/mcproto/releases/tag/v0.14.0) | IPC v1、[消息订阅与等待](../ipc/messages.md) / 0.2.0 | 763 和 767 的聊天、系统消息、动作栏、历史游标、取消和重连隔离 |
+| [v0.35.0](https://github.com/wcpe/mcbot/releases/tag/v0.35.0) | [v0.14.0](https://github.com/wcpe/mcproto/releases/tag/v0.14.0) | IPC v1、[消息订阅与等待](../ipc/messages.md) / 0.2.0 | 763 和 767 的聊天、系统消息、动作栏、历史游标、取消和重连隔离 |
+| 开发中 | [v0.15.0](https://github.com/wcpe/mcproto/releases/tag/v0.15.0) | IPC v1 / 0.2.0 | 763 的 Forge 队列满处理，768 的连续重配置、频道重申、旧发送函数失效和 NeoForge 超限应答 |
 
-消费工具按目标版本核对协议依赖。使用 `consume` 验证本次升级及回退时，旧标签 v0.34.0 应报告 v0.13.0，新组合应报告 v0.14.0，两者均拒绝本地替换。
+消费工具按目标版本核对协议依赖。本次候选程序的 `version --json` 应报告 `mcprotoVersion` 为 `v0.15.0`，`mcprotoReplaced` 为 `false`。用 `consume` 回退到 v0.35.0 时仍应报告 v0.14.0，回退到 v0.34.0 时应报告 v0.13.0。各版本均拒绝本地替换。
 
-消息回调依赖 mcproto v0.14.0 新增的 `VersionedConn.DecodeMessage`。独立构建应选中 v0.14.0，`version --json` 应报告 `mcprotoReplaced=false`。回退到 v0.34.0 时一并恢复旧程序及其依赖。仅将新源码的 mcproto 降至 v0.13.0 会缺少解码接口。控制端先检查 `wait_message` 动作和 `message` 订阅能力，旧版本缺少这些能力时停用相应场景。
+mcproto v0.15.0 按[连接阶段与频道规则](https://mcproto.wcpe.top/session/plugin-messages)校验插件消息。使用 `Bot.Connect` 或 `Bot.ConnectContext` 完成登录和配置。测试对端也需要按协议完成握手，不能直接用裸连接发送游戏包。频道应为 `namespace:path`，配置和游戏阶段的上行数据至多 32,767 字节。重配置时旧轮次的发送函数失效，标准注册与注销公告只派发变化的频道。
+
+NeoForge 配置协商可能在其他频道应答。必要应答超长或队列已满时，mcbot 关闭该连接，停止确认配置结束。Go 调用方可以通过 `errors.Is` 区分 `session.ErrPayloadTooLarge` 和 `session.ErrQueueFull`。
+
+回退时同时恢复旧程序及其依赖。v0.35.0 仍支持消息订阅与等待，但不包含 mcproto v0.15.0 的阶段校验。v0.34.0 未提供这些消息扩展，控制端应先探测 `wait_message` 动作和 `message` 订阅能力。只将当前源码的协议库降至 v0.13.0 会缺少消息解码接口。
 
 候选 SDK 在 Folia 1.20.1（协议 763）与 Paper 1.21.1（协议 767）上覆盖原版、Fabric、Forge、NeoForge。服务端检查登录、品牌、通道、持续在线和两轮双向插件消息。原版用例通过公开 API 声明 vanilla 品牌和测试通道。此矩阵只覆盖普通服务端上的客户端画像，未验证完整模组服务端或图形界面。
 
@@ -48,11 +53,11 @@ go version -m ./mcbot-candidate
 
 - 先确认上游标签已发布，阅读变更记录。核对受影响的游戏版本、阶段、公开 API、错误语义、资源开销以及是否改变 IPC 或 Worker 契约。
 - 按需单独提出依赖升级 PR，写明原组合、候选组合、可用回退标签或摘要、行为差异及迁移措施。依赖变更只包含目标模块和确有必要的传递依赖，解释每项额外差异。保留开发用 `go.work`，独立验证时禁用它。
-- 下面用 v0.14.0 示范。命令使用 Bash，PowerShell 会话应先设置 `$env:GOWORK = 'off'`，完成后还原原值。
+- 下面用 v0.15.0 示范。命令使用 Bash，PowerShell 会话应先设置 `$env:GOWORK = 'off'`，完成后还原原值。
 
 ```bash
 export GOWORK=off
-go mod edit -require=github.com/wcpe/mcproto@v0.14.0
+go mod edit -require=github.com/wcpe/mcproto@v0.15.0
 go mod tidy
 git diff -- go.mod go.sum
 go mod verify

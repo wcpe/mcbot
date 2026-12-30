@@ -2,6 +2,7 @@
 
 ## Unreleased（未发布）
 
+- 将 mcproto 从 v0.14.0 升至 [v0.15.0](docs/development/dependency-upgrades.md#兼容矩阵)。插件消息按连接阶段校验，重配置后旧发送函数失效。NeoForge 配置应答发送失败时终止当前连接并保留错误原因。普通 IPC v1 与 Worker 0.2.0 保持兼容，消费验收按目标版本核对升级及回退依赖。
 - 普通 IPC v1 增加[消息订阅与等待](docs/ipc/messages.md)。聊天、系统消息和动作栏按 Bot 和代次隔离，支持选择原始组件、有界历史回看、超时及取消。Go SDK 提供 `Bot.OnMessage` 回调。为读取多版本文本组件，mcproto 从 v0.13.0 升至[v0.14.0](docs/development/dependency-upgrades.md#兼容矩阵)，Worker 协议仍为 0.2.0。
 - 公开[普通 IPC v1 命令与事件 Schema 和共享会话样例](docs/ipc/v1.md)。Go 和 Node.js 共用脱敏输入，核对双 Bot 连接代次、重生、消息历史、订阅、动作终态、取消与退出。修复消费验收时误用旧版 mcproto 依赖判定的问题。
 - 普通 IPC v1 可在 `spawn` 中设置 `lifecycle_events: true`，按连接代次观察[登录、首次出生、重生和终态](docs/ipc/README.md#bot-生命周期事件)。默认保留旧事件流。Go SDK 新增 `Bot.OnLogin` 和 `Bot.OnSpawnRound` 回调。

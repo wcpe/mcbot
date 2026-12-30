@@ -1,31 +1,21 @@
 package bot
 
 import (
+	"errors"
 	"io"
-	"net"
 	"testing"
-	"time"
 
 	"github.com/wcpe/mcproto/modproto"
 	"github.com/wcpe/mcproto/session"
-	"github.com/wcpe/mcproto/version"
 )
 
 func TestForgePlayFullQueue(t *testing.T) {
-	reg, err := version.NewRegistry().Load(763)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, peer := net.Pipe()
-	defer peer.Close()
-	conn := session.NewConn(client, 1)
-	defer conn.Close()
-	b := &Bot{Protocol: 763, conn: session.NewVersionedConn(conn, reg, 763)}
+	// 握手与登录开始连续入队，至少留两个槽，避免测试依赖写协程的启动时机。
+	const queueSize = 2
+	conn, peer := newPluginTestSession(t, 763, queueSize)
+	b := &Bot{Protocol: 763, conn: conn}
 	b.ModProfile(modproto.SimProfile{Loader: modproto.LoaderForge})
-	if err := peer.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	// 对端只读首帧的长度，让写协程阻塞在帧体，再用第二帧填满唯一的队列槽。
+	// 对端只读首帧的长度，让写协程阻塞在帧体，再填满全部队列槽。
 	if err := b.SendPayload("test:sync", []byte{1}); err != nil {
 		t.Fatal(err)
 	}
@@ -33,8 +23,16 @@ func TestForgePlayFullQueue(t *testing.T) {
 	if _, err := io.ReadFull(peer, prefix[:]); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.SendPayload("test:sync", []byte{2}); err != nil {
-		t.Fatal(err)
+	if prefix[0] != 12 {
+		t.Fatal("首帧不是预期的插件消息长度")
+	}
+	for i := range queueSize {
+		if err := b.SendPayload("test:sync", []byte{byte(i + 2)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.SendPayload("test:sync", nil); !errors.Is(err, session.ErrQueueFull) {
+		t.Fatalf("未在游戏阶段触发队列满: %v", err)
 	}
 	if !b.handleModPayload("fml:handshake", []byte{5}) || conn.Closed() {
 		t.Fatal("无需应答的模组数据不应触发断开")

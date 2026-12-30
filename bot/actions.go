@@ -86,26 +86,32 @@ func (b *Bot) UseHand(hand int32) error {
 	return b.conn.UseItemFacing(hand, b.seq, b.yaw, b.pit)
 }
 
-func (b *Bot) handleConfigPayload(channel string, data []byte, send func(ch string, payload []byte) error) ([]byte, bool) {
+// 登录和重配置共用应答规则。配置钩子没有错误返回值，必要应答失败后需立即
+// 关闭当前连接，阻止同批的配置结束确认，并优先返回原始的协议错误。
+func (b *Bot) traverseConfiguration(c *session.Conn) error {
 	if b.modProfile == nil {
-		return nil, false
+		return session.TraverseConfiguration(c, b.reg, b.Protocol, nil)
 	}
+	hooks := &session.ConfigHooks{OnStart: b.startModConfiguration}
+	var replyErr error
 	if b.modProfile.Loader == modproto.LoaderNeoForge {
-		if b.neoforgeNego == nil {
-			b.neoforgeNego = modproto.NewNeoForgeNegotiator(*b.modProfile)
+		hooks.OnPayload = func(channel string, data []byte, send func(string, []byte) error) ([]byte, bool) {
+			// NeoForge 可能在不同频道应答，不能再触发同名自动回复。
+			for _, r := range b.neoforgeNego.HandlePayload(channel, data) {
+				if err := send(r.Channel, r.Data); err != nil {
+					replyErr = err
+					_ = c.Close()
+					break
+				}
+			}
+			return nil, false
 		}
-		responses := b.neoforgeNego.HandlePayload(channel, data)
-		// 全部经 send() 按各自通道名发出——返回值通道会错用入向通道名
-		//（feature_flags→feature_flags_ack 这类异名应答会被路由错）
-		for _, r := range responses {
-			_ = send(r.Channel, r.Data)
-		}
-		// 已消费观察——无应答语义是 false：返回 true 会发出空负载包，
-		// 服务器按 typed payload 解码空 brand 必然 IndexOutOfBounds
-		//（真机实证：NeoForge 服务器 decoder exception 根因）。
-		return nil, false
 	}
-	return nil, false
+	err := session.TraverseConfiguration(c, b.reg, b.Protocol, hooks)
+	if replyErr != nil {
+		return replyErr
+	}
+	return err
 }
 
 // startModConfiguration 在 configuration 读循环前主动发起协商链。
@@ -116,9 +122,7 @@ func (b *Bot) startModConfiguration(send func(channel string, payload []byte) er
 	}
 	switch b.modProfile.Loader {
 	case modproto.LoaderNeoForge:
-		if b.neoforgeNego == nil {
-			b.neoforgeNego = modproto.NewNeoForgeNegotiator(*b.modProfile)
-		}
+		b.neoforgeNego = modproto.NewNeoForgeNegotiator(*b.modProfile)
 		channel, data := b.neoforgeNego.InitialRegistration()
 		return send(channel, data)
 	case modproto.LoaderFabric:
