@@ -12,12 +12,19 @@ import (
 type State struct {
 	X, Y, Z                     float64
 	Yaw, Pitch                  float32
+	PositionKnown               bool
+	Ready                       bool
 	Health                      float32
 	HealthKnown                 bool
 	Food                        int
+	FoodKnown                   bool
 	Dimension                   string
+	DimensionKnown              bool
 	WorldSeq, BlockSeq, PoseSeq uint64
+	StateSeq                    uint64
+	SpawnRound                  uint64
 	OnGround                    bool
+	OnGroundKnown               bool
 	Window                      int
 }
 
@@ -25,7 +32,16 @@ type State struct {
 func (b *Bot) State() State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return State{X: b.x, Y: b.y, Z: b.z, Yaw: b.yaw, Pitch: b.pit, Health: b.health, HealthKnown: b.healthKnown, Food: b.food, Dimension: b.dimension, WorldSeq: b.worldSeq, BlockSeq: b.blockSeq, PoseSeq: b.poseSeq, OnGround: b.onGround, Window: b.windowID}
+	return State{
+		X: b.x, Y: b.y, Z: b.z, Yaw: b.yaw, Pitch: b.pit,
+		PositionKnown: b.motionReady, Ready: b.motionReady,
+		Health: b.health, HealthKnown: b.healthKnown,
+		Food: b.food, FoodKnown: b.foodKnown,
+		Dimension: b.dimension, DimensionKnown: b.dimensionKnown,
+		WorldSeq: b.worldSeq, BlockSeq: b.blockSeq, PoseSeq: b.poseSeq,
+		StateSeq: b.stateSeq, SpawnRound: uint64(b.spawnSeq.Load()),
+		OnGround: b.onGround, OnGroundKnown: b.motionReady, Window: b.windowID,
+	}
 }
 
 func (b *Bot) observeState(name string, body []byte) {
@@ -62,11 +78,14 @@ func (b *Bot) observeState(name string, body []byte) {
 	if !ok || m == nil {
 		if name == "respawn" {
 			b.resetWorld()
+			if b.OnStateChange != nil {
+				b.OnStateChange(b.State())
+			}
 		}
 		return
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	changed := false
 	switch name {
 	case "update_time":
 		if age, ok := intOf(m["age"]); ok {
@@ -90,7 +109,10 @@ func (b *Bot) observeState(name string, body []byte) {
 		}
 		b.dimension = world
 		b.worldSeed, b.worldSeedKnown = seed, known
+		b.dimensionKnown = world != ""
 		b.waitingLoad = b.Protocol >= 769
+		b.stateSeq++
+		changed = true
 	case "update_health":
 		if hp, ok := floatOf(m["health"]); ok {
 			b.health = hp
@@ -98,9 +120,12 @@ func (b *Bot) observeState(name string, body []byte) {
 			if hp > 0 {
 				b.respawnPending = false
 			}
+			changed = true
 		}
 		if n, ok := intOf(m["food"]); ok {
 			b.food = int(n)
+			b.foodKnown = true
+			changed = true
 		}
 	case "abilities":
 		if flags, ok := intOf(m["flags"]); ok {
@@ -114,6 +139,10 @@ func (b *Bot) observeState(name string, body []byte) {
 			b.walkingSpeed = speed
 		}
 	}
+	b.mu.Unlock()
+	if changed && b.OnStateChange != nil {
+		b.OnStateChange(b.State())
+	}
 }
 
 func (b *Bot) resetWorld() {
@@ -126,6 +155,7 @@ func (b *Bot) resetWorldLocked(keepTerrain bool) {
 	b.wanderClock = wanderClock{}
 	b.waitingForProgress.Store(false)
 	b.worldSeedKnown, b.respawnPending = false, false
+	b.dimension, b.dimensionKnown = "", false
 	b.motionReady = false
 	b.missingFootingTicks = 0
 	b.awaitingSpawnGround = false
@@ -135,6 +165,8 @@ func (b *Bot) resetWorldLocked(keepTerrain bool) {
 	b.windowID, b.windowState = 0, 0
 	b.sprinting = false
 	b.healthKnown = false
+	b.foodKnown = false
+	b.stateSeq++
 	b.pursuitUntil.Store(0)
 	b.lastAttack.Store(0)
 	if b.Entities != nil {

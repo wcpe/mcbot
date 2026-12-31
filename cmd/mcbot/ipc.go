@@ -27,6 +27,7 @@ import (
 //   {"cmd":"dig","id":"b1","x":0,"y":64,"z":0,"face":1}
 //   {"cmd":"switch_item","id":"b1","slot":3}
 //   {"cmd":"behave","id":"b1","role":"combat","move_hz":10}  ← 启动编排行为角色(wander/combat/digger/chatter)，允许切换和停止
+//   {"cmd":"state","id":"b1","request_id":"state-1"}  ← 查询当前权威状态快照
 //   {"cmd":"disconnect","id":"b1"}
 //   {"cmd":"quit"}
 //
@@ -72,7 +73,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
 			ErrorCode: "ipc_invalid_field", Error: "订阅字段仅适用于 subscribe 和 unsubscribe"}
 	}
-	if !subscription && !wait && !payload && c.Cmd != "cancel" && c.Generation != 0 {
+	if !subscription && !wait && !payload && !isStateSnapshotCommand(c.Cmd) && c.Cmd != "cancel" && c.Generation != 0 {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "此命令不支持指定连接代次"}
 	}
 	if c.RequiredActions != nil && c.Cmd != "capabilities" {
@@ -82,7 +83,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	if c.Cmd == "negotiate" {
 		return nil
 	}
-	if s.negotiatedVersion == 0 && (subscription || wait || payload || c.Generation != 0 || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
+	if s.negotiatedVersion == 0 && (subscription || wait || payload || isStateSnapshotCommand(c.Cmd) || c.Generation != 0 || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
 		return &ipcEvent{
 			Event:     "protocol_error",
 			RequestID: c.RequestID,

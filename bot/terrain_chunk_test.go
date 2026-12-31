@@ -239,7 +239,14 @@ func TestDeathRespawnRetainsOnlyConfirmedLocalTerrain(t *testing.T) {
 			}
 			body = binary.BigEndian.AppendUint64(body, tt.seed)
 			body = append(body, 0, 255, 0, 0, 0, 0, 0)
+			var updates []State
+			b.OnStateChange = func(s State) { updates = append(updates, s) }
+			before := b.State().StateSeq
 			b.observeState("respawn", body)
+			if len(updates) != 1 || !updates[0].DimensionKnown || updates[0].Dimension != "minecraft:overworld" ||
+				updates[0].PositionKnown || updates[0].HealthKnown || updates[0].StateSeq <= before {
+				t.Fatalf("重生订阅应只发布完整的新世界状态，收到 %+v", updates)
+			}
 			if b.motionReady || b.onGround || b.jumpQueued || b.respawnPending {
 				t.Fatal("重生后仍在使用旧位置、跳跃或重生请求")
 			}
@@ -260,6 +267,23 @@ func TestDeathRespawnRetainsOnlyConfirmedLocalTerrain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTruncatedRespawnClearsSubscribedWorldState(t *testing.T) {
+	w := newFlatGroundWorld()
+	b, _, _, _ := newMotionLoadedTestBot(t, 763, w)
+	b.dimension, b.dimensionKnown = "minecraft:overworld", true
+	b.worldSeedKnown, b.healthKnown, b.foodKnown = true, true, true
+	var updates []State
+	b.OnStateChange = func(s State) { updates = append(updates, s) }
+	b.observeState("respawn", []byte{1})
+	if len(updates) != 1 || updates[0].DimensionKnown || updates[0].Dimension != "" || updates[0].PositionKnown ||
+		updates[0].HealthKnown || updates[0].FoodKnown || b.worldSeedKnown {
+		t.Fatalf("重生包截断后不能发布旧世界或旧坐标，收到 %+v", updates)
+	}
+	if _, ok := w.GroundY(8.5, 8.5); ok {
+		t.Fatal("未确认世界时不能继续使用旧支撑")
 	}
 }
 

@@ -18,7 +18,7 @@ const (
 
 func ipcStreamCapabilities() *ipcclient.EventStream {
 	return &ipcclient.EventStream{
-		Categories:      []string{ipcclient.CategoryBlockChange, ipcclient.CategoryMessage, ipcclient.CategoryPayload, ipcclient.CategoryPositionCorrection},
+		Categories:      []string{ipcclient.CategoryBlockChange, ipcclient.CategoryMessage, ipcclient.CategoryPayload, ipcclient.CategoryPositionCorrection, ipcclient.CategoryState},
 		MaxCommandBytes: ipcclient.MaxCommandBytes, MaxEventBytes: ipcclient.MaxEventBytes,
 		MaxControlFrames: ipcControlFrames, MaxControlBytes: ipcControlBytes,
 		MaxSubscriptions: ipcMaxSubscriptions, MaxSubscriptionsPerBot: ipcMaxSubscriptionsPerBot,
@@ -55,6 +55,9 @@ type ipcSubscription struct {
 	coalesced    uint64
 	block        ipcclient.BlockChange
 	position     ipcclient.PositionCorrection
+	state        ipcclient.StateSnapshot
+	stateSeq     uint64
+	spawnRound   uint64
 }
 
 func (s *ipcSubscription) event() ipcEvent {
@@ -63,9 +66,16 @@ func (s *ipcSubscription) event() ipcEvent {
 	if s.category == ipcclient.CategoryBlockChange {
 		v := s.block
 		ev.Block = &v
-	} else {
+	} else if s.category == ipcclient.CategoryPositionCorrection {
 		v := s.position
 		ev.Position = &v
+		ev.StateSequence = s.stateSeq
+		ev.SpawnRound = s.spawnRound
+	} else if s.category == ipcclient.CategoryState {
+		v := s.state
+		ev.State = &v
+		ev.StateSequence = s.stateSeq
+		ev.SpawnRound = s.spawnRound
 	}
 	return ev
 }
@@ -128,15 +138,77 @@ func (x *ipcBot) detachObservers() {
 }
 
 func (x *ipcBot) blockChanged(bx, by, bz int32, state int64) {
-	x.observe(ipcclient.CategoryBlockChange, ipcclient.BlockChange{X: bx, Y: by, Z: bz, StateID: state}, ipcclient.PositionCorrection{})
+	x.observe(ipcclient.CategoryBlockChange, ipcclient.BlockChange{X: bx, Y: by, Z: bz, StateID: state}, ipcclient.PositionCorrection{}, ipcclient.StateSnapshot{}, 0, 0)
 }
 
 func (x *ipcBot) corrected(p session.PlayerPose) {
-	x.observe(ipcclient.CategoryPositionCorrection, ipcclient.BlockChange{}, ipcclient.PositionCorrection{X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch})
+	s := x.b.State()
+	x.observe(ipcclient.CategoryPositionCorrection, ipcclient.BlockChange{}, ipcclient.PositionCorrection{X: p.X, Y: p.Y, Z: p.Z, Yaw: p.Yaw, Pitch: p.Pitch}, ipcclient.StateSnapshot{}, s.StateSeq, s.SpawnRound)
+}
+
+func (x *ipcBot) stateChanged(s bot.State) {
+	if !s.Ready && s.WorldSeq > 0 {
+		x.invalidatePositionSamples()
+	}
+	snapshot := stateSnapshot(s)
+	x.observe(ipcclient.CategoryState, ipcclient.BlockChange{}, ipcclient.PositionCorrection{}, snapshot, snapshot.StateSequence, snapshot.SpawnRound)
+}
+
+func stateSnapshot(s bot.State) ipcclient.StateSnapshot {
+	result := ipcclient.StateSnapshot{
+		Status:        "not_ready",
+		Ready:         s.Ready,
+		StateSequence: s.StateSeq,
+		WorldSequence: s.WorldSeq,
+		PoseSequence:  s.PoseSeq,
+		BlockSequence: s.BlockSeq,
+		SpawnRound:    s.SpawnRound,
+	}
+	if s.Ready {
+		result.Status = "ready"
+		result.Position = &ipcclient.PositionCorrection{X: s.X, Y: s.Y, Z: s.Z, Yaw: s.Yaw, Pitch: s.Pitch}
+		onGround := s.OnGround
+		result.OnGround = &onGround
+	} else if s.WorldSeq > 0 {
+		result.Status = "respawning"
+		// 新轮次尚未收到权威位置，不能把上一轮编号复用到过渡状态。
+		result.SpawnRound = 0
+	}
+	if s.HealthKnown {
+		health := s.Health
+		result.Health = &health
+	}
+	if s.FoodKnown {
+		food := s.Food
+		result.Food = &food
+	}
+	if s.DimensionKnown {
+		dimension := s.Dimension
+		result.Dimension = &dimension
+	}
+	return result
+}
+
+func (x *ipcBot) invalidatePositionSamples() {
+	if !x.observers.active.Load() {
+		return
+	}
+	q := x.process.ipc
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, s := range x.observers.byTopic[ipcTopic{category: ipcclient.CategoryPositionCorrection}] {
+		if s.pending != nil {
+			q.telemetry.Remove(s.pending)
+			s.pending = nil
+			q.stats.Discarded++
+		}
+		s.position = ipcclient.PositionCorrection{}
+		s.stateSeq, s.spawnRound = 0, 0
+	}
 }
 
 // 网络回调只覆盖本类别最新的固定大小结构，既不序列化也不等待下游。
-func (x *ipcBot) observe(category string, block ipcclient.BlockChange, position ipcclient.PositionCorrection) {
+func (x *ipcBot) observe(category string, block ipcclient.BlockChange, position ipcclient.PositionCorrection, state ipcclient.StateSnapshot, stateSeq, spawnRound uint64) {
 	if !x.observers.active.Load() {
 		return
 	}
@@ -144,7 +216,8 @@ func (x *ipcBot) observe(category string, block ipcclient.BlockChange, position 
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for _, s := range x.observers.byTopic[ipcTopic{category: category}] {
-		s.block, s.position = block, position
+		s.block, s.position, s.state = block, position, state
+		s.stateSeq, s.spawnRound = stateSeq, spawnRound
 		if s.pending != nil {
 			s.coalesced++
 			q.stats.Coalesced++
@@ -221,5 +294,5 @@ func validSubscription(c ipcCommand) bool {
 	if c.Category == ipcclient.CategoryPayload {
 		return c.Generation > 0 && len(c.RequestID) <= ipcMaxSubscriptionIDBytes && validPayloadChannel(c.Channel)
 	}
-	return c.Category == ipcclient.CategoryBlockChange || c.Category == ipcclient.CategoryMessage || c.Category == ipcclient.CategoryPositionCorrection
+	return c.Category == ipcclient.CategoryBlockChange || c.Category == ipcclient.CategoryMessage || c.Category == ipcclient.CategoryPositionCorrection || c.Category == ipcclient.CategoryState
 }

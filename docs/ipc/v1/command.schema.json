@@ -8,7 +8,7 @@
   "properties": {
     "cmd": {
       "anyOf": [
-        {"enum": ["ping", "negotiate", "capabilities", "spawn", "disconnect", "subscribe", "unsubscribe", "cancel", "quit"]},
+        {"enum": ["ping", "negotiate", "capabilities", "spawn", "disconnect", "subscribe", "unsubscribe", "cancel", "state", "snapshot", "quit"]},
         {"$ref": "#/$defs/actionName"}
       ]
     },
@@ -69,6 +69,10 @@
       "else": {"properties": {"lifecycle_events": {"const": false}}}
     },
     {
+      "if": {"properties": {"cmd": {"enum": ["state", "snapshot"]}}},
+      "then": {"required": ["id"], "properties": {"id": {"$ref": "#/$defs/nonBlank"}}}
+    },
+    {
       "if": {"properties": {"cmd": {"enum": ["subscribe", "unsubscribe"]}}},
       "then": {
         "required": ["id", "request_id", "subscription_id"],
@@ -78,7 +82,7 @@
           "subscription_id": {"$ref": "#/$defs/subscriptionKey"}
         },
         "if": {"properties": {"cmd": {"const": "subscribe"}}},
-        "then": {"required": ["category"], "properties": {"category": {"enum": ["block_change", "message", "payload", "position_correction"]}}},
+        "then": {"required": ["category"], "properties": {"category": {"enum": ["block_change", "message", "payload", "position_correction", "state"]}}},
         "else": {"properties": {"category": {"const": ""}}}
       },
       "else": {"properties": {"category": {"const": ""}, "subscription_id": {"const": ""}}}
@@ -88,7 +92,7 @@
       "then": {"properties": {"cmd": {"const": "subscribe"}, "category": {"const": "message"}}}
     },
     {
-      "if": {"properties": {"cmd": {"enum": ["subscribe", "unsubscribe", "cancel", "wait_message", "register_channel", "unregister_channel", "send_payload"]}}},
+      "if": {"properties": {"cmd": {"enum": ["subscribe", "unsubscribe", "cancel", "wait_message", "register_channel", "unregister_channel", "send_payload", "state", "snapshot"]}}},
       "else": {"properties": {"generation": {"const": 0}}}
     },
     {

@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["event"],
   "properties": {
-    "event": {"enum": ["action", "action_error", "behavior_changed", "capabilities", "connect_failed", "connected", "disconnected", "exiting", "login", "message", "negotiated", "payload", "pong", "protocol_error", "ready", "respawned", "spawned", "subscribed", "telemetry", "unsubscribed"]},
+    "event": {"enum": ["action", "action_error", "behavior_changed", "capabilities", "connect_failed", "connected", "disconnected", "exiting", "login", "message", "negotiated", "payload", "pong", "protocol_error", "ready", "respawned", "spawned", "state", "subscribed", "telemetry", "unsubscribed"]},
     "id": {"$ref": "#/$defs/text"},
     "request_id": {"$ref": "#/$defs/text"},
     "error": {"$ref": "#/$defs/text"},
@@ -41,7 +41,9 @@
     "queue": {"$ref": "#/$defs/queue"},
     "required_action_index": {"type": "integer", "minimum": 0},
     "sequence": {"$ref": "#/$defs/positive"},
-    "spawn_round": {"$ref": "#/$defs/positive"}
+    "spawn_round": {"$ref": "#/$defs/uint64"},
+    "state_sequence": {"$ref": "#/$defs/uint64"},
+    "state": {"$ref": "#/$defs/state"}
   },
   "allOf": [
     {
@@ -85,7 +87,10 @@
         "then": {"properties": {"sequence": {"const": 3}, "spawn_round": {"const": 1}}},
         "else": {"properties": {"sequence": {"minimum": 4}, "spawn_round": {"minimum": 2}}}
       },
-      "else": {"properties": {"spawn_round": false}}
+      "else": {
+        "if": {"properties": {"event": {"enum": ["state", "telemetry"]}}},
+        "else": {"properties": {"spawn_round": false}}
+      }
     },
     {
       "if": {"properties": {"event": {"const": "connect_failed"}}},
@@ -178,6 +183,10 @@
       "then": {"required": ["id"]}
     },
     {
+      "if": {"properties": {"event": {"const": "state"}}},
+      "then": {"required": ["id", "generation", "state"]}
+    },
+    {
       "if": {"properties": {"event": {"enum": ["subscribed", "unsubscribed", "telemetry"]}}},
       "then": {
         "required": ["id", "generation", "subscription_id", "category"],
@@ -186,7 +195,8 @@
           "properties": {"request_id": false},
           "oneOf": [
             {"properties": {"category": {"const": "block_change"}, "position": false}, "required": ["block"]},
-            {"properties": {"category": {"const": "position_correction"}, "block": false}, "required": ["position"]}
+            {"properties": {"category": {"const": "position_correction"}, "block": false}, "required": ["position"]},
+            {"properties": {"category": {"const": "state"}, "block": false, "position": false}, "required": ["state"]}
           ]
         },
         "else": {"required": ["request_id"]}
@@ -330,6 +340,24 @@
       "properties": {
         "x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"},
         "yaw": {"type": "number"}, "pitch": {"type": "number"}
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["status", "ready", "state_sequence", "world_sequence", "pose_sequence", "block_sequence", "spawn_round"],
+      "properties": {
+        "status": {"enum": ["not_ready", "respawning", "ready"]},
+        "ready": {"type": "boolean"},
+        "position": {"$ref": "#/$defs/position"},
+        "health": {"type": "number"},
+        "food": {"type": "integer"},
+        "dimension": {"type": "string"},
+        "on_ground": {"type": "boolean"},
+        "state_sequence": {"$ref": "#/$defs/uint64"},
+        "world_sequence": {"$ref": "#/$defs/uint64"},
+        "pose_sequence": {"$ref": "#/$defs/uint64"},
+        "block_sequence": {"$ref": "#/$defs/uint64"},
+        "spawn_round": {"$ref": "#/$defs/uint64"}
       }
     }
   }
