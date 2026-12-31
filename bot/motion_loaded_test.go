@@ -17,7 +17,12 @@ type capturedMotionFrame struct {
 
 func captureMotionStep(t *testing.T, b *Bot, server *session.Conn, reg *schema.Registry, frames <-chan []byte) []capturedMotionFrame {
 	t.Helper()
-	if err := b.motionStep(time.Now()); err != nil {
+	return captureMotionStepAt(t, b, reg, frames, time.Now())
+}
+
+func captureMotionStepAt(t *testing.T, b *Bot, reg *schema.Registry, frames <-chan []byte, now time.Time) []capturedMotionFrame {
+	t.Helper()
+	if err := b.motionStep(now); err != nil {
 		t.Fatalf("motionStep 失败: %v", err)
 	}
 	tickEndID, ok := reg.PacketID("play", "toServer", "tick_end")

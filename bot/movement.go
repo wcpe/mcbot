@@ -2,9 +2,10 @@ package bot
 
 import (
 	"fmt"
-	"github.com/wcpe/mcproto/session"
 	"math"
 	"time"
+
+	"github.com/wcpe/mcproto/session"
 )
 
 // 行为只更新目标。位置积分和发包集中到同一 20Hz 循环，传送也持有同一把锁。
@@ -12,6 +13,15 @@ type movementGoal struct {
 	x, z, speed, radius float64
 	until               time.Time
 	combat              bool
+	wander              bool
+}
+
+// 一次校正依次发送传送确认和绝对位置。如果第一帧发出后本地就关闭队列，
+// 第二帧入队会失败，接收端已看到确认而本地仍缺少最后一次出生通知。
+func (b *Bot) confirmPosition(id int32, p session.PlayerPose) error {
+	b.confirmMu.Lock()
+	defer b.confirmMu.Unlock()
+	return b.conn.ConfirmPosition(id, p)
 }
 
 func (b *Bot) applyCorrection(c session.PositionCorrection) error {
@@ -21,7 +31,7 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 		b.mu.Unlock()
 		return fmt.Errorf("服务器校正位置或视角无效")
 	}
-	if err := b.conn.ConfirmPosition(c.ID, p); err != nil {
+	if err := b.confirmPosition(c.ID, p); err != nil {
 		b.mu.Unlock()
 		return err
 	}
@@ -31,8 +41,13 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 	b.goal = movementGoal{}
 	b.lastSent = p
 	b.onGround, b.lastGround, b.lastCollision = false, false, false
+	b.jumpQueued = false
 	b.pursuitUntil.Store(0)
 	b.sincePosition = 0
+	b.missingFootingTicks = 0
+	b.awaitingSpawnGround = !b.motionReady && b.World != nil && p.DY == 0
+	b.wanderClock = wanderClock{}
+	b.waitingForProgress.Store(false)
 	b.poseSeq++
 	spawnRound := int64(0)
 	if !b.motionReady {
@@ -68,6 +83,15 @@ func finitePose(p session.PlayerPose) bool {
 
 // WalkToward 设置短期目标。调用方按决策频率续期，失联或切换行为后不会无限前行。
 func (b *Bot) WalkToward(x, z, radius float64, sprint bool) {
+	b.walkToward(x, z, radius, sprint, false)
+}
+
+// WanderToward 选择漫游步伐。随机目标没有到达义务，可以绕开断崖。
+func (b *Bot) WanderToward(x, z, radius float64, sprint bool) {
+	b.walkToward(x, z, radius, sprint, true)
+}
+
+func (b *Bot) walkToward(x, z, radius float64, sprint, wander bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.canWalkLocked() || math.Abs(x) > 3.2e7 || math.Abs(z) > 3.2e7 || math.IsNaN(x+z+radius) {
@@ -77,7 +101,7 @@ func (b *Bot) WalkToward(x, z, radius float64, sprint bool) {
 	if sprint {
 		speed = 0.28
 	}
-	b.goal = movementGoal{x: x, z: z, radius: math.Max(0, radius), speed: speed, until: time.Now().Add(300 * time.Millisecond)}
+	b.goal = movementGoal{x: x, z: z, radius: math.Max(0, radius), wander: wander, speed: speed, until: time.Now().Add(300 * time.Millisecond)}
 }
 
 func (b *Bot) canWalkLocked() bool {
@@ -178,7 +202,7 @@ func (b *Bot) motionStep(now time.Time) error {
 	if alive {
 		g := b.goal
 		stepX, stepZ := 0.0, 0.0
-		if g.speed > 0 && now.Before(g.until) {
+		if g.speed > 0 && now.Before(g.until) && (!g.wander || b.canWanderLocked(now)) {
 			dx, dz := g.x-b.x, g.z-b.z
 			d := math.Hypot(dx, dz)
 			if d > g.radius+1e-5 {
@@ -205,30 +229,11 @@ func (b *Bot) motionStep(now time.Time) error {
 			}
 			b.sprinting = sprint
 		}
-		nx, nz := b.x+stepX+b.vx, b.z+stepZ+b.vz
-		if nx != b.x || nz != b.z {
-			rx, rz := b.collideLocked(nx, nz)
-			collision = rx != nx || rz != nz
-			if collision && b.onGround && inputs&1 != 0 && b.World != nil {
-				if h, ok := b.World.support(nx, nz); ok && h-b.y <= 1.25 {
-					b.vy = 0.42
-					b.onGround = false
-					jump = true
-				}
-			}
-			if rx != nx {
-				b.vx = 0
-			}
-			if rz != nz {
-				b.vz = 0
-			}
-			b.x, b.z = rx, rz
-		}
-		if b.World != nil {
-			b.physicsTickLocked()
-			if b.physTickCount%100 == 0 {
-				b.World.EvictBeyond(int32(floorF(b.x))>>4, int32(floorF(b.z))>>4)
-			}
+		var autoJump bool
+		collision, autoJump = b.advanceMotion(stepX, stepZ, inputs&1 != 0)
+		jump = jump || autoJump
+		if b.World != nil && b.physTickCount%100 == 0 {
+			b.World.EvictBeyond(int32(floorF(b.x))>>4, int32(floorF(b.z))>>4)
 		}
 		drag := 0.91
 		if b.onGround {
@@ -297,16 +302,57 @@ func (b *Bot) physicsTick() {
 }
 
 func (b *Bot) physicsTickLocked() {
-	ground, ok := b.World.support(b.x, b.z)
-	if !ok {
-		// 尚未收到落脚区块时保持最近的服务器坐标。
-		b.vy = 0
+	b.World.mu.RLock()
+	defer b.World.mu.RUnlock()
+	b.integrateVerticalLocked()
+}
+
+func (b *Bot) integrateVerticalLocked() {
+	f := b.World.footingLocked(b.x, b.z, b.y, true)
+	ground := f.floor
+	if !f.known {
+		b.onGround = false
+		// 传送和重生时允许区块稍后到达。持续缺块时不能永久冻结在空中，
+		// 也不能在未知净空内继续上冲。小步下落，落地仍以碰撞数据或服务端校正为准。
+		graceTicks := uint8(4)
+		// 出生或重生的首个位置通常先于落脚区段到达。没有初速度时多等几拍，
+		// 避免在真实地面尚未到达时先走到地板下面。已知下落不走此分支。
+		if b.awaitingSpawnGround && b.vy == 0 {
+			graceTicks = 20
+		}
+		if b.missingFootingTicks < graceTicks {
+			b.missingFootingTicks++
+			return
+		}
+		b.awaitingSpawnGround = false
+		b.vy = math.Max(-.1, (math.Min(0, b.vy)-.08)*.98)
+		b.y += b.vy
 		return
 	}
-	if ground > b.y+1.25 {
-		// 高度表只有最上层，洞穴和挑檐中的玩家不能被抬到屋顶。
-		b.vy = 0
+	b.missingFootingTicks = 0
+	b.awaitingSpawnGround = false
+	// 流体不是固体落脚点。保持有限浮升，不能因校正到水下直接抬到水面。
+	if f.wet && b.vy <= .12 && b.y <= ground+.06 {
+		b.onGround = false
+		// 消除水面收敛时的微小上升速度，避免上岸时仍按上升途中处理。
+		if math.Abs(ground-b.y) < 1e-5 {
+			b.y, b.vy = ground, 0
+			return
+		}
+		b.vy = math.Max(-.12, math.Min(.12, (ground-b.y)*.3))
+		if b.vy > 0 {
+			b.vy = b.World.sweepLocked(playerBounds(b.x, b.y, b.z), travelY, b.vy)
+		}
+		b.y += b.vy
 		return
+	}
+	if b.vy > 0 {
+		rise := b.World.sweepLocked(playerBounds(b.x, b.y, b.z), travelY, b.vy)
+		if rise < b.vy-collisionEpsilon {
+			b.y += rise
+			b.vy, b.onGround = -.08*.98, false
+			return
+		}
 	}
 	if b.vy <= 0 && b.y <= ground+1e-6 {
 		b.y, b.vy, b.onGround = ground, 0, true
@@ -314,7 +360,11 @@ func (b *Bot) physicsTickLocked() {
 	}
 	// 原版先用本拍速度移动，随后施加重力和阻力，第一拍跳跃高度为 0.42。
 	b.y += b.vy
-	if b.y <= ground && b.vy <= 0 {
+	if f.wet && b.y < ground && b.vy < 0 {
+		b.y, b.vy, b.onGround = ground, 0, false
+		return
+	}
+	if !f.wet && b.y <= ground && b.vy <= 0 {
 		b.y, b.vy, b.onGround = ground, 0, true
 		return
 	}

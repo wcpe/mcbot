@@ -31,11 +31,13 @@ type Bot struct {
 	// 每 bot 各自装载 schema 是纯浪费（200 bot × 177KB JSON 解析实测）。
 	SharedReg *version.Registry
 
-	conn     *session.VersionedConn
-	reg      *schema.Registry
-	mu       sync.Mutex
-	x, y, z  float64
-	yaw, pit float32
+	conn *session.VersionedConn
+	reg  *schema.Registry
+	mu   sync.Mutex
+	// 本地主动关闭与位置确认串行。只在两帧入队期间持有，不让 Close 等待世界读取或用户回调。
+	confirmMu sync.Mutex
+	x, y, z   float64
+	yaw, pit  float32
 	// onGround 站立标记。默认须为 true（Connect 初始化）：压测 bot 常态
 	// 是站立地面；vanilla 语义中悬空（false）使挖掘速度降至 1/5 并影响
 	// 移动校验——从不置真曾致生存挖掘被服务端反作弊时间窗持续拒绝。
@@ -78,7 +80,7 @@ type Bot struct {
 	Inventory *InventoryTracker
 	// World 地面高度表（nil 则关闭重力模拟——零开销 opt-in）。
 	// 赋值后启用 vanilla 对齐的重力落地物理：20hz 积分垂直速度，
-	// 悬空下落、触面落地、走落边缘自然下坠——服务端 flying 反作弊免疫。
+	// 悬空下落、触面落地，走落边缘时继续模拟下坠。
 	World *WorldStore
 	// vy 垂直速度（格/tick）。vanilla 积分：vy=(vy-0.08)*0.98，
 	// 终端速度 -3.92。传送时清零。
@@ -94,11 +96,17 @@ type Bot struct {
 	healthKnown                          bool
 	food                                 int
 	dimension                            string
+	worldSeed                            int64
+	worldSeedKnown, respawnPending       bool
 	worldSeq                             uint64
 	blockSeq                             uint64
 	windowState                          int32
 	waitingLoad                          bool
 	physTickCount                        int
+	missingFootingTicks                  uint8
+	awaitingSpawnGround                  bool
+	wanderClock                          wanderClock
+	waitingForProgress                   atomic.Bool
 
 	payloads       *payloadHub
 	payloadsMu     sync.RWMutex
@@ -294,6 +302,9 @@ func (b *Bot) Run() (runErr error) {
 			if err != nil {
 				return err
 			}
+			if b.waitingForProgress.Load() && name != "update_time" {
+				b.resumeOnWorldActivity(name)
+			}
 			if consumed {
 				continue
 			}
@@ -331,12 +342,12 @@ func (b *Bot) Run() (runErr error) {
 					b.Entities.UpdatePlayers(entries)
 				}
 			}
-			// 高度表采集：map_chunk/unload_chunk 旁路解码。只读前缀
-			// （x,z,heightmaps），chunk 体数据不触碰——成本可忽略。
+			// 先在锁外读取高度与碰撞数据，再一次性替换区块。
 			if b.World != nil {
 				if name == "map_chunk" {
-					if cx, cz, hm, err := ParseChunkHeightmap(stripPacketID(p), b.Protocol); err == nil {
-						b.World.SetChunk(cx, cz, hm)
+					body := stripPacketID(p)
+					if cx, cz, hm, err := ParseChunkHeightmap(body, b.Protocol); err == nil {
+						b.World.setTerrain(cx, cz, hm, chunkTerrain(body, b.Protocol))
 					}
 				} else if name == "unload_chunk" {
 					b.unloadChunk(stripPacketID(p))
@@ -349,9 +360,6 @@ func (b *Bot) Run() (runErr error) {
 			}
 			// 实体追踪：未消费的实体系包解码入表。
 			// 解析失败静默跳过——追踪是旁路感知，不得反噬主消费循环。
-			if name == "respawn" {
-				b.resetWorld()
-			}
 			if b.Entities != nil && isEntityPacket(name) {
 				body := stripPacketID(p)
 				// 类型化快道优先：命中即零分配静态解码消费；
@@ -388,7 +396,7 @@ func (b *Bot) Run() (runErr error) {
 				b.mu.Unlock()
 			}
 			switch name {
-			case "login", "respawn", "update_health", "window_items", "set_slot":
+			case "login", "respawn", "update_health", "window_items", "set_slot", "explosion", "update_time":
 				b.observeState(name, stripPacketID(p))
 			}
 		}
@@ -453,6 +461,8 @@ func (b *Bot) canJumpLocked() bool {
 // Close 关闭连接。
 func (b *Bot) Close() {
 	if b.conn != nil {
+		b.confirmMu.Lock()
+		defer b.confirmMu.Unlock()
 		b.conn.Close()
 	}
 }

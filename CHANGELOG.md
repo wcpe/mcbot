@@ -2,6 +2,9 @@
 
 ## Unreleased（未发布）
 
+- 修复跨区块和重生时的悬空、树下折返、斜穿墙角与击退穿墙。识别 Paper 区段补零和流体计数，根据方块实际碰撞面计算落脚与净空。漫游遇到悬崖、低顶或长时间停顿时会调整步伐，保留手动行走和击退。
+- 本地主动断开时等待位置确认与回报依次入队，避免丢失最后一次重生通知。
+
 - 将 mcproto 从 v0.14.0 升至 [v0.15.0](docs/development/dependency-upgrades.md#兼容矩阵)。插件消息按连接阶段校验，重配置后旧发送函数失效。NeoForge 配置应答发送失败时终止当前连接并保留错误原因。普通 IPC v1 与 Worker 0.2.0 保持兼容，消费验收按目标版本核对升级及回退依赖。
 - 普通 IPC v1 支持[二进制插件消息](docs/ipc/payloads.md)。按连接管理频道声明、订阅与取消，区分上行入队和独立下行事件。公开双向容量、丢弃计数、Schema 及 Go 和 Node.js 共用的跨版本样例。
 - 普通 IPC v1 增加[消息订阅与等待](docs/ipc/messages.md)。聊天、系统消息和动作栏按 Bot 和代次隔离，支持选择原始组件、有界历史回看、超时及取消。Go SDK 提供 `Bot.OnMessage` 回调。为读取多版本文本组件，mcproto 从 v0.13.0 升至[v0.14.0](docs/development/dependency-upgrades.md#兼容矩阵)，Worker 协议仍为 0.2.0。

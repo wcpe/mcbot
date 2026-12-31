@@ -1,0 +1,5 @@
+方块高度和碰撞盒由 PrismarineJS/minecraft-data 的 PC 方块状态及碰撞数据生成。
+上游项目 https://github.com/PrismarineJS/minecraft-data
+数据来自 minecraft-data 3.117.0 分发包，采用 MIT 许可证。
+许可声明见 https://github.com/PrismarineJS/minecraft-data#license
+生成时运行 node bot/internal/terrain/generate.cjs <minecraft-data 目录>。追加 --check 可核对生成结果。
