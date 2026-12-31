@@ -70,6 +70,8 @@ type Bot struct {
 	OnBlockChange func(x, y, z int32, state int64)
 	// OnPositionCorrection 在服务端校正已确认后同步接收解析相对坐标后的姿态，回调不得阻塞收包。
 	OnPositionCorrection func(session.PlayerPose)
+	// OnStateChange 在服务端权威状态发生变化后同步通知，回调不得阻塞收包。
+	OnStateChange func(State)
 	// Entities 实体追踪表（nil 则不追踪——零开销 opt-in）。
 	// 用方创建 NewEntityTracker 赋值后，消费循环自动维护。
 	Entities *EntityTracker
@@ -86,6 +88,7 @@ type Bot struct {
 	goal                                 movementGoal
 	motionReady                          bool
 	poseSeq                              uint64
+	stateSeq                             uint64
 	lastSent                             session.PlayerPose
 	lastGround, lastCollision, sprinting bool
 	input                                byte
@@ -93,7 +96,9 @@ type Bot struct {
 	sincePosition                        int
 	healthKnown                          bool
 	food                                 int
+	foodKnown                            bool
 	dimension                            string
+	dimensionKnown                       bool
 	worldSeq                             uint64
 	blockSeq                             uint64
 	windowState                          int32

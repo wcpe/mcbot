@@ -11,6 +11,8 @@ const (
 	CategoryBlockChange = "block_change"
 	// CategoryPositionCorrection 订阅已完成确认的服务端位置校正。
 	CategoryPositionCorrection = "position_correction"
+	// CategoryState 订阅服务端权威玩家状态变化。
+	CategoryState = "state"
 )
 
 // EventStream 描述当前程序允许订阅的遥测及有界输出的容量。
@@ -73,4 +75,21 @@ type PositionCorrection struct {
 	Z     float64 `json:"z"`
 	Yaw   float32 `json:"yaw"`
 	Pitch float32 `json:"pitch"`
+}
+
+// StateSnapshot 是一个连接代次和世界轮次内的权威玩家状态。
+// 可选字段为 nil 时表示服务端尚未提供该字段，不能按零值解释。
+type StateSnapshot struct {
+	Status        string              `json:"status"`
+	Ready         bool                `json:"ready"`
+	Position      *PositionCorrection `json:"position,omitempty"`
+	Health        *float32            `json:"health,omitempty"`
+	Food          *int                `json:"food,omitempty"`
+	Dimension     *string             `json:"dimension,omitempty"`
+	OnGround      *bool               `json:"on_ground,omitempty"`
+	StateSequence uint64              `json:"state_sequence"`
+	WorldSequence uint64              `json:"world_sequence"`
+	PoseSequence  uint64              `json:"pose_sequence"`
+	BlockSequence uint64              `json:"block_sequence"`
+	SpawnRound    uint64              `json:"spawn_round"`
 }

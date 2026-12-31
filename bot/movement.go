@@ -34,6 +34,7 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 	b.pursuitUntil.Store(0)
 	b.sincePosition = 0
 	b.poseSeq++
+	b.stateSeq++
 	spawnRound := int64(0)
 	if !b.motionReady {
 		b.worldSeq++
@@ -46,6 +47,9 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 	b.mu.Unlock()
 	if b.OnPositionCorrection != nil {
 		b.OnPositionCorrection(p)
+	}
+	if b.OnStateChange != nil {
+		b.OnStateChange(b.State())
 	}
 	b.announceSync.Do(func() {
 		close(b.spawnCh)

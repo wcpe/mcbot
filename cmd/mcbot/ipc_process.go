@@ -211,6 +211,8 @@ func (p *processControl) runIPC() int {
 		switch c.Cmd {
 		case "subscribe", "unsubscribe":
 			p.subscription(c, x)
+		case ipcStateCommand, ipcSnapshotCommand:
+			p.emit(p.stateSnapshot(c, x))
 		case "capabilities":
 			p.emit(session.capabilities(c, x))
 		case "spawn":
@@ -303,6 +305,7 @@ func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, seri
 		}
 		b.OnBlockChange = inst.blockChanged
 		b.OnPositionCorrection = inst.corrected
+		b.OnStateChange = inst.stateChanged
 		b.OnMessage = inst.receivedMessage
 		b.OnPayload = inst.receivedPayload
 		b.WantMessageComponent = inst.observers.rawMessages.Load

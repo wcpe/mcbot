@@ -153,6 +153,27 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 
 未注册或所选协议缺包返回 `ACTION_UNSUPPORTED`，指定的 Bot 未连接返回 `ACTION_NOT_CONNECTED`，连接暂未满足动作条件返回 `ACTION_NOT_READY`。预检不会执行动作。实际提交已注册的异步动作时仍会收到 `accepted` 和一个终态，期间状态变化可能导致执行失败。
 
+### 状态快照与权威变化
+
+协商 v1 后，`state` 查询当前连接的权威状态。`snapshot` 是同一语义的兼容别名。两者都要求 `id`，可带当前 `generation`。连接已经建立但尚未收到服务端有效位置时，仍会返回 `state` 事件，状态为 `not_ready`。
+
+```jsonl
+{"cmd":"state","id":"b1","request_id":"state-1","generation":1}
+{"event":"state","id":"b1","request_id":"state-1","generation":1,"state":{"status":"not_ready","ready":false,"state_sequence":1,"world_sequence":0,"pose_sequence":0,"block_sequence":0,"spawn_round":0,"dimension":"minecraft:overworld"},"state_sequence":1,"spawn_round":0}
+```
+
+`state` 对象中的 `position`、`health`、`food`、`dimension` 和 `on_ground` 在服务端尚未提供时会省略。省略字段代表未知，不能按零值解释。`status` 依次使用 `not_ready`、`ready` 和重生等待期间的 `respawning`。`state_sequence` 在当前连接代次内单调递增，`world_sequence` 表示已确认的世界轮次，`pose_sequence` 只在收到服务端位置校正后递增。
+
+也可以订阅 `state` 类别，得到同一快照结构的有界、可合并变化事件。
+
+```jsonl
+{"cmd":"subscribe","id":"b1","generation":1,"request_id":"state-sub","subscription_id":"state","category":"state"}
+{"event":"subscribed","id":"b1","generation":1,"request_id":"state-sub","subscription_id":"state","category":"state"}
+{"event":"telemetry","id":"b1","generation":1,"subscription_id":"state","category":"state","state":{"status":"ready","ready":true,"position":{"x":2.5,"y":65,"z":-3,"yaw":0,"pitch":0},"state_sequence":2,"world_sequence":1,"pose_sequence":1,"block_sequence":0,"spawn_round":1},"state_sequence":2,"spawn_round":1}
+```
+
+已有 `position_correction` 订阅继续可用。它只报告服务端确认的位置校正，不报告本地运动推算，并额外带上对应的 `state_sequence` 和 `spawn_round`。普通重生开始时，尚未确认的新轮次快照使用 `status: "respawning"` 和 `spawn_round: 0`。旧轮次仍在待发送队列中的位置样本会被移除。状态订阅和位置订阅都按每份订阅保留一个待发送样本，慢消费端不会阻塞收包循环。
+
 未协商、将 `required_actions` 用于其他命令、游戏协议无法加载或与连接不符时，返回 `protocol_error`，对应 `ipc_negotiation_required`、`ipc_invalid_field`、`game_protocol_unsupported` 或 `game_protocol_mismatch`。动作字段和参数范围见[动作执行语义](action-contract.md)。
 
 ### 探测与连接
