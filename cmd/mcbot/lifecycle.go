@@ -102,6 +102,11 @@ func (rt *jmRuntime) account(i *jmBotInstance, next string) {
 		rt.activeBots.Add(1)
 	}
 	i.countedAs = next
+	// 调用方持有 rt.mu，只发非阻塞通知。普通 JSON 通道不启用提前上报。
+	select {
+	case rt.capacityChanged <- struct{}{}:
+	default:
+	}
 }
 
 func (rt *jmRuntime) createBots(cfgs []jmBotConfig) []jmItemResult {

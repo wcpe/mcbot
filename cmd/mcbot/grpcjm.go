@@ -319,6 +319,7 @@ func (p *processControl) runJMGRPC(workerEpochGen int, socketPath string) int {
 	defer lis.Close()
 	sink := newGRPCSink()
 	rt := newJMRuntime(workerEpochGen, sink)
+	rt.capacityChanged = make(chan struct{}, 1)
 	sink.rt = rt
 	stop := make(chan struct{})
 	defer rt.shutdown()
