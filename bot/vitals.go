@@ -40,7 +40,16 @@ func (b *Bot) Health() float32 {
 
 // Respawn 死亡重生请求——服务端在玩家死亡后等待 client_command 才重生。
 func (b *Bot) Respawn() error {
-	return b.conn.Respawn()
+	b.mu.Lock()
+	b.respawnPending = b.healthKnown && b.health <= 0
+	b.mu.Unlock()
+	if err := b.conn.Respawn(); err != nil {
+		b.mu.Lock()
+		b.respawnPending = false
+		b.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 // AttackNearest 选择最近的活体，追击与近战均由同一移动循环纵向积分。

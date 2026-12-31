@@ -332,6 +332,30 @@ func pause(ctx context.Context, b *bot.Bot, d time.Duration) error {
 	}
 }
 
+// 以一个时间窗内的净位移判断受阻，避免墙角小幅左右摆动一直刷新进度。
+// 休息、死亡和切换世界时丢弃旧锚点，不把主动静止当作卡住。
+type wanderProgress struct {
+	since time.Time
+	x, z  float64
+	world uint64
+}
+
+func (w *wanderProgress) stalled(now time.Time, s bot.State, moving bool) bool {
+	if !moving {
+		w.since = time.Time{}
+		return false
+	}
+	if w.since.IsZero() || w.world != s.WorldSeq || math.Hypot(s.X-w.x, s.Z-w.z) >= .8 {
+		*w = wanderProgress{since: now, x: s.X, z: s.Z, world: s.WorldSeq}
+		return false
+	}
+	if now.Sub(w.since) < time.Second {
+		return false
+	}
+	w.since = now
+	return true
+}
+
 func runBehavior(ctx context.Context, b *bot.Bot, p behaviorPlan, events behaviorEventSink, report func(error)) error {
 	defer b.StopMoving()
 	if p.config.StartDelayMs > 0 {
@@ -385,6 +409,7 @@ func runBehavior(ctx context.Context, b *bot.Bot, p behaviorPlan, events behavio
 	var nextGoal, nextOp, nextRespawn time.Time
 	var goal point
 	var sprint, rest bool
+	var progress wanderProgress
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -399,6 +424,7 @@ func runBehavior(ctx context.Context, b *bot.Bot, p behaviorPlan, events behavio
 			}
 			s := b.State()
 			if s.HealthKnown && s.Health <= 0 {
+				progress = wanderProgress{}
 				if p.noRespawn {
 					continue
 				}
@@ -499,18 +525,35 @@ func runBehavior(ctx context.Context, b *bot.Bot, p behaviorPlan, events behavio
 				}
 				nextOp = now.Add(max(interval, 500*time.Millisecond))
 			}
-			if now.After(nextGoal) || initial.PoseSeq != s.PoseSeq {
+			free := p.name == "wander" && !p.stationary
+			stuck := free && progress.stalled(now, s, !rest)
+			arrived := free && !rest && math.Hypot(s.X-goal.X, s.Z-goal.Z) < .36
+			if now.After(nextGoal) || initial.PoseSeq != s.PoseSeq || stuck || arrived {
 				initial = s
-				rest = rng.Float64() < 0.2
+				rest = !stuck && rng.Float64() < 0.2
 				sprint = rng.Float64() < 0.3
 				angle := rng.Float64() * 2 * math.Pi
-				if p.config.Spread {
+				if p.config.Spread && !stuck {
 					angle = float64(seed%100003)*2.399963 + (rng.Float64()-.5)*1.4
 				}
-				goal = point{s.X + math.Sin(angle)*12, s.Y, s.Z + math.Cos(angle)*12}
+				if free && !rest {
+					x, z := b.WanderTarget(angle)
+					goal = point{x, s.Y, z}
+					if math.Hypot(s.X-x, s.Z-z) < .36 {
+						rest = true
+					}
+				} else {
+					goal = point{s.X + math.Sin(angle)*12, s.Y, s.Z + math.Cos(angle)*12}
+				}
 				nextGoal = now.Add(time.Duration(800+rng.Intn(2200)) * time.Millisecond)
 			}
-			if !rest && !p.stationary {
+			if p.name == "wander" {
+				if rest || p.stationary {
+					b.StopMoving()
+				} else {
+					b.WanderToward(goal.X, goal.Z, .35, sprint)
+				}
+			} else if !rest && !p.stationary {
 				b.WalkToward(goal.X, goal.Z, .35, sprint)
 			}
 		}

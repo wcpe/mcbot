@@ -2,6 +2,9 @@ package bot
 
 import (
 	"encoding/binary"
+	"time"
+
+	"github.com/wcpe/mcbot/bot/internal/terrain"
 	"github.com/wcpe/mcproto/session"
 )
 
@@ -42,6 +45,10 @@ func (b *Bot) State() State {
 }
 
 func (b *Bot) observeState(name string, body []byte) {
+	if name == "explosion" {
+		b.observeTerrainExplosion(body)
+		return
+	}
 	if name == "window_items" || name == "set_slot" {
 		// 物品组件可能很大，只读窗口号和状态号前缀即可确认最近一次同步版本。
 		if len(body) < 2 {
@@ -69,20 +76,39 @@ func (b *Bot) observeState(name string, body []byte) {
 	}
 	m, ok, _ := b.conn.DecodeClientbound(name, body)
 	if !ok || m == nil {
+		if name == "respawn" {
+			b.resetWorld()
+			if b.OnStateChange != nil {
+				b.OnStateChange(b.State())
+			}
+		}
 		return
 	}
 	b.mu.Lock()
 	changed := false
 	switch name {
+	case "update_time":
+		if age, ok := intOf(m["age"]); ok {
+			b.wanderClock.observe(age, time.Now())
+			b.waitingForProgress.Store(false)
+		}
 	case "login", "respawn":
 		if id, ok := intOf(m["entityId"]); ok {
 			b.ownEntityID.Store(int32(id))
 		}
 		world, _ := m["worldName"].(string)
+		seed, known := intOf(m["hashedSeed"])
 		if info, ok := m["worldState"].(map[string]any); ok {
 			world, _ = info["name"].(string)
+			seed, known = intOf(info["hashedSeed"])
+		}
+		if name == "respawn" {
+			// 同世界死亡重生不保证重发仍在视距内的区块。转服、重配或身份不明时绝不沿用。
+			keep := b.respawnPending && b.healthKnown && b.health <= 0 && world != "" && world == b.dimension && known && b.worldSeedKnown && seed == b.worldSeed
+			b.resetWorldLocked(keep)
 		}
 		b.dimension = world
+		b.worldSeed, b.worldSeedKnown = seed, known
 		b.dimensionKnown = world != ""
 		b.waitingLoad = b.Protocol >= 769
 		b.stateSeq++
@@ -91,6 +117,9 @@ func (b *Bot) observeState(name string, body []byte) {
 		if hp, ok := floatOf(m["health"]); ok {
 			b.health = hp
 			b.healthKnown = true
+			if hp > 0 {
+				b.respawnPending = false
+			}
 			changed = true
 		}
 		if n, ok := intOf(m["food"]); ok {
@@ -118,7 +147,19 @@ func (b *Bot) observeState(name string, body []byte) {
 
 func (b *Bot) resetWorld() {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.resetWorldLocked(false)
+}
+
+func (b *Bot) resetWorldLocked(keepTerrain bool) {
+	b.wanderClock = wanderClock{}
+	b.waitingForProgress.Store(false)
+	b.worldSeedKnown, b.respawnPending = false, false
+	b.dimension, b.dimensionKnown = "", false
 	b.motionReady = false
+	b.missingFootingTicks = 0
+	b.awaitingSpawnGround = false
+	b.jumpQueued, b.onGround = false, false
 	b.goal = movementGoal{}
 	b.vx, b.vy, b.vz = 0, 0, 0
 	b.windowID, b.windowState = 0, 0
@@ -131,21 +172,53 @@ func (b *Bot) resetWorld() {
 	if b.Entities != nil {
 		b.Entities.Reset()
 	}
-	if b.World != nil {
+	if b.World != nil && !keepTerrain {
 		b.World.reset()
 	}
-	b.mu.Unlock()
+}
+
+type terrainUpdate struct {
+	x, y, z int32
+	state   int64
 }
 
 func (b *Bot) blockChanged(x, y, z int32, state int64) {
-	if b.World != nil {
-		b.World.blockChange(x, y, z, state != 0)
-	}
+	b.applyTerrainUpdates([]terrainUpdate{{x, y, z, state}}, 0, 0, 0)
+}
+
+// 同一服务端事件中地形和速度必须一起生效。锁顺序始终是 Bot → World，用户回调在锁外。
+func (b *Bot) applyTerrainUpdates(updates []terrainUpdate, dx, dy, dz float64) {
 	b.mu.Lock()
-	b.blockSeq++
+	if w := b.World; w != nil && len(updates) > 0 {
+		table := terrain.Heights(b.Protocol)
+		w.mu.Lock()
+		for _, v := range updates {
+			shape := uint16(16)
+			if v.state == 0 {
+				shape = 0
+			} else if v.state > 0 && v.state < int64(len(table)) {
+				shape = table[v.state]
+			}
+			w.changeLocked(v.x, v.y, v.z, shape)
+		}
+		w.mu.Unlock()
+	}
+	b.blockSeq += uint64(len(updates))
+	// 爆炸提供冲量，需要与已有速度相加。普通方块更新不改动速度或落地位。
+	if (dx != 0 || dy != 0 || dz != 0) && b.motionReady && (!b.healthKnown || b.health > 0) {
+		b.vx += dx
+		b.vy += dy
+		b.vz += dz
+		if b.vy > 0 {
+			b.onGround = false
+		}
+	}
+	cb := b.OnBlockChange
 	b.mu.Unlock()
-	if b.OnBlockChange != nil {
-		b.OnBlockChange(x, y, z, state)
+	if cb != nil {
+		for _, v := range updates {
+			cb(v.x, v.y, v.z, v.state)
+		}
 	}
 }
 
@@ -192,14 +265,16 @@ func (b *Bot) multiBlockChange(body []byte) {
 		return
 	}
 	rest := body[8+n:]
+	updates := make([]terrainUpdate, 0, count)
 	for i := 0; i < count; i++ {
 		v, n := readVarintBytes(rest)
 		if n == 0 {
 			return
 		}
 		rest = rest[n:]
-		b.blockChanged(x+int32(v>>8&15), y+int32(v&15), z+int32(v>>4&15), int64(v>>12))
+		updates = append(updates, terrainUpdate{x + int32(v>>8&15), y + int32(v&15), z + int32(v>>4&15), int64(v >> 12)})
 	}
+	b.applyTerrainUpdates(updates, 0, 0, 0)
 }
 
 func (b *Bot) applyVelocity(body []byte) {

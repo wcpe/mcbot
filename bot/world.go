@@ -1,28 +1,30 @@
-// Package bot 世界模型：heightmap 地面高度表与 vanilla 对齐的重力落地模拟。
-// 背景：服务端反作弊对悬空不下落的玩家按 flying 踢出——无重力模拟的
-// 压测 bot 一旦走出地面边缘或被传送到空中即必死。这里不做完整方块世界
-// （成本与内存都不可承受），只解码 chunk 包的 MOTION_BLOCKING heightmap：
-// 每列最高可站立面，重力积分到该面即落地。对方块精度误差（地毯/台阶/雪）
-// 按压测机器人用途可接受。
+// Package bot 保存地面高度和用于落脚、净空判断的紧凑碰撞数据。
 package bot
 
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"sync"
 )
 
+// 高度图无法给出原顶层以下的实体分布。支撑消失后标记未知，不能默认下一格也是实心。
+const unknownColumn int16 = math.MinInt16
+
 // WorldStore 地面高度表：chunk 列 → 256 列站立面 y（脚所在高度）。
 type WorldStore struct {
-	mu     sync.RWMutex
-	chunks map[uint64]*[256]int16
+	mu      sync.RWMutex
+	chunks  map[uint64]*[256]int16
+	terrain map[uint64]*terrainChunk
+	// 仅在缺少区段时记录后来新叠加的连续方块，允许撤销放置后回到原先已知地面。
+	additions map[uint64]*[256]uint16
 	// radius 追踪半径（chunk）——只为移动物理服务，远处 chunk 不值得内存。
 	radius int32
 }
 
-// NewWorldStore 创建高度表。半径 5 覆盖游走日常活动范围（11×11 chunk ≈ 28KB）。
+// NewWorldStore 创建高度表。半径 5 覆盖游走日常活动范围。
 func NewWorldStore() *WorldStore {
-	return &WorldStore{chunks: make(map[uint64]*[256]int16), radius: 5}
+	return &WorldStore{chunks: make(map[uint64]*[256]int16), terrain: make(map[uint64]*terrainChunk), radius: 5}
 }
 
 func chunkKey(cx, cz int32) uint64 {
@@ -31,8 +33,19 @@ func chunkKey(cx, cz int32) uint64 {
 
 // SetChunk 录入一个 chunk 的站立面表（256 列，x 内层 z 外层）。
 func (w *WorldStore) SetChunk(cx, cz int32, hm *[256]int16) {
+	w.setTerrain(cx, cz, hm, nil)
+}
+
+func (w *WorldStore) setTerrain(cx, cz int32, hm *[256]int16, grid *terrainChunk) {
 	w.mu.Lock()
-	w.chunks[chunkKey(cx, cz)] = hm
+	k := chunkKey(cx, cz)
+	w.chunks[k] = hm
+	delete(w.additions, k)
+	if grid == nil {
+		delete(w.terrain, k)
+	} else {
+		w.terrain[k] = grid
+	}
 	w.mu.Unlock()
 }
 
@@ -40,6 +53,8 @@ func (w *WorldStore) SetChunk(cx, cz int32, hm *[256]int16) {
 func (w *WorldStore) ForgetChunk(cx, cz int32) {
 	w.mu.Lock()
 	delete(w.chunks, chunkKey(cx, cz))
+	delete(w.terrain, chunkKey(cx, cz))
+	delete(w.additions, chunkKey(cx, cz))
 	w.mu.Unlock()
 }
 
@@ -57,6 +72,8 @@ func (w *WorldStore) EvictBeyond(cx, cz int32) {
 		}
 		if dx > w.radius || dz > w.radius {
 			delete(w.chunks, k)
+			delete(w.additions, k)
+			delete(w.terrain, k)
 		}
 	}
 	w.mu.Unlock()
@@ -74,7 +91,11 @@ func (w *WorldStore) GroundY(x, z float64) (float64, bool) {
 		return 0, false
 	}
 	lx, lz := bx&15, bz&15
-	return float64(hm[lz*16+lx]), true
+	h := hm[lz*16+lx]
+	if h == unknownColumn {
+		return 0, false
+	}
+	return float64(h), true
 }
 
 func floorF(v float64) float64 {
@@ -237,8 +258,9 @@ func parseHeightmapCompound(buf []byte, pos int) ([]int64, error) {
 
 // skipNBTPayload 跳过指定 tag 的有效载荷，返回载荷后位置。
 func skipNBTPayload(buf []byte, pos int, tag byte) (int, error) {
-	fixed := map[byte]int{1: 1, 2: 2, 3: 4, 4: 8, 5: 4, 6: 8}
-	if n, ok := fixed[tag]; ok {
+	fixed := [...]int{0, 1, 2, 4, 8, 4, 8}
+	if tag > 0 && int(tag) < len(fixed) {
+		n := fixed[tag]
 		if pos+n > len(buf) {
 			return 0, fmt.Errorf("nbt 定长载荷越界")
 		}
@@ -348,13 +370,53 @@ func (b *Bot) CollideHorizontal(nx, nz float64) (float64, float64) {
 }
 
 func (b *Bot) collideLocked(nx, nz float64) (float64, float64) {
+	return b.resolveHorizontal(nx, nz, false)
+}
+
+// 保留查询接口对未知列的原有语义。积分器只有在整个目标脚印已知时才采纳移动。
+func (b *Bot) resolveHorizontal(nx, nz float64, moving bool) (float64, float64) {
 	if b.World == nil {
 		return nx, nz
 	}
+	if moving {
+		b.World.mu.RLock()
+		defer b.World.mu.RUnlock()
+	}
+	return b.resolveHorizontalLocked(nx, nz, moving)
+}
+
+func (b *Bot) resolveHorizontalLocked(nx, nz float64, moving bool) (float64, float64) {
 	pass := func(tx, tz float64) bool {
-		h, known := b.World.support(tx, tz)
+		var h float64
+		var known bool
+		if moving {
+			f := b.World.footingLocked(tx, tz, b.y, false)
+			if !f.complete || f.blocked || !f.known {
+				return false
+			}
+			if f.wet && f.floor >= b.y-.6 {
+				return true
+			}
+			if f.floor > b.y && f.floor <= b.y+.6 && !b.onGround && b.World.footingLocked(b.x, b.z, b.y, true).wet {
+				return true
+			}
+			h, known = f.floor, true
+		} else {
+			h, known = b.World.support(tx, tz)
+		}
 		if !known {
 			return true
+		}
+		// 仅随机漫游主动绕开高落差，不截断脚本、击退和已经开始的下落。
+		if moving && b.goal.wander && b.vx == 0 && b.vz == 0 {
+			// 跳跃顶点约在起跳面上方 1.252 格，允许跳回平地或低一级台阶。
+			maxDrop := 1.25
+			if !b.onGround {
+				maxDrop = 2.55
+			}
+			if b.y-h > maxDrop {
+				return false
+			}
 		}
 		// 空中不可借用台阶自动抬升能力。起跳后必须真正越过方块上表面。
 		if !b.onGround {
@@ -388,6 +450,9 @@ func (w *WorldStore) support(x, z float64) (float64, bool) {
 			hm := w.chunks[chunkKey(bx>>4, bz>>4)]
 			if hm != nil {
 				h := hm[(bz&15)*16+(bx&15)]
+				if h == unknownColumn {
+					continue
+				}
 				if !found || h > y {
 					found = true
 					y = h
@@ -402,22 +467,61 @@ func (w *WorldStore) support(x, z float64) (float64, bool) {
 func (w *WorldStore) reset() {
 	w.mu.Lock()
 	clear(w.chunks)
+	clear(w.terrain)
+	clear(w.additions)
 	w.mu.Unlock()
 }
 
-// blockChange 仅更新与已知顶面相邻的方块，避免将空中平台或树冠吸附到脚下。
-func (w *WorldStore) blockChange(x, y, z int32, solid bool) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	hm := w.chunks[chunkKey(x>>4, z>>4)]
+// changeLocked 由世界写锁保护。同一列的多格移除没有顺序保证。
+func (w *WorldStore) changeLocked(x, y, z int32, shape uint16) {
+	key := chunkKey(x>>4, z>>4)
+	hm := w.chunks[key]
 	if hm == nil {
 		return
 	}
 	i := (z&15)*16 + (x & 15)
-	if solid && y == int32(hm[i]) {
+	if c := w.terrain[key]; c != nil {
+		c.change(x, y, z, shape)
+		if y+2 >= int32(hm[i]) {
+			top, _ := c.ground(int(i), float64(c.bottom+len(c.layers)*16+2))
+			if math.IsInf(top, -1) {
+				hm[i] = int16(c.bottom)
+			} else {
+				hm[i] = int16(math.Ceil(top))
+			}
+		}
+		return
+	}
+	if hm[i] == unknownColumn {
+		return
+	}
+	if shape != 0 && y == int32(hm[i]) {
+		if w.additions == nil {
+			w.additions = make(map[uint64]*[256]uint16)
+		}
+		if w.additions[key] == nil {
+			w.additions[key] = &[256]uint16{}
+		}
+		w.additions[key][i]++
 		hm[i]++
+		return
 	}
-	if !solid && y+1 == int32(hm[i]) {
+	if shape != 0 || y >= int32(hm[i]) {
+		return
+	}
+	// 只保留顶层以下已确认连续的支撑。若先抽掉中间一层，后来不能再把它当作地面。
+	depth := w.additions[key]
+	gap := int32(hm[i]) - y - 1
+	if gap > 0 {
+		if depth != nil && int32(depth[i]) >= gap {
+			depth[i] = uint16(gap - 1)
+		}
+		return
+	}
+	if depth != nil && depth[i] > 0 {
+		depth[i]--
 		hm[i]--
+		return
 	}
+	hm[i] = unknownColumn
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -67,4 +68,82 @@ func TestCapacityStopAccounting(t *testing.T) {
 	if !res[0].Accepted {
 		t.Fatal("停止释放后应能再入")
 	}
+}
+
+type capacityPulseSink struct {
+	capTestSink
+	counts chan [2]int64
+}
+
+func (s capacityPulseSink) Heartbeat(active, connecting int64, _ uint64, _ int64) {
+	s.counts <- [2]int64{active, connecting}
+}
+
+func TestJMCapacityChangesReachWorkerWithoutPeriodicWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ch := make(chan [2]int64, 50)
+		rt := newJMRuntime(1, capacityPulseSink{counts: ch})
+		defer rt.shutdown()
+		rt.capacityChanged = make(chan struct{}, 1)
+		stop := make(chan struct{})
+		defer close(stop)
+		go rt.heartbeatLoop(stop)
+		synctest.Wait()
+		bots := make([]jmBotInstance, 24)
+		change := func(start, end int, status string) {
+			rt.mu.Lock()
+			for i := start; i < end; i++ {
+				rt.account(&bots[i], status)
+			}
+			rt.mu.Unlock()
+			synctest.Wait()
+		}
+		expect := func(delay time.Duration, a, c int64) {
+			time.Sleep(delay)
+			synctest.Wait()
+			if len(ch) != 1 {
+				t.Fatalf("容量变更未合并成单个通知，收到 %d 条", len(ch))
+			}
+			if got := <-ch; got != [2]int64{a, c} {
+				t.Fatalf("收到 %v，期望在线 %d、连接中 %d", got, a, c)
+			}
+		}
+		change(0, 24, "connecting")
+		expect(100*time.Millisecond, 0, 24)
+		change(0, 23, "active")
+		expect(100*time.Millisecond, 23, 1)
+		change(23, 24, "active")
+		expect(100*time.Millisecond, 24, 0)
+		change(0, 1, "")
+		expect(100*time.Millisecond, 23, 0)
+		change(0, 24, "")
+		expect(100*time.Millisecond, 0, 0)
+		change(0, 24, "")
+		expect(9500*time.Millisecond, 0, 0)
+	})
+}
+
+func TestJMLegacyCapacityKeepsOnlyPeriodicHeartbeat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ch := make(chan [2]int64, 2)
+		rt := newJMRuntime(1, capacityPulseSink{counts: ch})
+		defer rt.shutdown()
+		stop := make(chan struct{})
+		defer close(stop)
+		go rt.heartbeatLoop(stop)
+		synctest.Wait()
+		rt.mu.Lock()
+		rt.account(&jmBotInstance{}, "active")
+		rt.mu.Unlock()
+		time.Sleep(9 * time.Second)
+		synctest.Wait()
+		if len(ch) != 0 {
+			t.Fatal("普通 JSON 通道不应提前上报")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if len(ch) != 1 || <-ch != [2]int64{1, 0} {
+			t.Fatal("普通 JSON 心跳应继续上报在线人数")
+		}
+	})
 }

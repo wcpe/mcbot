@@ -177,27 +177,28 @@ type jmBotConfig struct {
 
 // jmRuntime JM 模式进程级状态（传输无关核心）。
 type jmRuntime struct {
-	mu             sync.Mutex
-	bots           map[string]*jmBotInstance
-	workerEpoch    string
-	workerEpochGen int
-	maxBots        int
-	capacityGen    int64
-	shared         *version.Registry
-	activeBots     atomic.Int64
-	connectingBots atomic.Int64
-	eventSeq       atomic.Int64
-	scripts        map[string]*runningScript
-	schedules      map[string]*runningSchedule
-	tombstones     map[string]int64
-	tombstoneOrder []string
-	nowFn          func() int64
-	sleepFn        func(time.Duration)
-	shuttingDown   bool
-	rootCtx        context.Context
-	rootCancel     context.CancelFunc
-	createdAt      time.Time
-	sink           jmEventSink
+	mu              sync.Mutex
+	bots            map[string]*jmBotInstance
+	workerEpoch     string
+	workerEpochGen  int
+	maxBots         int
+	capacityGen     int64
+	shared          *version.Registry
+	activeBots      atomic.Int64
+	connectingBots  atomic.Int64
+	capacityChanged chan struct{}
+	eventSeq        atomic.Int64
+	scripts         map[string]*runningScript
+	schedules       map[string]*runningSchedule
+	tombstones      map[string]int64
+	tombstoneOrder  []string
+	nowFn           func() int64
+	sleepFn         func(time.Duration)
+	shuttingDown    bool
+	rootCtx         context.Context
+	rootCancel      context.CancelFunc
+	createdAt       time.Time
+	sink            jmEventSink
 }
 
 func newJMRuntime(workerEpochGen int, sink jmEventSink) *jmRuntime {
@@ -227,19 +228,41 @@ func newJMRuntime(workerEpochGen int, sink jmEventSink) *jmRuntime {
 	}
 }
 
-// heartbeatLoop 周期容量+资源上报（10s 对齐参考实现）。
+// heartbeatLoop 保留 10 秒资源心跳。受管 gRPC 连接在人数改变后额外通知 Worker，
+// 短时间的批量变化合并为一次，避免逐人发送全量快照或反复读取运行时内存。
 func (rt *jmRuntime) heartbeatLoop(stop <-chan struct{}) {
 	tk := time.NewTicker(10 * time.Second)
 	defer tk.Stop()
+	var pending <-chan time.Time
+	var rss uint64
+	var lastActive, lastConnecting int64
 	for {
+		periodic := false
 		select {
 		case <-stop:
 			return
+		case <-rt.capacityChanged:
+			if pending == nil {
+				pending = time.After(100 * time.Millisecond)
+			}
+			continue
+		case <-pending:
 		case <-tk.C:
+			periodic = true
 			var ms runtime.MemStats
 			runtime.ReadMemStats(&ms)
-			rt.sink.Heartbeat(rt.activeBots.Load(), rt.connectingBots.Load(), ms.Sys, rt.capacityGen)
+			rss = ms.Sys
 		}
+		pending = nil
+		// 某个机器人从连接中切到在线需要更新两个计数，必须在同一临界区读取。
+		rt.mu.Lock()
+		active, connecting := rt.activeBots.Load(), rt.connectingBots.Load()
+		rt.mu.Unlock()
+		if !periodic && active == lastActive && connecting == lastConnecting {
+			continue
+		}
+		lastActive, lastConnecting = active, connecting
+		rt.sink.Heartbeat(active, connecting, rss, rt.capacityGen)
 	}
 }
 
