@@ -127,7 +127,7 @@ func (s *ipcSession) capabilities(c ipcCommand, x *ipcBot) ipcEvent {
 		Actions: make([]ipcclient.CapabilityAction, 0, len(ipcActionNames)),
 		Events: []string{ipcclient.IPCActionEvent, "action_error", "behavior_changed", "capabilities",
 			"connect_failed", "connected", "disconnected", "exiting", "login", "message", "negotiated", "payload", "pong", "protocol_error", "ready", "respawned", "spawned",
-			"subscribed", "telemetry", "unsubscribed"},
+			"state", "subscribed", "telemetry", "unsubscribed"},
 		EventStream: ipcStreamCapabilities(),
 	}
 	var history *ipcMessageHistory

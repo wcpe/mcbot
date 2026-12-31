@@ -135,6 +135,9 @@ type Event struct {
 	Coalesced uint64              `json:"coalesced,omitempty"`
 	Block     *BlockChange        `json:"block,omitempty"`
 	Position  *PositionCorrection `json:"position,omitempty"`
+	State     *StateSnapshot      `json:"state,omitempty"`
+	// StateSequence 是状态订阅或位置校正对应的权威快照序号。
+	StateSequence uint64 `json:"state_sequence,omitempty"`
 	// Queue 仅在协商后的 exiting 上汇总本进程的队列统计。
 	Queue *QueueStats `json:"queue,omitempty"`
 	// RequiredActionIndex 从零计数，预检失败时即使动作名不受信任也能定位原始请求。
