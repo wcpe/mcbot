@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -365,5 +366,55 @@ func TestIPCValidMoveAndInteractionReachServer(t *testing.T) {
 	}
 	if eventNames(tail) != "disconnected,exiting" || tail[0].ID != "b1" || tail[1].Reason != "quit" {
 		t.Fatalf("IPC 退出事件不完整或顺序异常: %+v", tail)
+	}
+}
+
+func TestIPCEntityInteractionHand(t *testing.T) {
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	s := newIPCSession()
+	b := newIPCBot(ipcCommand{Username: "Example", Protocol: 763}, s.registry)
+	connected := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		if err := b.ConnectContext(t.Context(), ln.Addr().String()); err != nil {
+			done <- err
+			return
+		}
+		close(connected)
+		done <- b.Run()
+	}()
+	peer := (&batchFixture{ln: ln}).accept(t)
+	defer peer.Close()
+	peer.spawn(t)
+	<-connected
+	select {
+	case <-b.Spawned():
+	case err := <-done:
+		t.Fatalf("提前断开 %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("未出生")
+	}
+	defer func() { b.Close(); <-done }()
+	b.Entities.HandlePacket("named_entity_spawn", map[string]any{"entityId": int32(7)})
+	var input ipcCommand
+	if err := json.Unmarshal([]byte(`{"cmd":"interact_entity","entity":7,"hand":1}`), &input); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.runAction(input, &ipcBot{b: b}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		got := configFrame(t, peer.r)
+		if len(got) == 0 || got[0] != 0x10 {
+			continue
+		}
+		if !bytes.Equal(got, []byte{0x10, 7, 0, 1, 0}) {
+			t.Fatalf("副手交互上行错误 %x", got)
+		}
+		break
 	}
 }

@@ -84,7 +84,7 @@ scenario:
 | `switch_item`、`use_item` | 前者指定 `slot` 为 0–8，后者可指定 `hand` 为 0 或 1，默认主手 0 |
 | `move`、`look`、`look_move` | 移动需要 `x/y/z`，转向需要 `yaw/pitch`，组合动作需要两组参数 |
 | `move_to` | 指定 `x/y/z`，可选非负 `radius`，省略或填 0 时为 0.6。设置移动目标后继续执行，不等待到达 |
-| `attack`、`interact_entity` | 指定正整数 `entityId` |
+| `attack`、`interact_entity` | 指定正整数 `entityId`。交互可指定 `hand` 为 0 或 1，默认主手 0。1.9 之前不支持副手 |
 | `swing`、`respawn`、`close_window` | 无额外参数 |
 
 ## 共享画像和步骤

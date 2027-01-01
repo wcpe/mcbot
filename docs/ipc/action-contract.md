@@ -36,7 +36,7 @@ sidebar_position: 2
 | `place` | `PlaceBlock` | 暂无旧命令 | `place` | `place` | 方块坐标和方块面共用校验 |
 | `interact` | `OpenBlock` | 暂无旧命令 | `interact` | `interact` | 用于方块交互入口 |
 | `switch_item` | `SetHeldItem` | `switch_item` | `switch_item` | `held_item` | 快捷栏槽位为 0 到 8 |
-| `interact_entity` | `InteractEntity` | `interact_entity` | `interact_entity` | `interact_entity` | 配置实体追踪时拒绝视野外目标 |
+| `interact_entity` | `InteractEntity`（主手）或 `ExecuteAction` | `interact_entity` | `interact_entity` | `interact_entity` | 配置实体追踪时拒绝视野外目标。可选 `hand` 默认为 0，协议 107 起支持副手 1 |
 | `interact_at` | `InteractAt` | 暂无旧命令 | 暂不支持旧 gRPC 字段 | `interact_at` | 通过 JSON Worker 或场景入口使用 |
 | `click_slot` | `ClickWindowSlot` | 暂无旧命令 | `click_slot` | `click_slot` | 旧 gRPC `ScriptStep` 尚未携带窗口字段 |
 | `close_window` | `CloseContainer` | `close_window` | `close_window` | `close_window` | 默认使用当前窗口 |

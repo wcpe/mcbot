@@ -134,7 +134,11 @@ func (c ipcCall) execute(r bot.ActionRequest) error {
 }
 
 func (c ipcCall) entityAction() error {
-	return c.execute(bot.ActionRequest{EntityID: c.Entity})
+	request := bot.ActionRequest{EntityID: c.Entity}
+	if c.Cmd == bot.ActionInteractEntity {
+		request.Hand = c.Hand
+	}
+	return c.execute(request)
 }
 
 func (c ipcCall) operation() error {

@@ -217,3 +217,33 @@ func BenchmarkTrackedMovement(b *testing.B) {
 		b.Fatal("实体位移未累积")
 	}
 }
+
+func TestEntityInteractionHandOnWire(t *testing.T) {
+	b, frames, closeBot := newWireBot(t, 763)
+	defer closeBot()
+	for _, tc := range []struct {
+		name string
+		hand byte
+		run  func() error
+	}{
+		{"sdk", 1, func() error {
+			return b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionInteractEntity, EntityID: 7, Hand: 1})
+		}},
+		{"vanilla", 1, func() error { _, err := b.VanillaOp("interact_entity", []byte(`{"entityId":7,"hand":1}`)); return err }},
+		{"default", 0, func() error { return b.InteractEntity(7) }},
+	} {
+		if err := tc.run(); err != nil {
+			t.Errorf("%s 请求失败 %v", tc.name, err)
+			continue
+		}
+		select {
+		case frame := <-frames:
+			// 长度、包号、实体编号、右键、手、潜行。
+			if !bytes.Equal(frame, []byte{5, 0x10, 7, 0, tc.hand, 0}) {
+				t.Errorf("%s 手部字段错误 %x", tc.name, frame)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("未收到实体交互包")
+		}
+	}
+}

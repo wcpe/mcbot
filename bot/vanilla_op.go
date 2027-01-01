@@ -210,12 +210,13 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		return opAck(name, map[string]any{"entityId": a.EntityID}), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionAttack, EntityID: a.EntityID})
 	case "interact_entity":
 		var a struct {
+			Hand     int32 `json:"hand"`
 			EntityID int32 `json:"entityId"`
 		}
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err
 		}
-		return opAck(name, map[string]any{"entityId": a.EntityID}), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionInteractEntity, EntityID: a.EntityID})
+		return opAck(name, map[string]any{"entityId": a.EntityID}), b.ExecuteAction(context.Background(), ActionRequest{Kind: ActionInteractEntity, EntityID: a.EntityID, Hand: a.Hand})
 	case "interact_at":
 		var a struct {
 			EntityID int32   `json:"entityId"`

@@ -299,7 +299,7 @@
           "then": { "required": ["slot"], "properties": { "slot": { "anyOf": [{ "type": "integer", "minimum": 0, "maximum": 8 }, { "$ref": "#/$defs/variable" }] } } }
         },
         {
-          "if": { "properties": { "type": { "const": "use_item" } } },
+          "if": { "properties": { "type": { "enum": ["use_item","interact_entity"] } } },
           "then": { "properties": { "hand": { "anyOf": [{ "type": "integer", "enum": [0,1], "default": 0 }, { "$ref": "#/$defs/variable" }] } } }
         },
         {

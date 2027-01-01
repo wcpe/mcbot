@@ -2,6 +2,8 @@
 
 ## Unreleased（未发布）
 
+- 修复实体交互的副手参数在普通 IPC、脚本及 Go 动作入口丢失的问题。修复 1.7 协议 5 的物体生成包未读取初速度的问题。
+
 - 默认构建按版本使用类型化实体事件，复用只读协议布局。需整套静态包注册的 SDK 调用方可选 `-tags=fullcodecs`，详见[构建说明](docs/development/dependency-upgrades.md#静态编解码与构建体积)。Worker 的独立游戏交互与普通连接使用同一份实体、库存、世界及消息状态。
 
 - 升级到 [mcproto v0.17.0](docs/development/dependency-upgrades.md)，接入 Java 1.7.2 至 26.4.1 的正式版，保留 v0.37.0 的回退依赖。按协议处理登录、早期交易与物品、地面高度、实体移动和动作包，提供 `HasOwnEntityID` 与 `SwapHotbar`。精细碰撞依赖各版本形状数据，其他版本使用区块高度。

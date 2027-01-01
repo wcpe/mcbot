@@ -332,7 +332,7 @@ func (b *Bot) ExecuteAction(ctx context.Context, r ActionRequest) error {
 	case ActionSwitchItem:
 		err = b.SetHeldItem(r.Slot)
 	case ActionInteractEntity:
-		err = b.InteractEntity(r.EntityID)
+		err = b.conn.Interact(r.EntityID, r.Hand, false)
 	case ActionInteractAt:
 		err = b.InteractAt(r.EntityID, float32(r.X), float32(r.Y), float32(r.Z), r.Hand)
 	case ActionRespawn:
