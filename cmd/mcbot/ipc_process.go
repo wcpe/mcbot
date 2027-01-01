@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/wcpe/mcbot/bot"
 	"github.com/wcpe/mcbot/ipcclient"
+	"github.com/wcpe/mcproto/session"
 )
 
 // 允许短批次先读到队尾的 quit 或 EOF。队列占满后必须观察消费进度，不能无限等在入队处。
@@ -48,7 +51,7 @@ func (s *ipcSession) decode(line []byte) ipcInput {
 	}
 }
 
-func (p *processControl) readIPC(queue chan<- ipcInput) {
+func (p *processControl) readIPC(queue chan<- ipcInput, stopRetries context.CancelFunc) {
 	sc := ipcclient.NewCommandScanner(os.Stdin)
 	var decoder ipcSession
 	busy := false
@@ -88,6 +91,7 @@ func (p *processControl) readIPC(queue chan<- ipcInput) {
 		end = &processExit{reason: "input_error", code: 1, oversized: errors.Is(sc.Err(), ipcclient.ErrFrameTooLarge)}
 	}
 
+	stopRetries()
 	// 管道常把一整段旧命令和 EOF 一并交付。先按序消费，超过宽限才取消阻塞操作。
 	timer := time.AfterFunc(inputDrainGrace, func() { p.stop(end) })
 	defer timer.Stop()
@@ -164,20 +168,27 @@ func actionFailure(err error) (code, message string) {
 func (p *processControl) runIPC() int {
 	p.ipc = newIPCOutput(p, os.Stdout)
 	go p.ipc.run()
-	bots := make(map[string]*ipcBot)
+	bots := make(map[string]*ipcPlayer)
 	session := newIPCSession()
 	session.ctx = p.ctx
-	var nextGeneration uint64
+	session.retired = make(chan *ipcPlayer)
+	retryCtx, stopRetries := context.WithCancel(p.ctx)
+	defer stopRetries()
 	p.emit(ipcEvent{
 		Event: "ready", Transport: ipcclient.TransportName, ApplicationVersion: ipcApplicationVersion(),
 		SupportedIPCVersions: []int{ipcclient.ProtocolVersion},
 	})
 	queue := make(chan ipcInput, ipcReadAhead)
-	go p.readIPC(queue)
+	go p.readIPC(queue, stopRetries)
 	for p.ctx.Err() == nil {
 		var in ipcInput
 		select {
 		case <-p.ctx.Done():
+			continue
+		case old := <-session.retired:
+			if bots[old.join.ID] == old && old.finished() {
+				delete(bots, old.join.ID)
+			}
 			continue
 		case in = <-queue:
 		}
@@ -193,16 +204,12 @@ func (p *processControl) runIPC() int {
 			continue
 		}
 		c := in.cmd
-		x := bots[c.ID]
-		if x != nil {
-			select {
-			case <-x.b.Done():
-				<-x.done
-				delete(bots, c.ID)
-				x = nil
-			default:
-			}
+		player := bots[c.ID]
+		if player != nil && player.finished() {
+			delete(bots, c.ID)
+			player = nil
 		}
+		x := player.current()
 		if (c.Cmd == waitMessageCommand || c.Cmd == "cancel" || isPayloadAction(c.Cmd)) && c.Generation != 0 && x != nil && c.Generation != x.generation {
 			p.emit(ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, Generation: x.generation,
 				ErrorCode: "ipc_generation_mismatch", Error: "命令指定的连接代次已失效"})
@@ -211,19 +218,31 @@ func (p *processControl) runIPC() int {
 		switch c.Cmd {
 		case "subscribe", "unsubscribe":
 			p.subscription(c, x)
+		case inventoryCommand, inventorySlotCommand:
+			p.emit(inventorySnapshot(c, x))
 		case ipcStateCommand, ipcSnapshotCommand:
 			p.emit(p.stateSnapshot(c, x))
 		case "capabilities":
 			p.emit(session.capabilities(c, x))
 		case "spawn":
-			nextGeneration++
-			if inst := p.spawn(session, c, x != nil, nextGeneration); inst != nil {
-				bots[c.ID] = inst
+			if player != nil {
+				p.spawn(session, c, true, 0)
+			} else if next := p.startPlayer(retryCtx, session, c, nil); next != nil {
+				bots[c.ID] = next
 			}
 		case "disconnect":
-			if x != nil {
-				x.close()
-				delete(bots, c.ID)
+			if player == nil {
+				if c.Reconnect != nil || c.Generation != 0 {
+					p.emit(ipcEvent{Event: "action_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: bot.ActionErrorNotConnected, Error: "机器人未连接"})
+				}
+				continue
+			}
+			if !player.leave(c) {
+				continue
+			}
+			delete(bots, c.ID)
+			if c.Reconnect != nil {
+				bots[c.ID] = p.startPlayer(retryCtx, session, c, player)
 			}
 		default:
 			report := func(err error) {
@@ -250,7 +269,7 @@ func (p *processControl) runIPC() int {
 		x.stop()
 	}
 	for _, x := range bots {
-		<-x.done
+		x.wait()
 	}
 	last := ipcEvent{Event: "exiting", RequestID: end.requestID, Reason: end.reason, Fatal: end.code == 1}
 	if session.negotiatedVersion != 0 {
@@ -265,6 +284,11 @@ func (p *processControl) runIPC() int {
 }
 
 func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, serial uint64) *ipcBot {
+	x, _ := p.connect(p.ctx, s, c, duplicate, serial, nil)
+	return x
+}
+
+func (p *processControl) connect(ctx context.Context, s *ipcSession, c ipcCommand, duplicate bool, serial uint64, owner *ipcPlayer) (*ipcBot, ipcEvent) {
 	c.Protocol = c.EffectiveGameProtocol()
 	if c.Protocol == 0 {
 		c.Protocol = 763
@@ -281,7 +305,16 @@ func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, seri
 			break
 		}
 		b := newIPCBot(c, s.registry)
+		s.generationMu.Lock()
+		if serial == 0 {
+			s.serial++
+			serial = s.serial
+		}
 		generation := s.connectionGeneration(c.ID, serial, c.LifecycleEvents)
+		s.generationMu.Unlock()
+		if owner != nil {
+			owner.dialing(generation)
+		}
 		if c.LifecycleEvents {
 			ev.Generation, ev.Sequence = generation, 1
 			// 登录和配置有不同的成功边界。配置中断时仍须交付登录事实及本代的唯一失败终态。
@@ -292,28 +325,56 @@ func (p *processControl) spawn(s *ipcSession, c ipcCommand, duplicate bool, seri
 				ev.Sequence++
 			}
 		}
-		if err := b.ConnectContext(p.ctx, c.Addr); err != nil {
-			if p.ctx.Err() != nil {
+		if err := b.ConnectContext(ctx, c.Addr); err != nil {
+			if c.LifecycleEvents && errors.Is(err, session.ErrLoginDisconnected) {
+				ev.Reason = "login_rejected"
+			}
+			if ctx.Err() != nil {
 				err = context.Canceled
 			}
 			ev.ErrorCode, ev.Error, ev.Retryable = connectionFailure(err)
+			var transport *net.OpError
+			if c.Reconnect != nil && !ev.Retryable && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &transport)) {
+				ev.Reason, ev.Retryable = "network_lost", true
+			}
 			break
 		}
 		inst := &ipcBot{
 			process: p, b: b, done: make(chan struct{}), generation: generation,
 			actions: newIPCActionRegistry(generation),
 		}
+		b.OnWorldReset = inst.worldChanged
+		b.OnPlayResume = inst.restoreChannels
+		if owner != nil {
+			inst.recovery = owner.recovery
+			if err := inst.restoreConnection(c.ID); err != nil {
+				b.Close()
+				ev.ErrorCode, ev.Error, ev.Reason = "RESTORE_FAILED", "无法恢复订阅或频道声明", "restore_failed"
+				break
+			}
+		}
 		b.OnBlockChange = inst.blockChanged
 		b.OnPositionCorrection = inst.corrected
 		b.OnStateChange = inst.stateChanged
 		b.OnMessage = inst.receivedMessage
 		b.OnPayload = inst.receivedPayload
+		inst.trackInventory()
 		b.WantMessageComponent = inst.observers.rawMessages.Load
 		ev.Event, ev.Generation, ev.Terminal = "connected", generation, false
+		if owner != nil {
+			inst.retire = owner.retire
+			if owner.attempt > 0 {
+				inst.spawnReady = make(chan struct{})
+				inst.awaitingWorld.Store(true)
+			}
+			owner.mu.Lock()
+			owner.active = inst
+			owner.mu.Unlock()
+		}
 		p.emit(ev)
 		go inst.serve(ev)
-		return inst
+		return inst, ev
 	}
 	p.emit(ev)
-	return nil
+	return nil, ev
 }

@@ -81,6 +81,8 @@ func (q *ipcOutput) allowStreamLocked(s *ipcSubscription, epoch uint64, size int
 		s.dropped++
 		if s.category == ipcclient.CategoryPayload {
 			q.stats.DroppedPayloads++
+		} else if s.category == ipcclient.CategoryInventory {
+			q.stats.DroppedInventory++
 		} else {
 			q.stats.DroppedMessages++
 		}

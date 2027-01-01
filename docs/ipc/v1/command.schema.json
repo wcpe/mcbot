@@ -8,7 +8,7 @@
   "properties": {
     "cmd": {
       "anyOf": [
-        {"enum": ["ping", "negotiate", "capabilities", "spawn", "disconnect", "subscribe", "unsubscribe", "cancel", "state", "snapshot", "quit"]},
+        {"enum": ["ping", "negotiate", "capabilities", "spawn", "disconnect", "subscribe", "unsubscribe", "cancel", "state", "snapshot", "inventory", "inventory_slot", "quit"]},
         {"$ref": "#/$defs/actionName"}
       ]
     },
@@ -18,9 +18,17 @@
     "ipc_version": {"type": "integer", "default": 0, "description": "0 表示不核对。非零值必须与协商版本一致。"},
     "required_actions": {"type": "array", "items": {"type": "string"}},
     "lifecycle_events": {"type": "boolean", "default": false, "description": "协商 v1 后，按本次 spawn 显式启用。"},
+    "reconnect": {
+      "type": "object", "required": ["max_attempts"],
+      "properties": {
+        "delay_ms": {"type": "integer", "minimum": 0, "maximum": 86400000, "default": 0},
+        "max_attempts": {"type": "integer", "minimum": 1, "maximum": 10}
+      }
+    },
+    "restore": {"type": "boolean", "default": false},
     "subscription_id": {"type": "string"},
     "category": {"type": "string"},
-    "generation": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615, "default": 0, "description": "wait_message 和插件消息操作（含取消其订阅）必须指定正代次。其他订阅和取消可选，0 选择当前连接。"},
+    "generation": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615, "default": 0, "description": "wait_message、背包查询与订阅、插件消息操作（含取消其订阅）必须指定正代次。其他订阅和取消可选，0 选择当前连接。"},
     "channel": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$", "not": {"enum": ["minecraft:register", "minecraft:unregister"]}},
     "data_base64": {
       "type": "string", "maxLength": 43692, "description": "带填充的标准 Base64，空串表示零字节。",
@@ -49,7 +57,8 @@
     "hand": {"$ref": "#/$defs/int32"},
     "entity": {"$ref": "#/$defs/int32"},
     "face": {"type": "integer", "minimum": -128, "maximum": 127},
-    "slot": {"type": "integer", "minimum": -32768, "maximum": 32767, "default": 0, "description": "线格式为 int16，动作执行只接受 0 到 8。"},
+    "window_id": {"type": "integer", "minimum": 0, "maximum": 2147483647, "default": 0},
+    "slot": {"type": "integer", "minimum": -32768, "maximum": 32767, "default": 0, "description": "线格式为 int16，切槽动作只接受 0 到 8。inventory_slot 使用窗口内的零基槽号。"},
     "role": {"type": "string"},
     "move_hz": {"type": "integer"},
     "config": {"type": ["object", "null"], "description": "behave 的行为配置，null 表示不提供配置。"},
@@ -60,6 +69,21 @@
   },
   "allOf": [
     {
+      "if": {"required": ["reconnect"]},
+      "then": {
+        "required": ["id", "request_id"],
+        "properties": {"id": {"$ref": "#/$defs/subscriptionKey"}, "request_id": {"$ref": "#/$defs/subscriptionKey"}},
+        "oneOf": [
+          {"required": ["lifecycle_events"], "properties": {"cmd": {"const": "spawn"}, "lifecycle_events": {"const": true}}},
+          {"required": ["generation"], "properties": {"cmd": {"const": "disconnect"}, "generation": {"minimum": 1}}}
+        ]
+      }
+    },
+    {
+      "if": {"required": ["restore"], "properties": {"restore": {"const": true}}},
+      "then": {"properties": {"cmd": {"enum": ["subscribe", "register_channel"]}}}
+    },
+    {
       "if": {"properties": {"cmd": {"const": "negotiate"}}},
       "then": {"required": ["ipc_versions"], "properties": {"ipc_versions": {"minItems": 1}}}
     },
@@ -67,6 +91,32 @@
       "if": {"properties": {"cmd": {"const": "spawn"}}},
       "then": {"required": ["id", "username", "addr"], "properties": {"id": {"$ref": "#/$defs/nonBlank"}}},
       "else": {"properties": {"lifecycle_events": {"const": false}}}
+    },
+    {
+      "if": {"anyOf": [
+        {"properties": {"cmd": {"enum": ["inventory", "inventory_slot"]}}},
+        {"required": ["category"], "properties": {"cmd": {"const": "subscribe"}, "category": {"const": "inventory"}}}
+      ]},
+      "then": {
+        "required": ["id", "request_id", "generation"],
+        "properties": {
+          "id": {"$ref": "#/$defs/subscriptionKey"}, "request_id": {"$ref": "#/$defs/subscriptionKey"},
+          "generation": {"minimum": 1}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"cmd": {"enum": ["inventory", "inventory_slot"]}}},
+      "then": {
+        "if": {"properties": {"cmd": {"const": "inventory_slot"}}},
+        "then": {
+          "properties": {"slot": {"minimum": 0, "maximum": 1023}},
+          "if": {"properties": {"window_id": {"const": 0}}},
+          "then": {"properties": {"slot": {"maximum": 45}}}
+        },
+        "else": {"properties": {"slot": {"const": 0}}}
+      },
+      "else": {"properties": {"window_id": {"const": 0}}}
     },
     {
       "if": {"properties": {"cmd": {"enum": ["state", "snapshot"]}}},
@@ -82,7 +132,7 @@
           "subscription_id": {"$ref": "#/$defs/subscriptionKey"}
         },
         "if": {"properties": {"cmd": {"const": "subscribe"}}},
-        "then": {"required": ["category"], "properties": {"category": {"enum": ["block_change", "message", "payload", "position_correction", "state"]}}},
+        "then": {"required": ["category"], "properties": {"category": {"enum": ["block_change", "inventory", "message", "payload", "position_correction", "state"]}}},
         "else": {"properties": {"category": {"const": ""}}}
       },
       "else": {"properties": {"category": {"const": ""}, "subscription_id": {"const": ""}}}
@@ -92,7 +142,7 @@
       "then": {"properties": {"cmd": {"const": "subscribe"}, "category": {"const": "message"}}}
     },
     {
-      "if": {"properties": {"cmd": {"enum": ["subscribe", "unsubscribe", "cancel", "wait_message", "register_channel", "unregister_channel", "send_payload", "state", "snapshot"]}}},
+      "if": {"properties": {"cmd": {"enum": ["subscribe", "unsubscribe", "disconnect", "cancel", "wait_message", "register_channel", "unregister_channel", "send_payload", "state", "snapshot", "inventory", "inventory_slot"]}}},
       "else": {"properties": {"generation": {"const": 0}}}
     },
     {

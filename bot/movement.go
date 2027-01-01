@@ -25,6 +25,13 @@ func (b *Bot) confirmPosition(id int32, p session.PlayerPose) error {
 }
 
 func (b *Bot) applyCorrection(c session.PositionCorrection) error {
+	b.reconfigured = false
+	if b.resumeOnPosition {
+		b.resumeOnPosition = false
+		if err := b.resumePlay(); err != nil {
+			return err
+		}
+	}
 	b.mu.Lock()
 	p := c.Resolve(b.poseLocked(), b.Protocol)
 	if !finitePose(p) {

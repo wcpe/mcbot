@@ -20,7 +20,8 @@ sidebar_position: 1
 | v0.25.0 | `ready`、`pong`、`exiting`、进程退出码 0 | 协商后可使用请求标识、异步动作与取消 |
 | v0.34.0 | 每次创建时可选择生命周期事件 | 尚无消息订阅与等待 |
 | v0.35.0 | 通过能力查询检查消息扩展 | 支持[消息订阅、历史等待与取消](messages.md) |
-| 未发布 | 检查 `payload` 事件和订阅类别 | 支持[频道声明及二进制插件消息](payloads.md) |
+| 未发布 | 检查 `inventory` 事件和订阅类别 | 支持[背包与物品查询、增量和全量同步](inventory.md) |
+| v0.36.0 | 检查 `payload` 事件和订阅类别 | 支持[频道声明及二进制插件消息](payloads.md) |
 
 旧客户端可以直接发送原有命令。进程首行仍然是 `ready`，`ping` 仍然得到 `pong`，`quit` 仍然正常结束进程。`ready` 增加的字段可以被旧客户端忽略。
 
@@ -66,9 +67,11 @@ sidebar_position: 1
 
 ### Bot 生命周期事件
 
+需要定时离场、断线恢复或跨服监听时，先核对[重连策略与世界轮次](reconnect.md)。
+
 进程首行 `ready` 表示可以发送控制命令，即使还没有创建 Bot 也会收到。`connected` 仍表示已完成登录和必要的配置协商，进入 play 阶段。需要位置的动作请等 `spawned`，需要落地等条件的动作还应查询 `capabilities`。服务端插件是否就绪由对应场景单独判断。
 
-旧脚本无需改动。未协商或只协商 IPC v1 时，`spawn` 默认保留原有事件流。要观察单次连接，先协商 v1 并检查 `capabilities.events` 含 `login`、`spawned` 和 `respawned`，再在该次 `spawn` 中设置 `lifecycle_events: true`。旧程序可能忽略不认识的字段，请勿直接等待其不支持的事件。Go 控制端使用 `ipcclient.Command.LifecycleEvents`。重新连接时需再次选择是否启用。
+旧脚本无需改动。未协商或只协商 IPC v1 时，`spawn` 默认保留原有事件流。要观察单次连接，先协商 v1 并检查 `capabilities.events` 含 `login`、`spawned` 和 `respawned`，再在该次 `spawn` 中设置 `lifecycle_events: true`。旧程序可能忽略不认识的字段，请勿直接等待其不支持的事件。Go 控制端使用 `ipcclient.Command.LifecycleEvents`。手动重新创建时需再次选择是否启用，显式重连策略在新代次继续开启观察。
 
 ```json
 {"cmd":"spawn","id":"b1","request_id":"join","username":"DemoBot","addr":"127.0.0.1:25565","game_protocol":767,"lifecycle_events":true}
@@ -81,7 +84,7 @@ sidebar_position: 1
 | `login` | 已解析登录成功包。协议 764 及以上接下来还需完成配置，此时不能假定能执行玩家动作 |
 | `connected` | 登录与配置均完成，可向该连接提交 play 阶段命令 |
 | `spawned` | 首次确认服务端下发的有效玩家位置，`spawn_round` 为 1 |
-| `respawned` | 服务端重生后首次确认新的有效位置，`spawn_round` 从 2 递增。普通传送和位置校正不增加轮次 |
+| `respawned` | 重生、同连接切服或重配置后首次确认新的有效位置，`spawn_round` 从 2 递增。普通传送和位置校正不增加轮次 |
 | `connect_failed` 或 `disconnected` | 交付连接前失败或交付后断开。每次尝试只产生其中一个终态，带 `terminal: true` |
 
 一次成功进入世界、重生、主动离场的示例如下。
@@ -211,7 +214,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 {"cmd":"subscribe","id":"b1","generation":1,"request_id":"s2","subscription_id":"pose","category":"position_correction"}
 ```
 
-`request_id` 关联本次控制命令，`subscription_id` 持续标识订阅。两者与 `id` 均须非空。订阅时 `id` 和 `subscription_id` 各自最多 128 个 UTF-8 字节。插件消息的订阅和取消必须提供正代次，其他类别省略 `generation` 或填 0 会选择当前连接。建议始终提供代次，防止重连后误取消同名订阅。
+`request_id` 关联本次控制命令，`subscription_id` 持续标识订阅。两者与 `id` 均须非空。订阅时 `id` 和 `subscription_id` 各自最多 128 个 UTF-8 字节。背包和插件消息的订阅和取消必须提供正代次，其他类别省略 `generation` 或填 0 会选择当前连接。建议始终提供代次，防止重连后误取消同名订阅。
 
 ```jsonl
 {"event":"subscribed","id":"b1","generation":1,"request_id":"s1","subscription_id":"blocks","category":"block_change"}
@@ -223,6 +226,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 - `block_change` 给出绝对方块坐标和对应游戏版本的状态编号。服务端可能在区块首次发送时已经包含某次变化。订阅没有历史回放，验收增量广播前应先确认服务端已下发目标区块。
 - `position_correction` 只报告收到并确认的服务端位置校正，已解析相对坐标。不会逐帧输出本地运动推算。
 - `message` 交付聊天、系统消息和动作栏，原始组件按需选择。需要接收登记之前的消息时，使用[带起点的等待](messages.md#等待先到或后到的消息)。
+- `inventory` 交付[槽位、光标与快捷栏变化](inventory.md)，可通过 `inventory` 和 `inventory_slot` 查询当前读数。
 - `payload` 按频道交付[二进制插件消息](payloads.md)。先创建本地订阅，再声明该应答频道。取消订阅和注销频道相互独立。
 - 相同连接、标识、类别、频道和组件选项重复订阅会再确认一次，仍只保留一份订阅。不同订阅标识可以监听同一类别。每个连接最多 8 份，全进程最多 4096 份。
 
@@ -268,6 +272,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 | `peak_telemetry` | 同时有待发样本的订阅数峰值 |
 | `coalesced`、`discarded` | 全进程被新值替换的样本数、因取消或断线移除的待发样本数 |
 | `dropped_messages` | 输出拥塞未交付的订阅消息份数，零时省略。每份消息订阅的累计值见 `dropped` |
+| `dropped_inventory` | 同一预算内未交付的背包更新份数，零时省略。出现丢弃时重新查询快照 |
 | `dropped_payloads` | 同一预算内未交付的插件消息份数，零时省略。每份插件消息订阅的累计值见 `dropped` |
 
 ## 异步动作
@@ -326,7 +331,7 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 ### 结束进程
 
 1. 父进程停止发送新命令，发送合法 `quit` 或关闭标准输入，并继续读取标准输出。程序给前序同步命令最多 1 秒完成，随后取消仍在阻塞的登录或同步动作。SIGINT、SIGTERM 直接开始收尾。
-2. 程序取消未完成的异步动作，回收各 Bot 的连接与行为。每个已受理动作最多交付一个终态。同一连接的未完成动作先收到 `ACTION_CONNECTION_ENDED`，随后才是 `disconnected`。
+2. 程序取消未完成的异步动作，回收各 Bot 的连接与行为。每个已受理动作最多交付一个终态。切换行为会取消被替换的 `behave` 请求。进程关闭时取消重连任务并等待回收。同一连接的未完成动作先收到 `ACTION_CONNECTION_ENDED`，随后才是 `disconnected`。
 3. 标准输出可写时，`exiting` 是最后一行。`reason` 为 `quit`、`eof`、`sigint`、`sigterm` 或 `input_error`。只有 `quit` 可以带回退出命令的请求标识。开始清理后最多等待 3 秒，超时写出 `shutdown_timeout` 并以非零状态结束。
 
 批量发送时应限制在途命令数，尤其要等 `spawn` 应答再向该 Bot 发送操作。输入端最多预读 32 条排队命令。队列满且连续 1 秒无法入队时，后续未入队命令收到 `action_error` 和错误码 `ipc_busy`，直至有空位。这些请求尚未执行，拒绝通知可以先于队列中的响应返回。父进程应按 `request_id` 关联。合法 `quit` 和 EOF 仍会被读取。退出时已入队的探活和校验结果会按序交付，未启动的操作收到 `COMMAND_CANCELLED`。

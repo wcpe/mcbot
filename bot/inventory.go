@@ -2,14 +2,10 @@ package bot
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 )
-
-// 背包/窗口状态模型：消费服务端权威的 window_items/set_slot，
-// 只在 Bot.Inventory 非 nil 时启用（默认关闭，避免给纯压测 Bot 增加开销）。
-// 槽位值保持 schema 解码后的原始形态（763-769 Slot、770+ HashedSlot），
-// 由 IsEmptyItem/ItemID/ItemCount 统一归一化。
 
 // TrackedWindow 单窗口的权威状态。
 type TrackedWindow struct {
@@ -19,66 +15,84 @@ type TrackedWindow struct {
 	Cursor    any
 }
 
-// InventoryTracker 线程安全的多窗口状态表。
+// InventoryTracker 跟踪一个连接，窗口 0 和当前容器各保留一份。不同连接不能共用。
 type InventoryTracker struct {
-	mu      sync.Mutex
-	windows map[uint8]*TrackedWindow
+	mu       sync.Mutex
+	windows  map[int32]*inventoryWindow
+	active   int32
+	selected *int32
+	revision uint64
+	closed   bool
+
+	// OnChange 在锁外同步交付本次变化。连接前设置，回调不能阻塞收包。
+	OnChange func(InventorySnapshot)
+	// Compact 只保留数字物品摘要，适用于不需要原始组件的 IPC 消费端。
+	Compact bool
+}
+
+type inventoryWindow struct {
+	TrackedWindow
+	full, stateKnown, cursorKnown bool
+	// 增量可能早于首次全量。未见过的槽不能推断为空。
+	known map[int16]bool
 }
 
 // NewInventoryTracker 创建空状态表。
 func NewInventoryTracker() *InventoryTracker {
-	return &InventoryTracker{windows: map[uint8]*TrackedWindow{}}
+	return &InventoryTracker{windows: make(map[int32]*inventoryWindow)}
 }
 
-// Apply 消费一条已解码的 window_items/set_slot。其它包忽略。
+// Apply 兼容已有的解码结果入口。只有完整、合法的更新才能推进版本。
 func (t *InventoryTracker) Apply(name string, packet map[string]any) {
 	if t == nil || packet == nil {
 		return
 	}
-	windowID, ok := uint8Of(packet["windowId"])
-	if !ok {
+	id, ok := int32Of(packet["windowId"])
+	if !ok || id < -2 {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	window := t.windows[windowID]
-	if window == nil {
-		window = &TrackedWindow{Slots: map[int16]any{}}
-		t.windows[windowID] = window
+	state, hasState := int32Of(packet["stateId"])
+	if state < 0 || (packet["stateId"] != nil && !hasState) {
+		return
 	}
-	if state, ok := int32Of(packet["stateId"]); ok {
-		window.StateID = state
-	}
+	e := inventoryUpdate{id: id, state: state, hasState: hasState, legacy: true}
 	switch name {
+	case "open_window", "open_horse_window":
+		e.kind = "open"
+	case "close_window", "window_close":
+		e.kind = "close"
 	case "window_items":
-		items, _ := packet["items"].([]any)
-		window.SlotCount = len(items)
-		window.Slots = make(map[int16]any, len(items))
-		for index, item := range items {
-			if !IsEmptyItem(item) {
-				window.Slots[int16(index)] = item
-			}
+		items, ok := packet["items"].([]any)
+		if !ok || id < 0 {
+			return
 		}
-		window.Cursor = packet["cursorItem"]
+		e.kind, e.items = "items", items
+		e.item, e.cursorKnown = packet["cursorItem"]
 	case "set_slot":
-		slot, ok := int16Of(packet["slot"])
+		slot, ok := int32Of(packet["slot"])
 		if !ok {
 			return
 		}
-		item := packet["item"]
-		if slot == -1 {
-			window.Cursor = item
+		item, ok := packet["item"]
+		if !ok {
 			return
 		}
-		if int(slot) >= window.SlotCount {
-			window.SlotCount = int(slot) + 1
+		e.slot, e.item = slot, item
+		switch {
+		case slot == -1 && id >= -1:
+			// 老调用方还会传窗口本身的编号。
+			e.kind = "cursor"
+		case id == -2:
+			e.kind = "direct"
+		case id >= 0:
+			e.kind = "slot"
+		default:
+			return
 		}
-		if IsEmptyItem(item) {
-			delete(window.Slots, slot)
-		} else {
-			window.Slots[slot] = item
-		}
+	default:
+		return
 	}
+	t.apply(e)
 }
 
 // Window 返回窗口状态副本；副本避免调用方越过锁读取 map。
@@ -88,7 +102,7 @@ func (t *InventoryTracker) Window(windowID uint8) (stateID int32, slotCount int,
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	window := t.windows[windowID]
+	window := t.windows[int32(windowID)]
 	if window == nil {
 		return 0, 0, nil, nil, false
 	}
@@ -106,7 +120,7 @@ func (t *InventoryTracker) Slot(windowID uint8, slot int16) (any, bool) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	window := t.windows[windowID]
+	window := t.windows[int32(windowID)]
 	if window == nil {
 		return nil, false
 	}
@@ -121,7 +135,7 @@ func (t *InventoryTracker) Cursor(windowID uint8) any {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if window := t.windows[windowID]; window != nil {
+	if window := t.windows[int32(windowID)]; window != nil {
 		return window.Cursor
 	}
 	return nil
@@ -141,7 +155,7 @@ func (t *InventoryTracker) Summary() map[string]any {
 	sort.Ints(ids)
 	windows := make([]any, 0, len(ids))
 	for _, raw := range ids {
-		window := t.windows[uint8(raw)]
+		window := t.windows[int32(raw)]
 		slots := make([]any, 0, len(window.Slots))
 		slotIDs := make([]int, 0, len(window.Slots))
 		for slot := range window.Slots {
@@ -187,6 +201,9 @@ func IsEmptyItem(item any) bool {
 
 // ItemID 提取物品数字 id（Slot/HashedSlot 通用）。
 func ItemID(item any) (int32, bool) {
+	if v, ok := item.(inventoryStack); ok {
+		return v.id, true
+	}
 	m, ok := item.(map[string]any)
 	if !ok {
 		return 0, false
@@ -196,6 +213,9 @@ func ItemID(item any) (int32, bool) {
 
 // ItemCount 提取物品数量。
 func ItemCount(item any) (int32, bool) {
+	if v, ok := item.(inventoryStack); ok {
+		return v.count, true
+	}
 	m, ok := item.(map[string]any)
 	if !ok {
 		return 0, false
@@ -205,26 +225,16 @@ func ItemCount(item any) (int32, bool) {
 
 func int32Of(value any) (int32, bool) {
 	n, ok := intOf(value)
-	if !ok {
+	if v, isInt := value.(int); isInt {
+		n, ok = int64(v), true
+	}
+	if v, isFloat := value.(float64); isFloat && v != float64(n) {
+		return 0, false
+	}
+	if !ok || n < math.MinInt32 || n > math.MaxInt32 {
 		return 0, false
 	}
 	return int32(n), true
-}
-
-func int16Of(value any) (int16, bool) {
-	n, ok := intOf(value)
-	if !ok {
-		return 0, false
-	}
-	return int16(n), true
-}
-
-func uint8Of(value any) (uint8, bool) {
-	n, ok := intOf(value)
-	if !ok {
-		return 0, false
-	}
-	return uint8(n), true
 }
 
 // DescribeInventory 生成单行诊断，便于日志与动作结果。

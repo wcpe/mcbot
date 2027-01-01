@@ -23,6 +23,8 @@ sidebar_position: 4
 {"cmd":"wait_message","id":"a","generation":1,"request_id":"ready-1","after_cursor":0,"spawn_round":1,"message_kind":"system","text":"E2E_READY:demo","literal_only":true,"timeout_ms":10000}
 ```
 
+换服、重生与重配置会清空旧消息历史并以 `ACTION_WORLD_CHANGED` 结束旧等待。同一连接的游标继续递增。详细边界见[世界和订阅的恢复](reconnect.md)。
+
 消息可以在首次位置确认前到达。IPC 在启动该连接的收包循环前就装好接收路径。位置确认前收到的消息归入即将进入的出生轮次。收到重生包后，下一轮首次定位前的消息也属于新一轮。业务标记和场景名由控制端选择，mcbot 不解释标记含义。
 
 ```jsonl

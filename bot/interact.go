@@ -27,7 +27,14 @@ func (b *Bot) ClickWindowSlot(windowID uint8, slot int16, button int8) error {
 
 // CloseContainer 关闭容器窗口。
 func (b *Bot) CloseContainer(windowID uint8) error {
-	return b.conn.CloseWindow(windowID)
+	if err := b.conn.CloseWindow(windowID); err != nil {
+		return err
+	}
+	// 主动关窗可能没有同名下行包，结束本轮观察，不能推测光标物品的去向。
+	if b.Inventory != nil {
+		b.applyInventory(inventoryUpdate{kind: "close", id: int32(windowID)})
+	}
+	return nil
 }
 
 // ClickSlotShift shift 点击槽位（容器→背包快速转移的 vanilla 路径）。

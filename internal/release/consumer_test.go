@@ -243,10 +243,11 @@ func TestConsumerMessageProtocolUpgrade(t *testing.T) {
 	if !stableVersion.MatchString(latest) {
 		t.Fatal("当前协议库必须使用正式版本")
 	}
-	// 两条历史边界都不能随当前 go.mod 漂移。边界后的补丁版本仅用作测试输入。
+	// 各条历史边界都不能随当前 go.mod 漂移。边界后的补丁版本仅用作测试输入。
 	const (
 		legacy   = "v0.13.0"
 		previous = "v0.14.0"
+		payload  = "v0.15.0"
 	)
 	for _, tc := range []struct {
 		version, protocol string
@@ -262,8 +263,13 @@ func TestConsumerMessageProtocolUpgrade(t *testing.T) {
 		{"v0.35.0", previous, true},
 		{"v0.35.0", latest, false},
 		{"v0.35.1", previous, false},
-		{"v0.35.1", latest, true},
-		{"v0.36.0", latest, true},
+		{"v0.35.1", payload, true},
+		{"v0.36.0", payload, true},
+		{"v0.36.0", latest, false},
+		{"v0.36.1", payload, true},
+		{"v0.36.1", latest, false},
+		{"v0.36.2", payload, false},
+		{"v0.36.2", latest, true},
 		{"v0.35.0-rc.1", previous, false},
 		{"v1.2.3", latest, true},
 		{"v1.2.3", previous, false},

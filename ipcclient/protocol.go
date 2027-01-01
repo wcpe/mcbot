@@ -40,6 +40,10 @@ type Command struct {
 	RequiredActions []string `json:"required_actions,omitempty"`
 	// LifecycleEvents 在协商 v1 后通过 spawn 显式开启本次连接的登录与出生事件。
 	LifecycleEvents bool `json:"lifecycle_events,omitempty"`
+	// Reconnect 仅在创建或主动离场时显式设置一次有限重连。
+	Reconnect *ReconnectPolicy `json:"reconnect,omitempty"`
+	// Restore 对订阅和频道声明显式启用跨连接恢复。
+	Restore bool `json:"restore,omitempty"`
 	// SubscriptionID 在单个 Bot 的连接代次内标识一份订阅，和命令的 RequestID 相互独立。
 	SubscriptionID string `json:"subscription_id,omitempty"`
 	Category       string `json:"category,omitempty"`
@@ -59,7 +63,7 @@ type Command struct {
 	// SpawnRound 非零时只匹配该出生轮次，LiteralOnly 排除翻译和未知组件。
 	SpawnRound  uint64 `json:"spawn_round,omitempty"`
 	LiteralOnly bool   `json:"literal_only,omitempty"`
-	// Generation 在消息等待和插件消息操作时必填。非零时只允许操作本代连接。
+	// Generation 在背包查询与订阅、消息等待和插件消息操作时必填。非零时只允许操作本代连接。
 	Generation      uint64          `json:"generation,omitempty"`
 	Addr            string          `json:"addr,omitempty"`
 	Protocol        int32           `json:"protocol,omitempty"`
@@ -84,6 +88,8 @@ type Command struct {
 	DurationMS      int64           `json:"duration_ms,omitempty"`
 	TimeoutMS       int64           `json:"timeout_ms,omitempty"`
 	TargetRequestID string          `json:"target_request_id,omitempty"`
+	// WindowID 仅用于背包查询，默认查询玩家窗口 0。
+	WindowID int32 `json:"window_id,omitempty"`
 }
 
 // EffectiveGameProtocol 返回新字段或旧字段中的游戏协议号。
@@ -142,12 +148,16 @@ type Event struct {
 	Queue *QueueStats `json:"queue,omitempty"`
 	// RequiredActionIndex 从零计数，预检失败时即使动作名不受信任也能定位原始请求。
 	RequiredActionIndex *int `json:"required_action_index,omitempty"`
+	// Attempt 是本次重连序号，从 1 开始，首次拨号不计入重试。
+	Attempt int `json:"attempt,omitempty"`
 	// Sequence 在启用生命周期事件的每个连接代次内从 1 递增。
 	Sequence uint64 `json:"sequence,omitempty"`
 	// SpawnRound 是服务端权威出生位置的轮次。首次进入世界为 1，重生后递增。
 	SpawnRound uint64 `json:"spawn_round,omitempty"`
 	// Message 为下行消息的结构化内容，不使用上行聊天请求作为回显。
 	Message *Message `json:"message,omitempty"`
+	// Inventory 仅在背包查询或订阅事件中出现。
+	Inventory *InventorySnapshot `json:"inventory,omitempty"`
 	// Dropped 为该订阅累计因输出预算不足而未交付的消息数。
 	Dropped uint64 `json:"dropped,omitempty"`
 }

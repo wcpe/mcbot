@@ -5,6 +5,7 @@ import (
 	"errors"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wcpe/mcbot/bot"
@@ -48,9 +49,18 @@ type ipcSession struct {
 	registry          *version.Registry
 	byProtocol        map[int32]ipcActionSet
 	generations       map[string]uint64
+	generationMu      sync.Mutex
+	serial            uint64
+	retired           chan *ipcPlayer
 }
 
 func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
+	if c.Restore && c.Cmd != "subscribe" && c.Cmd != registerChannelCommand {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "restore 仅适用于订阅或频道注册"}
+	}
+	if c.Reconnect != nil && !validReconnect(c) {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "重连须指定合法的离场间隔、次数、请求和连接身份"}
+	}
 	if c.IncludeComponent && (c.Cmd != "subscribe" || c.Category != ipcclient.CategoryMessage) {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
 			ErrorCode: "ipc_invalid_field", Error: "include_component 仅适用于消息订阅"}
@@ -73,7 +83,10 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
 			ErrorCode: "ipc_invalid_field", Error: "订阅字段仅适用于 subscribe 和 unsubscribe"}
 	}
-	if !subscription && !wait && !payload && !isStateSnapshotCommand(c.Cmd) && c.Cmd != "cancel" && c.Generation != 0 {
+	if !inventoryQuery(c.Cmd) && c.WindowID != 0 {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "窗口编号仅适用于背包查询"}
+	}
+	if !subscription && !wait && !payload && !inventoryQuery(c.Cmd) && !isStateSnapshotCommand(c.Cmd) && c.Cmd != "cancel" && c.Cmd != "disconnect" && c.Generation != 0 {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "此命令不支持指定连接代次"}
 	}
 	if c.RequiredActions != nil && c.Cmd != "capabilities" {
@@ -83,7 +96,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	if c.Cmd == "negotiate" {
 		return nil
 	}
-	if s.negotiatedVersion == 0 && (subscription || wait || payload || isStateSnapshotCommand(c.Cmd) || c.Generation != 0 || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
+	if s.negotiatedVersion == 0 && (c.Reconnect != nil || subscription || wait || payload || inventoryQuery(c.Cmd) || isStateSnapshotCommand(c.Cmd) || c.Generation != 0 || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
 		return &ipcEvent{
 			Event:     "protocol_error",
 			RequestID: c.RequestID,
@@ -98,6 +111,9 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 			ErrorCode: "ipc_version_mismatch",
 			Error:     "命令中的 IPC 版本与已协商版本不符",
 		}
+	}
+	if inventoryQuery(c.Cmd) && !validInventoryQuery(c) {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "请检查背包查询的标识、代次与窗口参数"}
 	}
 	if subscription && !validSubscription(c) {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
@@ -142,14 +158,20 @@ var ipcApplicationVersion = sync.OnceValue(func() string {
 })
 
 type ipcBot struct {
-	process    *processControl
-	b          *bot.Bot
-	d          driver
-	done       chan struct{}
-	generation uint64
-	actions    *ipcActionRegistry
-	observers  ipcObservers
-	messages   ipcMessageHistory
+	process       *processControl
+	b             *bot.Bot
+	d             driver
+	done          chan struct{}
+	generation    uint64
+	actions       *ipcActionRegistry
+	observers     ipcObservers
+	messages      ipcMessageHistory
+	spawnReady    chan struct{}
+	awaitingWorld atomic.Bool
+	endReason     string
+	recovery      *ipcRecovery
+	transitions   map[int64]string
+	retire        func()
 
 	// 注册表保证唯一终态，额外的锁保证定时器发布、事件写出与断线按相同次序发生。
 	mu       sync.Mutex
@@ -188,6 +210,9 @@ func (x *ipcBot) endingLocked() bool {
 }
 
 func (x *ipcBot) serve(ev ipcEvent) {
+	if x.retire != nil {
+		defer x.retire()
+	}
 	defer close(x.done)
 	err := x.runConnection(&ev)
 	x.mu.Lock()
@@ -207,8 +232,16 @@ func (x *ipcBot) serve(ev ipcEvent) {
 		ev.Terminal = true
 	}
 	if !expected && err != nil {
-		ev.ErrorCode, ev.Reason = "CONNECT_ENDED", "连接意外中断"
+		ev.ErrorCode, ev.Reason = "CONNECT_ENDED", "network_lost"
+		if ev.Sequence == 0 {
+			ev.Reason = "连接意外中断"
+		} else if errors.Is(err, bot.ErrLoopPanic) {
+			ev.Reason = "internal_error"
+		} else if errors.Is(err, bot.ErrServerKick) {
+			ev.Reason = "server_kick"
+		}
 	}
+	x.endReason = ev.Reason
 	x.process.emit(ev)
 }
 
@@ -278,7 +311,9 @@ func (x *ipcBot) startAsyncAction(c ipcCommand, actions ipcActionSet) error {
 	}
 	// 先在收件箱中登记，再发 accepted，避免控制端见到回执后立刻发出的消息落空。
 	var waitErr *ipcActionError
-	if c.Cmd == waitMessageCommand {
+	if x.awaitingWorld.Load() {
+		waitErr = &ipcActionError{code: ipcActionNotReady, message: "新世界尚未确认出生位置"}
+	} else if c.Cmd == waitMessageCommand {
 		action.wait, waitErr = x.messages.register(c, action.deadline)
 	}
 	x.emitAction(action, ipcclient.IPCActionStatusAccepted, false, nil, "")
@@ -337,7 +372,7 @@ func (x *ipcBot) startAsyncAction(c ipcCommand, actions ipcActionSet) error {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			status = ipcclient.IPCActionStatusTimeout
 			outcome = &ipcActionError{code: ipcActionErrorTimeout, message: "动作执行超时"}
-		} else if errors.Is(ctx.Err(), context.Canceled) {
+		} else if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 			status = ipcclient.IPCActionStatusCancelled
 			outcome = &ipcActionError{code: ipcActionErrorCancelled, message: "动作已取消"}
 		}

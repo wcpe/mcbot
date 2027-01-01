@@ -4,6 +4,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -16,6 +17,12 @@ import (
 	"github.com/wcpe/mcproto/session"
 	"github.com/wcpe/mcproto/version"
 )
+
+// ErrServerKick 表示服务端在游戏阶段明确终止连接，不能作为网络波动自动重试。
+var ErrServerKick = errors.New("服务端主动断开")
+
+// ErrLoopPanic 表示单个连接的回调或网络循环发生异常，不包含回调输入。
+var ErrLoopPanic = errors.New("机器人循环异常已隔离")
 
 // Bot 单个机器人实例。
 type Bot struct {
@@ -46,6 +53,7 @@ type Bot struct {
 	modProfile   *modproto.SimProfile
 	neoforgeNego *modproto.NeoForgeNegotiator
 	closed       chan struct{}
+	loopFailed   atomic.Bool
 	announceOnce chan struct{}
 	announceSync sync.Once
 	spawnCh      chan struct{}
@@ -58,6 +66,12 @@ type Bot struct {
 	// OnSpawnRound 在首次进入世界和每次重生后确认位置时触发，轮次从 1 开始。
 	// 普通位置校正不会触发该回调。回调在收包循环内执行，应快速返回。
 	OnSpawnRound func(round int64)
+	// OnWorldReset 在旧世界失效后同步通知，不代表新世界已就绪。
+	OnWorldReset func(reason string)
+	// OnPlayResume 在重配置完成或同连接换服后恢复显式声明，失败时结束该连接。
+	OnPlayResume     func() error
+	resumeOnPosition bool
+	reconfigured     bool
 	// OnPayload 在分发前同步观察游戏阶段下行负载。回调不能阻塞，跨回调保存数据须复制。
 	OnPayload func(channel string, data []byte)
 	// OnSystemMessage 旁观已解码的普通系统消息，忽略动作栏。回调不得阻塞收包。
@@ -78,7 +92,7 @@ type Bot struct {
 	// 用方创建 NewEntityTracker 赋值后，消费循环自动维护。
 	Entities *EntityTracker
 	// Inventory 背包/窗口状态表（nil 则不跟踪——零开销 opt-in）。
-	// 赋值 NewInventoryTracker() 后消费 window_items/set_slot 维护权威槽位。
+	// 连接前赋值 NewInventoryTracker()，每个连接独占一份。
 	Inventory *InventoryTracker
 	// World 地面高度表（nil 则关闭重力模拟——零开销 opt-in）。
 	// 赋值后启用 vanilla 对齐的重力落地物理：20hz 积分垂直速度，
@@ -276,10 +290,12 @@ func (b *Bot) notifyLogin() (err error) {
 
 // Run 读循环：分派 keepalive/传送确认直到断开。
 func (b *Bot) Run() (runErr error) {
+	motionDone := make(chan struct{})
 	defer func() {
-		if cause := recover(); cause != nil {
-			runErr = fmt.Errorf("收包异常: %v", cause)
+		if recover() != nil || b.loopFailed.Load() {
+			runErr = ErrLoopPanic
 		}
+		b.Inventory.disconnect()
 		// 断开原因先于 Done 写入：等待 Done 的调用方可直接读到原因。
 		if b.OnDisconnect != nil && runErr != nil {
 			func() {
@@ -289,8 +305,12 @@ func (b *Bot) Run() (runErr error) {
 		}
 		close(b.closed)
 		b.Close()
+		<-motionDone
+		if b.loopFailed.Load() {
+			runErr = ErrLoopPanic
+		}
 	}()
-	go b.motionLoop()
+	go func() { defer close(motionDone); b.motionLoop() }()
 	buf := make([]byte, 64*1024)
 	for {
 		payloads, err := b.conn.ReadPayload(buf)
@@ -306,6 +326,9 @@ func (b *Bot) Run() (runErr error) {
 				fmt.Fprintf(os.Stderr, "[pkt] %s\n", name)
 			}
 			if err != nil {
+				if name == "kick_disconnect" || name == "disconnect" {
+					return fmt.Errorf("%w: %w", ErrServerKick, err)
+				}
 				return err
 			}
 			if b.waitingForProgress.Load() && name != "update_time" {
@@ -321,6 +344,13 @@ func (b *Bot) Run() (runErr error) {
 				switch name {
 				case "player_chat", "profileless_chat", "system_chat", "action_bar":
 					b.observeMessage(name, stripPacketID(p))
+				}
+			}
+			if b.Inventory != nil {
+				switch name {
+				case "open_window", "open_horse_window", "close_window", "held_item_slot", "set_cursor_item", "set_player_inventory":
+					b.observeInventory(name, stripPacketID(p))
+					continue
 				}
 			}
 			if name == "start_configuration" {
@@ -416,6 +446,11 @@ func (b *Bot) handleStartConfiguration(pending [][]byte) error {
 	}
 	b.configuring.Store(true)
 	defer b.configuring.Store(false)
+	b.resetWorld()
+	b.worldInvalidated("reconfiguration")
+	if b.OnStateChange != nil {
+		b.OnStateChange(b.State())
+	}
 	b.registrationMu.Lock()
 	b.declared = nil
 	b.registrationMu.Unlock()
@@ -429,12 +464,13 @@ func (b *Bot) handleStartConfiguration(pending [][]byte) error {
 	if err := b.traverseConfiguration(b.conn.Conn); err != nil {
 		return fmt.Errorf("重新进入 configuration 阶段失败: %w", err)
 	}
-	return nil
+	return b.resumePlay()
 }
 
 func (b *Bot) recoverLoop(scope string) {
-	if cause := recover(); cause != nil {
-		fmt.Fprintf(os.Stderr, "[%s] %s 异常已隔离: %v\n", b.Username, scope, cause)
+	if recover() != nil {
+		b.loopFailed.Store(true)
+		fmt.Fprintf(os.Stderr, "%s 异常已隔离\n", scope)
 		b.Close()
 	}
 }
@@ -466,6 +502,7 @@ func (b *Bot) canJumpLocked() bool {
 
 // Close 关闭连接。
 func (b *Bot) Close() {
+	b.Inventory.disconnect()
 	if b.conn != nil {
 		b.confirmMu.Lock()
 		defer b.confirmMu.Unlock()

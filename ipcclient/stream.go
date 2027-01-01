@@ -38,7 +38,9 @@ type QueueStats struct {
 	// DroppedMessages 统计输出拥塞期间未能交付的订阅消息份数。
 	DroppedMessages uint64 `json:"dropped_messages,omitempty"`
 	// DroppedPayloads 单独统计因输出拥塞而丢弃的插件消息份数。
-	DroppedPayloads   uint64 `json:"dropped_payloads,omitempty"`
+	DroppedPayloads uint64 `json:"dropped_payloads,omitempty"`
+	// DroppedInventory 统计输出拥塞期间未能交付的背包更新份数。
+	DroppedInventory  uint64 `json:"dropped_inventory,omitempty"`
 	PeakControlFrames int    `json:"peak_control_frames"`
 	PeakControlBytes  int    `json:"peak_control_bytes"`
 	PeakTelemetry     int    `json:"peak_telemetry"`

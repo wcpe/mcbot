@@ -18,7 +18,7 @@ const (
 
 func ipcStreamCapabilities() *ipcclient.EventStream {
 	return &ipcclient.EventStream{
-		Categories:      []string{ipcclient.CategoryBlockChange, ipcclient.CategoryMessage, ipcclient.CategoryPayload, ipcclient.CategoryPositionCorrection, ipcclient.CategoryState},
+		Categories:      []string{ipcclient.CategoryBlockChange, ipcclient.CategoryInventory, ipcclient.CategoryMessage, ipcclient.CategoryPayload, ipcclient.CategoryPositionCorrection, ipcclient.CategoryState},
 		MaxCommandBytes: ipcclient.MaxCommandBytes, MaxEventBytes: ipcclient.MaxEventBytes,
 		MaxControlFrames: ipcControlFrames, MaxControlBytes: ipcControlBytes,
 		MaxSubscriptions: ipcMaxSubscriptions, MaxSubscriptionsPerBot: ipcMaxSubscriptionsPerBot,
@@ -50,6 +50,7 @@ type ipcSubscription struct {
 	channel      string
 	payloadEpoch uint64 // 注销时递增，阻止编码中的旧事件跨过注销回执。
 	component    bool
+	restore      bool
 	dropped      uint64
 	pending      *list.Element
 	coalesced    uint64
@@ -133,6 +134,9 @@ func (x *ipcBot) detachObservers() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for _, s := range x.observers.byID {
+		if s.restore && x.recovery != nil {
+			x.recovery.subs = append(x.recovery.subs, ipcSubscription{id: s.id, category: s.category, channel: s.channel, component: s.component, restore: true})
+		}
 		q.detachLocked(s)
 	}
 }
@@ -147,6 +151,9 @@ func (x *ipcBot) corrected(p session.PlayerPose) {
 }
 
 func (x *ipcBot) stateChanged(s bot.State) {
+	if s.Ready {
+		x.awaitingWorld.Store(false)
+	}
 	if !s.Ready && s.WorldSeq > 0 {
 		x.invalidatePositionSamples()
 	}
@@ -251,6 +258,9 @@ func (p *processControl) subscription(c ipcCommand, x *ipcBot) {
 		return
 	}
 	ev.SubscriptionID = c.SubscriptionID
+	// 自动重连也能新增监听，预算检查和回执入队必须与恢复串行。
+	p.outMu.Lock()
+	defer p.outMu.Unlock()
 	q := p.ipc
 	q.mu.Lock()
 	s := x.observers.byID[c.SubscriptionID]
@@ -258,28 +268,26 @@ func (p *processControl) subscription(c ipcCommand, x *ipcBot) {
 	switch {
 	case c.Cmd == "unsubscribe" && s == nil:
 		ev.ErrorCode, ev.Error = "subscription_not_found", "当前连接没有该订阅"
-	case c.Cmd == "unsubscribe" && s.category == ipcclient.CategoryPayload && c.Generation == 0:
-		ev.ErrorCode, ev.Error = "ipc_invalid_field", "取消插件消息订阅必须指定连接代次"
+	case c.Cmd == "unsubscribe" && (s.category == ipcclient.CategoryPayload || s.category == ipcclient.CategoryInventory) && c.Generation == 0:
+		ev.ErrorCode, ev.Error = "ipc_invalid_field", "取消该订阅必须指定连接代次"
 	case c.Cmd == "unsubscribe":
 		// 已被写协程取走的样本一定先于取消回执写出，仍在队列中的样本直接摘除。
 		q.detachLocked(s)
 		ev.Event, ev.Category, ev.Coalesced = "unsubscribed", s.category, s.coalesced
-	case s != nil && (s.category != c.Category || s.channel != c.Channel || s.component != c.IncludeComponent):
-		ev.ErrorCode, ev.Error = "subscription_conflict", "订阅标识已用于其他类别、频道或组件选项"
+	case s != nil && (s.category != c.Category || s.channel != c.Channel || s.component != c.IncludeComponent || s.restore != c.Restore):
+		ev.ErrorCode, ev.Error = "subscription_conflict", "订阅标识已用于其他类别、频道、组件或恢复选项"
 	case s != nil:
 		ev.Event, ev.Category, ev.Coalesced = "subscribed", s.category, s.coalesced
 	case q.subscriptions >= ipcMaxSubscriptions || len(x.observers.byID) >= ipcMaxSubscriptionsPerBot:
 		ev.ErrorCode, ev.Error = "subscription_limit", "订阅数已达上限"
 	default:
-		add = &ipcSubscription{owner: &x.observers, botID: c.ID, generation: x.generation, id: c.SubscriptionID, category: c.Category, component: c.IncludeComponent, channel: c.Channel}
+		add = &ipcSubscription{owner: &x.observers, botID: c.ID, generation: x.generation, id: c.SubscriptionID, category: c.Category, component: c.IncludeComponent, channel: c.Channel, restore: c.Restore}
 		ev.Event, ev.Category, ev.Channel = "subscribed", c.Category, c.Channel
 	}
 	if s != nil && ev.ErrorCode == "" {
 		ev.Dropped, ev.Channel = s.dropped, s.channel
 	}
 	q.mu.Unlock()
-	p.outMu.Lock()
-	defer p.outMu.Unlock()
 	q.pushLocked(ev, add)
 }
 
@@ -290,6 +298,9 @@ func validSubscription(c ipcCommand) bool {
 	}
 	if c.Cmd == "unsubscribe" {
 		return c.Category == ""
+	}
+	if c.Category == ipcclient.CategoryInventory {
+		return c.Generation > 0 && len(c.RequestID) <= ipcMaxSubscriptionIDBytes
 	}
 	if c.Category == ipcclient.CategoryPayload {
 		return c.Generation > 0 && len(c.RequestID) <= ipcMaxSubscriptionIDBytes && validPayloadChannel(c.Channel)

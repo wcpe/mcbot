@@ -68,9 +68,22 @@ func (c ipcCall) payload() error {
 		err = x.b.SendPayload(c.Channel, data)
 	case registerChannelCommand:
 		err = x.b.SetChannelRegistration(c.Channel, true)
+		if err == nil && x.recovery != nil {
+			if c.Restore {
+				if x.recovery.channels == nil {
+					x.recovery.channels = make(map[string]struct{})
+				}
+				x.recovery.channels[c.Channel] = struct{}{}
+			} else {
+				delete(x.recovery.channels, c.Channel)
+			}
+		}
 	case unregisterChannelCommand:
 		err = x.b.SetChannelRegistration(c.Channel, false)
 		if err == nil {
+			if x.recovery != nil {
+				delete(x.recovery.channels, c.Channel)
+			}
 			x.invalidatePayloads(c.Channel)
 		}
 	}

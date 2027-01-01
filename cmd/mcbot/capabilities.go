@@ -92,7 +92,7 @@ func (s *ipcSession) capabilities(c ipcCommand, x *ipcBot) ipcEvent {
 				return ev
 			}
 			protocol, state = x.b.Protocol, "connected"
-			ready = x.b.ActionReadiness()
+			ready = x.readiness()
 		}
 	}
 	ev.GameProtocol = protocol
@@ -126,7 +126,7 @@ func (s *ipcSession) capabilities(c ipcCommand, x *ipcBot) ipcEvent {
 		IPCSpawnProfiles: []string{"vanilla"}, WorkerFeatures: workerFeatures(),
 		Actions: make([]ipcclient.CapabilityAction, 0, len(ipcActionNames)),
 		Events: []string{ipcclient.IPCActionEvent, "action_error", "behavior_changed", "capabilities",
-			"connect_failed", "connected", "disconnected", "exiting", "login", "message", "negotiated", "payload", "pong", "protocol_error", "ready", "respawned", "spawned",
+			"connect_failed", "connected", "disconnected", "exiting", "inventory", "login", "message", "negotiated", "payload", "pong", "protocol_error", "ready", "reconnect", "respawned", "spawned",
 			"state", "subscribed", "telemetry", "unsubscribed"},
 		EventStream: ipcStreamCapabilities(),
 	}
