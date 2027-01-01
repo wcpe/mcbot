@@ -128,6 +128,7 @@ func (rt *jmRuntime) emitBotErrorFor(err error, defaultBotID string) {
 
 // jmBotInstance 单 bot 运行时账本。
 type jmBotInstance struct {
+	game                 *gameControl
 	cfg                  jmBotConfig
 	ctx                  context.Context
 	cancel               context.CancelFunc

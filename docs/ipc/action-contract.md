@@ -54,6 +54,14 @@ sidebar_position: 2
 
 普通 IPC 的旧字段和命令保持不变。旧 Worker 的 `move` 仍是走向目标，旧 IPC 的 `move` 仍是绝对位置包。新编排统一使用显式的 `move_to`，需要绝对位置包的 Worker 调用可以使用 `bot_op` 的 `move`。
 
-JianManager 当前发布的 gRPC `ScriptStep` 只有 `action`、`message`、`pos`、`durationMs`、`command` 和 `text`。因此窗口、槽位、实体和手等参数已经在 JSON Worker 与场景入口统一，gRPC 旧消息的字段补齐属于后续协议变更，不能在 mcbot 内伪造这些字段。
+JianManager 当前发布的 gRPC `ScriptStep` 只有 `action`、`message`、`pos`、`durationMs`、`command` 和 `text`。因此窗口、槽位、实体和手等参数已经在 JSON Worker 与场景入口统一，旧消息仍使用原有字段。独立 Bot 的扩展由下述服务提供。
 
 动作执行层不把客户端写入成功当作服务端业务成功。方块变更、实体受击、窗口状态等验收仍以服务端 harness 的观察结果为准。
+
+## 独立 Bot 游戏交互
+
+在 JianManager Worker 的本地 gRPC 通道上增加 `botgame.v1.BotGameService`，无需新增监听地址。与普通 IPC、旧 `run-script` 和压测会话分开。协议源为 JianManager 仓库的 `proto/bot_game.proto`，在该仓库设置 `MCBOT_DIR` 后运行 `scripts/gen-bot-game.sh`，同步本模块 `internal/botgamepb` 生成文件。旧版本会返回 gRPC Unimplemented。
+
+- `Snapshot` 仅查询已连接的独立 Bot。结果含连接标识、世界轮次、生命值和食物的可用性、视角、地形、最近 48 个范围内实体、玩家背包与当前容器，以及最近 32 条接收消息。选中槽只采用服务端下发的值，未知时返回 -1。窗口完整同步后再开放点击。独立 Bot 默认启用物理模拟，保留显式关闭设置。
+- `Act` 需要当前连接标识、世界轮次、空闲行为和空闲脚本通道。支持聊天、命令、行走、停止、视角、跳跃、重生、切换和使用物品、点击与关闭窗口、方块和实体交互。点击前核对窗口编号及状态版本。目标超距、攻击玩家或未确认死亡即重生均会被拒绝。
+- 回执包含动作名和发送前的消息游标。控制面据此观察后续文本、位置、物品、生命值或窗口变化。消息可能并发到达，业务测试应选择可区分的关键字。受理动作不证明服务端已执行、伤害生效或方块改变。

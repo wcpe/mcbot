@@ -233,7 +233,12 @@ func (rt *jmRuntime) runBot(i *jmBotInstance) {
 	}
 	// JM 编排需要可查询的权威背包状态：库层默认关闭，这里按运行时显式启用。
 	b.Inventory = bot.NewInventoryTracker()
-	if resolveBotPhysicsEnabled(cfg) {
+	// 独立 Bot 可在空闲时接管键盘，仍遵守明确关闭物理的配置。
+	if i.scenario == nil && cfg.SessionID == "" && cfg.Generation == 0 && cfg.ConfigHash == "" {
+		i.game = newGameControl()
+		b.OnMessage = i.game.record
+	}
+	if resolveBotPhysicsEnabled(cfg) || (i.game != nil && cfg.DisablePhysics == nil) {
 		b.World = bot.NewWorldStore()
 	}
 	addr := net.JoinHostPort(strings.TrimSuffix(strings.TrimPrefix(cfg.Host, "["), "]"), strconv.Itoa(cfg.Port))
