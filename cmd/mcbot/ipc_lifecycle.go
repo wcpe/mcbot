@@ -2,7 +2,7 @@ package main
 
 const ipcMaxGenerationIDs = 4096
 
-// 只在控制循环中分配代次。旧客户端沿用进程序号，切换观察模式时也不能复用旧连接的代次。
+// 拨号前持有会话代次锁。旧客户端沿用进程序号，切换观察模式时也不能复用旧连接的代次。
 // 长期运行时限制历史标识占用。超出预算的标识始终使用进程序号，避免淘汰后从 1 重新计数。
 func (s *ipcSession) connectionGeneration(id string, serial uint64, observe bool) uint64 {
 	if len(id) > ipcMaxSubscriptionIDBytes {
@@ -50,7 +50,10 @@ func (x *ipcBot) runConnection(ev *ipcEvent) error {
 			}
 			ev.Sequence++
 			x.process.emit(ipcEvent{Event: name, ID: ev.ID, Generation: ev.Generation,
-				GameProtocol: ev.GameProtocol, Sequence: ev.Sequence, SpawnRound: uint64(sent)})
+				GameProtocol: ev.GameProtocol, Sequence: ev.Sequence, SpawnRound: uint64(sent), Reason: x.transitionReason(sent)})
+			if sent == 1 && x.spawnReady != nil {
+				close(x.spawnReady)
+			}
 		}
 		if done {
 			return err

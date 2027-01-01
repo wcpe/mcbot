@@ -46,6 +46,9 @@ func (s *ipcSession) runAction(c ipcCommand, x *ipcBot, report func(error)) (err
 		if !registered {
 			return &bot.ActionError{Code: bot.ActionErrorUnsupported, Message: "未知的普通 IPC 动作"}
 		}
+		if x.awaitingWorld.Load() {
+			return &bot.ActionError{Code: ipcActionNotReady, Message: "新世界尚未确认出生位置"}
+		}
 		return action.run(call)
 	}
 	if !registered && c.Cmd != "cancel" {
@@ -69,7 +72,10 @@ func (s *ipcSession) runAction(c ipcCommand, x *ipcBot, report func(error)) (err
 
 // 协商后的异步请求在工作协程中检查就绪条件，保留 accepted 和唯一终态。
 func (actions ipcActionSet) dispatch(c ipcCall) error {
-	if err := actions.check(c.Cmd, c.inst.b.ActionReadiness(), "connected"); err != nil {
+	if c.ctx != nil && c.ctx.Err() != nil {
+		return c.ctx.Err()
+	}
+	if err := actions.check(c.Cmd, c.inst.readiness(), "connected"); err != nil {
 		return err
 	}
 	return actions[c.Cmd].run(c)
@@ -150,7 +156,7 @@ func (c ipcCall) behave() error {
 		}
 	}
 	behaviorErrors := make(chan error, 1)
-	c.inst.d.start(c.ctx, b, plan, func(err error) {
+	done := c.inst.d.start(c.ctx, b, plan, func(err error) {
 		if c.waitBehavior {
 			select {
 			case behaviorErrors <- err:
@@ -167,6 +173,14 @@ func (c ipcCall) behave() error {
 		select {
 		case err := <-behaviorErrors:
 			return err
+		case <-done:
+			// 旧行为的子上下文由切换方取消，父请求本身可能仍有效。
+			select {
+			case err := <-behaviorErrors:
+				return err
+			default:
+				return context.Canceled
+			}
 		case <-c.ctx.Done():
 			return c.ctx.Err()
 		case <-b.Done():

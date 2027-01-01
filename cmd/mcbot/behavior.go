@@ -284,15 +284,18 @@ func (d *driver) stopLocked() {
 }
 func (d *driver) halt() { d.mu.Lock(); defer d.mu.Unlock(); d.stopLocked() }
 
-func (d *driver) start(parent context.Context, b *bot.Bot, plan behaviorPlan, report func(error)) {
-	d.startObserved(parent, b, plan, report, nil)
+func (d *driver) start(parent context.Context, b *bot.Bot, plan behaviorPlan, report func(error)) <-chan struct{} {
+	return d.startObserved(parent, b, plan, report, nil)
 }
 
 type behaviorEventSink func(typ string, data map[string]any)
 
-func (d *driver) startObserved(parent context.Context, b *bot.Bot, plan behaviorPlan, report func(error), events behaviorEventSink) {
+func (d *driver) startObserved(parent context.Context, b *bot.Bot, plan behaviorPlan, report func(error), events behaviorEventSink) <-chan struct{} {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if parent.Err() != nil {
+		return parent.Done()
+	}
 	d.stopLocked()
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
@@ -301,9 +304,9 @@ func (d *driver) startObserved(parent context.Context, b *bot.Bot, plan behavior
 		defer close(done)
 		defer cancel()
 		defer func() {
-			if cause := recover(); cause != nil {
+			if recover() != nil {
 				b.Close()
-				report(fmt.Errorf("行为异常已隔离: %v", cause))
+				report(fmt.Errorf("行为异常已隔离"))
 			}
 		}()
 		select {
@@ -317,6 +320,7 @@ func (d *driver) startObserved(parent context.Context, b *bot.Bot, plan behavior
 			report(err)
 		}
 	}()
+	return done
 }
 
 func pause(ctx context.Context, b *bot.Bot, d time.Duration) error {

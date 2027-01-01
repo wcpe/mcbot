@@ -9,7 +9,7 @@
    "want": [{"event":"action_error","request_id":"不支持","ipc_version":1,"game_protocol":763,"error_code":"ACTION_UNSUPPORTED","error":"普通 IPC 未注册该动作","required_action_index":1}]},
   {"send": [{"cmd":"spawn","id":"a","request_id":"拒绝","addr":"example.invalid:25565","username":"CompatA","game_protocol":763,"lifecycle_events":true}],
    "peer": [{"id":"a","op":"reject"}],
-   "want": [{"event":"connect_failed","id":"a","request_id":"拒绝","game_protocol":763,"generation":1,"sequence":1,"terminal":true,"error_code":"CONNECT_FAILED","error":"登录或配置协商失败"}]},
+   "want": [{"event":"connect_failed","id":"a","request_id":"拒绝","game_protocol":763,"generation":1,"sequence":1,"terminal":true,"reason":"login_rejected","error_code":"CONNECT_FAILED","error":"登录或配置协商失败"}]},
   {"send": [{"cmd":"spawn","id":"b","request_id":"配置中断","addr":"example.invalid:25565","username":"CompatB","game_protocol":767,"lifecycle_events":true}],
    "peer": [{"id":"b","op":"login"}],
    "want": [{"event":"login","id":"b","request_id":"配置中断","game_protocol":767,"generation":1,"sequence":1}]},

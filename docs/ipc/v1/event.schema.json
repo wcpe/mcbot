@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["event"],
   "properties": {
-    "event": {"enum": ["action", "action_error", "behavior_changed", "capabilities", "connect_failed", "connected", "disconnected", "exiting", "login", "message", "negotiated", "payload", "pong", "protocol_error", "ready", "respawned", "spawned", "state", "subscribed", "telemetry", "unsubscribed"]},
+    "event": {"enum": ["action", "action_error", "behavior_changed", "capabilities", "connect_failed", "connected", "disconnected", "exiting", "inventory", "login", "message", "negotiated", "payload", "pong", "protocol_error", "ready", "reconnect", "respawned", "spawned", "state", "subscribed", "telemetry", "unsubscribed"]},
     "id": {"$ref": "#/$defs/text"},
     "request_id": {"$ref": "#/$defs/text"},
     "error": {"$ref": "#/$defs/text"},
@@ -20,7 +20,8 @@
     "supported_ipc_versions": {"type": "array", "minItems": 1, "items": {"type": "integer"}, "contains": {"const": 1}},
     "game_protocol": {"$ref": "#/$defs/int32"},
     "action": {"$ref": "#/$defs/text"},
-    "status": {"enum": ["accepted", "completed", "failed", "cancelled", "timeout"]},
+    "attempt": {"type": "integer", "minimum": 1, "maximum": 10},
+    "status": {"enum": ["accepted", "waiting", "connecting", "completed", "failed", "cancelled", "timeout"]},
     "terminal": {"const": true, "description": "缺省为 false。旧模式的连接结束事件也省略此字段。"},
     "generation": {"$ref": "#/$defs/positive"},
     "target_request_id": {"$ref": "#/$defs/text"},
@@ -33,6 +34,7 @@
       "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$",
       "if": {"minLength": 1398104}, "then": {"pattern": "==$"}
     },
+    "inventory": {"$ref": "#/$defs/inventory"},
     "message": {"$ref": "#/$defs/message"},
     "dropped": {"$ref": "#/$defs/positive"},
     "coalesced": {"$ref": "#/$defs/positive"},
@@ -116,6 +118,7 @@
       "if": {"properties": {"event": {"const": "action"}}},
       "then": {
         "required": ["id", "generation", "request_id", "action", "status"],
+        "properties": {"status": {"enum": ["accepted", "completed", "failed", "cancelled", "timeout"]}},
         "if": {"properties": {"status": {"const": "accepted"}}},
         "then": {"properties": {"terminal": false, "error_code": false, "error": false}},
         "else": {
@@ -125,15 +128,48 @@
           "else": {"required": ["error_code", "error"]}
         }
       },
-      "else": {"properties": {"status": false}}
+      "else": {
+        "if": {"properties": {"event": {"const": "reconnect"}}},
+        "then": {
+          "required": ["id", "request_id", "status"],
+          "properties": {"status": {"enum": ["waiting", "connecting", "completed", "failed", "cancelled"]}},
+          "if": {"properties": {"status": {"enum": ["waiting", "connecting"]}}},
+          "then": {"required": ["generation", "attempt"], "properties": {"terminal": false, "error_code": false}},
+          "else": {
+            "required": ["terminal", "reason"],
+            "if": {"properties": {"status": {"const": "completed"}}},
+            "then": {"required": ["generation", "attempt"], "properties": {"error_code": false}},
+            "else": {"required": ["error_code"]}
+          }
+        },
+        "else": {"properties": {"status": false}}
+      }
+    },
+    {
+      "if": {"required": ["attempt"]},
+      "then": {"properties": {"event": {"const": "reconnect"}}}
     },
     {
       "if": {"required": ["terminal"]},
-      "then": {"properties": {"event": {"enum": ["action", "connect_failed", "disconnected"]}}}
+      "then": {"properties": {"event": {"enum": ["action", "connect_failed", "disconnected", "reconnect"]}}}
     },
     {
       "if": {"properties": {"event": {"const": "action"}, "action": {"const": "cancel"}}, "required": ["action"]},
       "then": {"required": ["target_request_id"]}
+    },
+    {
+      "if": {"properties": {"event": {"const": "inventory"}}},
+      "then": {
+        "required": ["id", "generation", "inventory"],
+        "properties": {"action": false, "coalesced": false, "generation": {"minimum": 1}},
+        "if": {"properties": {"inventory": {"properties": {"kind": {"const": "snapshot"}}}}},
+        "then": {"required": ["request_id"], "properties": {"subscription_id": false, "category": false, "dropped": false}},
+        "else": {
+          "required": ["subscription_id", "category"],
+          "properties": {"category": {"const": "inventory"}, "request_id": false, "inventory": {"properties": {"revision": {"minimum": 1}}}}
+        }
+      },
+      "else": {"properties": {"inventory": false}}
     },
     {
       "if": {"properties": {"event": {"const": "message"}}},
@@ -157,7 +193,7 @@
     },
     {
       "if": {"required": ["dropped"]},
-      "then": {"required": ["category"], "properties": {"event": {"enum": ["message", "payload", "subscribed", "unsubscribed"]}, "category": {"enum": ["message", "payload"]}}}
+      "then": {"required": ["category"], "properties": {"event": {"enum": ["inventory", "message", "payload", "subscribed", "unsubscribed"]}, "category": {"enum": ["inventory", "message", "payload"]}}}
     },
     {
       "if": {"properties": {"event": {"const": "payload"}}},
@@ -272,6 +308,52 @@
         "max_inbound_payload_bytes": {"$ref": "#/$defs/positive"}
       }
     },
+    "inventoryItem": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": {"enum": ["unknown", "empty", "unknown_item", "item"]},
+        "item_id": {"$ref": "#/$defs/int32", "minimum": 0},
+        "count": {"$ref": "#/$defs/int32", "minimum": 1}
+      },
+      "if": {"properties": {"status": {"const": "item"}}},
+      "then": {"required": ["item_id", "count"]},
+      "else": {
+        "properties": {"item_id": false},
+        "if": {"properties": {"status": {"enum": ["unknown", "empty"]}}},
+        "then": {"properties": {"count": false}}
+      }
+    },
+    "inventorySlot": {
+      "type": "object",
+      "required": ["slot", "item"],
+      "properties": {
+        "slot": {"type": "integer", "minimum": 0, "maximum": 1023},
+        "item": {"$ref": "#/$defs/inventoryItem"}
+      }
+    },
+    "inventory": {
+      "type": "object",
+      "required": ["kind", "revision", "window_id", "active_window_id", "complete", "cursor"],
+      "properties": {
+        "kind": {"enum": ["snapshot", "items", "slot", "cursor", "selected", "open", "close", "reset", "unknown_component", "invalid_item"]},
+        "revision": {"$ref": "#/$defs/uint64"},
+        "window_id": {"$ref": "#/$defs/int32", "minimum": 0},
+        "active_window_id": {"$ref": "#/$defs/int32", "minimum": 0},
+        "state_id": {"$ref": "#/$defs/int32", "minimum": 0},
+        "selected_slot": {"type": "integer", "minimum": 0, "maximum": 8},
+        "complete": {"type": "boolean"},
+        "slots": {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/inventorySlot"}},
+        "cursor": {"$ref": "#/$defs/inventoryItem"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "slot"}}}, "then": {"required": ["slots"], "properties": {"slots": {"minItems": 1, "maxItems": 1}}}},
+        {"if": {"properties": {"kind": {"const": "items"}}}, "then": {"required": ["state_id"], "properties": {"complete": {"const": true}}}},
+        {"if": {"properties": {"kind": {"const": "selected"}}}, "then": {"required": ["selected_slot"]}},
+        {"if": {"properties": {"kind": {"enum": ["slot", "items", "snapshot"]}}}, "else": {"properties": {"slots": false}}},
+        {"if": {"properties": {"window_id": {"const": 0}}}, "then": {"properties": {"slots": {"maxItems": 46, "items": {"properties": {"slot": {"maximum": 45}}}}}}}
+      ]
+    },
     "message": {
       "type": "object",
       "required": ["cursor", "received_at_ms", "spawn_round", "kind", "packet", "text", "literal"],
@@ -321,6 +403,7 @@
         "coalesced": {"$ref": "#/$defs/uint64"},
         "discarded": {"$ref": "#/$defs/uint64"},
         "dropped_messages": {"$ref": "#/$defs/positive"},
+        "dropped_inventory": {"$ref": "#/$defs/positive"},
         "dropped_payloads": {"$ref": "#/$defs/positive"}
       }
     },

@@ -23,9 +23,12 @@ mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库�
 | [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0) | v0.13.0 | IPC v1、版本协商和异步动作生命周期 / 0.2.0 | `accepted` 表示受理，终态为 `completed`、`failed`、`cancelled` 或 `timeout`。请求按连接代次隔离 |
 | [v0.34.0](https://github.com/wcpe/mcbot/releases/tag/v0.34.0) | v0.13.0 | IPC v1、按连接代次报告生命周期 / 0.2.0 | 消息订阅与等待接入前的回退版本 |
 | [v0.35.0](https://github.com/wcpe/mcbot/releases/tag/v0.35.0) | [v0.14.0](https://github.com/wcpe/mcproto/releases/tag/v0.14.0) | IPC v1、[消息订阅与等待](../ipc/messages.md) / 0.2.0 | 763 和 767 的聊天、系统消息、动作栏、历史游标、取消和重连隔离 |
-| 开发中 | [v0.15.0](https://github.com/wcpe/mcproto/releases/tag/v0.15.0) | IPC v1、[二进制插件消息](../ipc/payloads.md) / 0.2.0 | 763 的 Forge 队列满处理，763 和 767 的频道声明与消息隔离，768 的连续重配置、频道重申、旧发送函数失效和 NeoForge 超限应答 |
+| [v0.36.0](https://github.com/wcpe/mcbot/releases/tag/v0.36.0)、[v0.36.1](https://github.com/wcpe/mcbot/releases/tag/v0.36.1) | [v0.15.0](https://github.com/wcpe/mcproto/releases/tag/v0.15.0) | IPC v1、[二进制插件消息](../ipc/payloads.md) / 0.2.0 | 763 的 Forge 队列满处理，763 和 767 的频道声明与消息隔离，768 的连续重配置、频道重申、旧发送函数失效和 NeoForge 超限应答 |
+| 开发中 | [v0.16.0](https://github.com/wcpe/mcproto/releases/tag/v0.16.0) | IPC v1、[背包查询与订阅](../ipc/inventory.md) / 0.2.0 | 763 和 767 的全量、单槽、光标与快捷栏，独立模块构建及回退边界 |
 
-消费工具按目标版本核对协议依赖。本次候选程序的 `version --json` 应报告 `mcprotoVersion` 为 `v0.15.0`，`mcprotoReplaced` 为 `false`。用 `consume` 回退到 v0.35.0 时仍应报告 v0.14.0，回退到 v0.34.0 时应报告 v0.13.0。各版本均拒绝本地替换。
+消费工具按目标版本核对协议依赖。本次候选程序的 `version --json` 应报告 `mcprotoVersion` 为 `v0.16.0`，`mcprotoReplaced` 为 `false`。用 `consume` 回退到 v0.36.0 或 v0.36.1 时应报告 v0.15.0，回退到 v0.35.0 时仍应报告 v0.14.0，回退到 v0.34.0 时应报告 v0.13.0。各版本均拒绝本地替换。
+
+mcproto v0.16.0 提供严格的窗口解码、独立光标和直接背包更新，支持宽窗口编号。点击和关窗沿用原 API，无效参数、组件与连接阶段检查更严格。回退到 v0.36.0 或 v0.36.1 时同时恢复旧二进制或 SDK 和依赖，停止背包订阅与查询。仅降级协议库会缺少 `DecodeContainerEvent` 等接口。
 
 mcproto v0.15.0 按[连接阶段与频道规则](https://mcproto.wcpe.top/session/plugin-messages)校验插件消息。使用 `Bot.Connect` 或 `Bot.ConnectContext` 完成登录和配置。测试对端也需要按协议完成握手，不能直接用裸连接发送游戏包。频道应为 `namespace:path`，配置和游戏阶段的上行数据至多 32,767 字节。重配置时旧轮次的发送函数失效，标准注册与注销公告只派发变化的频道。
 
@@ -53,16 +56,16 @@ go version -m ./mcbot-candidate
 
 - 先确认上游标签已发布，阅读变更记录。核对受影响的游戏版本、阶段、公开 API、错误语义、资源开销以及是否改变 IPC 或 Worker 契约。
 - 按需单独提出依赖升级 PR，写明原组合、候选组合、可用回退标签或摘要、行为差异及迁移措施。依赖变更只包含目标模块和确有必要的传递依赖，解释每项额外差异。保留开发用 `go.work`，独立验证时禁用它。
-- 下面用 v0.15.0 示范。命令使用 Bash，PowerShell 会话应先设置 `$env:GOWORK = 'off'`，完成后还原原值。
+- 下面用 v0.16.0 示范。命令使用 Bash，PowerShell 会话应先设置 `$env:GOWORK = 'off'`，完成后还原原值。
 
 ```bash
 export GOWORK=off
-go mod edit -require=github.com/wcpe/mcproto@v0.15.0
+go mod edit '-require=github.com/wcpe/mcproto@v0.16.0'
 go mod tidy
 git diff -- go.mod go.sum
 go mod verify
 go list -mod=readonly -m -json github.com/wcpe/mcproto
-go test -count=1 -tags=standalone -timeout=12m -v ./internal/standalone
+go run -p=2 ./internal/testrun
 ```
 
 - 执行[独立构建检查](../../README.md#独立构建检查)的冷、热缓存两轮。核对外部 SDK、实际安装、IPC 和 Worker。按变更范围补充独立协议对端、真实服务端与资源基准。真服只使用本次服务端 Harness 写出的 `build/mc-testkit/results/*.properties` 判定。缺少结果、错误场景或过期结果均不能验收。

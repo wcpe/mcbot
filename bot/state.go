@@ -50,6 +50,10 @@ func (b *Bot) observeState(name string, body []byte) {
 		return
 	}
 	if name == "window_items" || name == "set_slot" {
+		if b.Inventory != nil {
+			b.observeInventory(name, body)
+			return
+		}
 		// 物品组件可能很大，只读窗口号和状态号前缀即可确认最近一次同步版本。
 		if len(body) < 2 {
 			return
@@ -67,17 +71,13 @@ func (b *Bot) observeState(name string, body []byte) {
 			b.windowState = int32(state)
 		}
 		b.mu.Unlock()
-		if b.Inventory != nil {
-			if packet, ok, err := b.conn.DecodeClientbound(name, body); err == nil && ok {
-				b.Inventory.Apply(name, packet)
-			}
-		}
 		return
 	}
 	m, ok, _ := b.conn.DecodeClientbound(name, body)
 	if !ok || m == nil {
-		if name == "respawn" {
+		if name == "respawn" || name == "login" && b.State().Ready {
 			b.resetWorld()
+			b.worldInvalidated(name)
 			if b.OnStateChange != nil {
 				b.OnStateChange(b.State())
 			}
@@ -86,6 +86,7 @@ func (b *Bot) observeState(name string, body []byte) {
 	}
 	b.mu.Lock()
 	changed := false
+	resetReason := ""
 	switch name {
 	case "update_time":
 		if age, ok := intOf(m["age"]); ok {
@@ -102,10 +103,18 @@ func (b *Bot) observeState(name string, body []byte) {
 			world, _ = info["name"].(string)
 			seed, known = intOf(info["hashedSeed"])
 		}
+		if name == "login" && b.motionReady {
+			b.resetWorldLocked(false)
+			resetReason = "transfer"
+		}
 		if name == "respawn" {
+			resetReason = "respawn"
 			// 同世界死亡重生不保证重发仍在视距内的区块。转服、重配或身份不明时绝不沿用。
 			keep := b.respawnPending && b.healthKnown && b.health <= 0 && world != "" && world == b.dimension && known && b.worldSeedKnown && seed == b.worldSeed
 			b.resetWorldLocked(keep)
+			if keep {
+				resetReason = "death"
+			}
 		}
 		b.dimension = world
 		b.worldSeed, b.worldSeedKnown = seed, known
@@ -140,6 +149,12 @@ func (b *Bot) observeState(name string, body []byte) {
 		}
 	}
 	b.mu.Unlock()
+	if name == "login" || name == "respawn" {
+		b.invalidateWindows()
+	}
+	if resetReason != "" {
+		b.worldInvalidated(resetReason)
+	}
 	if changed && b.OnStateChange != nil {
 		b.OnStateChange(b.State())
 	}
@@ -147,8 +162,9 @@ func (b *Bot) observeState(name string, body []byte) {
 
 func (b *Bot) resetWorld() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.resetWorldLocked(false)
+	b.mu.Unlock()
+	b.invalidateWindows()
 }
 
 func (b *Bot) resetWorldLocked(keepTerrain bool) {
@@ -164,6 +180,8 @@ func (b *Bot) resetWorldLocked(keepTerrain bool) {
 	b.goal = movementGoal{}
 	b.vx, b.vy, b.vz = 0, 0, 0
 	b.windowID, b.windowState = 0, 0
+	b.abilitiesKnown = false
+	b.x, b.y, b.z, b.yaw, b.pit = 0, 0, 0, 0, 0
 	b.sprinting = false
 	b.healthKnown = false
 	b.foodKnown = false
