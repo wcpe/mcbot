@@ -222,6 +222,9 @@ func serveProtocolHarness(conn net.Conn, vreg *version.Registry, protocol int32)
 	if err != nil || !bytes.Equal(response, want) {
 		return fmt.Errorf("keepalive 回包无效: %x", response)
 	}
+	if protocol >= 777 {
+		return checkInitialPose(conn, protocol)
+	}
 	return nil
 }
 
@@ -275,4 +278,42 @@ func compatDecodeVarInt(buf []byte) (int, int) {
 		}
 	}
 	return 0, -1
+}
+
+func checkInitialPose(conn net.Conn, protocol int32) error {
+	// 原版 26.3 与 26.4 的进入世界包。26.4 起去掉种子与调试位，前一游戏模式改用可空编号。
+	join := []byte{0x33, 0, 0, 0, 9, 0, 1}
+	if protocol == 777 {
+		join[0] = 0x32
+	}
+	join = append(join, "\x13minecraft:overworld"...)
+	join = append(join, 5, 3, 3, 0, 1, 0, 0)
+	join = append(join, "\x13minecraft:overworld"...)
+	if protocol == 777 {
+		join = append(join, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 1, 0, 0, 63)
+	} else {
+		join = append(join, 0, 0, 1, 0, 0, 63)
+	}
+	join = append(join, 0, 0)
+
+	if err := compatWriteFrame(conn, join); err != nil {
+		return err
+	}
+	position := byte(0x4a)
+	if protocol == 777 {
+		position = 0x49
+	}
+	// 手写三个双精度值 0.5、-58、6.5，速度和视角为零。
+	xyz := []byte{0x3f, 0xe0, 0, 0, 0, 0, 0, 0, 0xc0, 0x4d, 0, 0, 0, 0, 0, 0, 0x40, 0x1a, 0, 0, 0, 0, 0, 0}
+	frame := append([]byte{position, 1}, xyz...)
+	if err := compatWriteFrame(conn, append(frame, make([]byte, 36)...)); err != nil {
+		return err
+	}
+	for _, want := range [][]byte{{0x21, 0}, append(append([]byte{0, 1}, xyz...), make([]byte, 8)...)} {
+		got, err := compatReadFrame(conn)
+		if err != nil || !bytes.Equal(got, want) {
+			return fmt.Errorf("进服状态或传送确认错误 %x，期望 %x，错误 %v", got, want, err)
+		}
+	}
+	return nil
 }

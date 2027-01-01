@@ -120,3 +120,7 @@ go version -m $file
 默认 CLI、Worker 和 SDK 通过 mcproto 的 `DecodeEntityEvent` 处理相对移动和视角移动。协议 4、5、47 的定点位移及 777 起的插值步统一用 `DeltaBlocks` 换算。每个连接只保存可变的追踪状态，同一协议共享只读布局。全部稳定协议与版本别名可直接使用。
 
 如果应用直接调用 `genproto.Lookup` 或 `DecodeTypedClientbound`，需要显式导入对应的生成包。要一次注册全部协议的静态包，可用 `go build -tags=fullcodecs ./cmd/mcbot`。该选项会增加体积，不增加可连接的游戏版本。可用 `go test -tags=fullcodecs ./bot` 检查注册表。
+
+## 带坐标的首次传送确认
+
+协议 777–779 在游戏阶段收到 `login` 后，首个位置确认会携带绝对坐标。使用 mcproto v0.17.0 时，mcbot 会在同一移动锁内先发送无坐标、无视角的状态包，再确认服务器给出的姿态。后续普通传送不增加状态包。验证时应检查并发进服的服务端移动告警、首个确认与出生坐标，并分别测试压缩开启和关闭。
