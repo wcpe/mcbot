@@ -69,6 +69,10 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID,
 			ErrorCode: "ipc_invalid_field", Error: "lifecycle_events 仅适用于 spawn"}
 	}
+	hasProfile := c.Loader != "" || len(c.Mods) > 0 || len(c.ModChannels) > 0
+	if hasProfile && c.Cmd != "spawn" {
+		return &ipcEvent{Event: "protocol_error", ID: c.ID, RequestID: c.RequestID, ErrorCode: "ipc_invalid_field", Error: "加载器画像仅适用于创建连接"}
+	}
 	subscription := c.Cmd == "subscribe" || c.Cmd == "unsubscribe"
 	wait := c.Cmd == waitMessageCommand
 	payload := isPayloadAction(c.Cmd)
@@ -96,7 +100,7 @@ func (s *ipcSession) validate(c ipcCommand) *ipcEvent {
 	if c.Cmd == "negotiate" {
 		return nil
 	}
-	if s.negotiatedVersion == 0 && (c.Reconnect != nil || subscription || wait || payload || inventoryQuery(c.Cmd) || isStateSnapshotCommand(c.Cmd) || c.Generation != 0 || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
+	if s.negotiatedVersion == 0 && (hasProfile || c.Reconnect != nil || subscription || wait || payload || inventoryQuery(c.Cmd) || isStateSnapshotCommand(c.Cmd) || c.Generation != 0 || c.LifecycleEvents || c.Cmd == "capabilities" || c.RequestID != "" || c.IPCVersion != 0 || c.GameProtocol != 0 || c.TimeoutMS != 0 || c.DurationMS != 0 || c.TargetRequestID != "") {
 		return &ipcEvent{
 			Event:     "protocol_error",
 			RequestID: c.RequestID,

@@ -64,8 +64,12 @@ type Command struct {
 	SpawnRound  uint64 `json:"spawn_round,omitempty"`
 	LiteralOnly bool   `json:"literal_only,omitempty"`
 	// Generation 在背包查询与订阅、消息等待和插件消息操作时必填。非零时只允许操作本代连接。
-	Generation      uint64          `json:"generation,omitempty"`
-	Addr            string          `json:"addr,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
+	Addr       string `json:"addr,omitempty"`
+	// Loader、Mods、ModChannels 仅在协商后创建连接时使用。未填写即为原版。
+	Loader          string          `json:"loader,omitempty"`
+	Mods            []string        `json:"mods,omitempty"`
+	ModChannels     []string        `json:"mod_channels,omitempty"`
 	Protocol        int32           `json:"protocol,omitempty"`
 	GameProtocol    int32           `json:"game_protocol,omitempty"`
 	Username        string          `json:"username,omitempty"`

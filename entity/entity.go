@@ -4,9 +4,12 @@
 package entity
 
 import (
+	"encoding/hex"
+	"strings"
 	"sync"
 
 	"github.com/wcpe/mcproto/data"
+	"github.com/wcpe/mcproto/profile"
 	"github.com/wcpe/mcproto/session"
 )
 
@@ -36,12 +39,35 @@ type Entity struct {
 
 // Tracker 实体表。并发安全。
 type Tracker struct {
-	mu           sync.RWMutex
-	entities     map[int32]*Entity
-	protocol     int32
-	players      map[[16]byte]session.PlayerEntry
-	playerTypeID int32 // 本版本玩家实体类型注册表 id（1.20.2+ spawn_entity 判别）
+	mu       sync.RWMutex
+	entities map[int32]*Entity
+	players  map[[16]byte]session.PlayerEntry
+	*entityLayout
 }
+
+// 同一协议的常量对所有连接只读，避免每个追踪器重复持有整份字段布局。
+type entityLayout struct {
+	protocol               int32
+	features               profile.Features
+	positionUnit, moveUnit float64
+}
+
+func newEntityLayout(p int32) *entityLayout {
+	layout := &entityLayout{protocol: p, features: profile.For(p), positionUnit: 1, moveUnit: relMoveUnit}
+	if p != 0 && layout.features.FixedPoint {
+		layout.positionUnit, layout.moveUnit = 1.0/32, 1.0/32
+	}
+	return layout
+}
+
+var entityLayouts = func() map[int32]*entityLayout {
+	layouts := make(map[int32]*entityLayout, len(data.Versions)+1)
+	layouts[0] = newEntityLayout(0)
+	for _, p := range data.Versions {
+		layouts[p] = newEntityLayout(p)
+	}
+	return layouts
+}()
 
 // NewTracker 建空表。
 func NewTracker() *Tracker {
@@ -52,8 +78,24 @@ func NewTracker() *Tracker {
 // 1.20.2+ 玩家经 spawn_entity 生成，类型 id 逐版本漂移，
 // 数据源 mcproto data.PlayerTypeID（minecraft-data 逐版本实查）。
 func NewTrackerForVersion(protocol int32) *Tracker {
-	t := &Tracker{entities: map[int32]*Entity{}, protocol: protocol, players: make(map[[16]byte]session.PlayerEntry), playerTypeID: data.PlayerTypeID(protocol)}
+	t := &Tracker{entities: map[int32]*Entity{}, players: make(map[[16]byte]session.PlayerEntry)}
+	t.BindProtocol(protocol)
 	return t
+}
+
+// BindProtocol 在连接开始前将无参构造的追踪器绑定到实际协议。
+// 切换协议时旧实体编号不再适用，必须一起清除。
+func (t *Tracker) BindProtocol(p int32) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.entityLayout == nil || t.protocol != p {
+		clear(t.entities)
+		clear(t.players)
+	}
+	t.entityLayout = entityLayouts[p]
+	if t.entityLayout == nil {
+		t.entityLayout = newEntityLayout(p)
+	}
 }
 
 // Get 查实体。
@@ -116,6 +158,14 @@ func (t *Tracker) Reset() {
 	t.entities = make(map[int32]*Entity)
 }
 
+// ResetConnection 在重新配置或切换后端时同时清空玩家资料，避免复用旧服旁观者状态。
+func (t *Tracker) ResetConnection() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	clear(t.entities)
+	clear(t.players)
+}
+
 // NearestNonPlayer 只选择已知怪物，排除掉落物、装饰实体与弹射物。
 func (t *Tracker) NearestNonPlayer(x, y, z float64) (*Entity, float64, bool) {
 	return t.NearestTarget(x, y, z, 0, true)
@@ -158,6 +208,13 @@ func (t *Tracker) UpdatePlayers(entries []session.PlayerEntry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, entry := range entries {
+		if t.features.IntEntityID {
+			continue
+		} // 1.7 没有列表 UUID，玩家名取自生成包。
+		if entry.Removed {
+			delete(t.players, entry.UUID)
+			continue
+		}
 		old := t.players[entry.UUID]
 		if entry.Name == "" {
 			entry.Name = old.Name
@@ -205,6 +262,8 @@ func numberValue(v any) float64 {
 		return float64(n)
 	case int64:
 		return float64(n)
+	case uint64:
+		return float64(n)
 	}
 	return 0
 }
@@ -217,14 +276,33 @@ func byteAngleValue(v any) float32 {
 	return decodeByteAngle(int8(numberValue(v)))
 }
 
-// applyVelocity 按版本量化单位保存实体速度：768-772 为 i16/8000，773+ 为 lpVec3。
+func (t *Tracker) moveEntity(e *Entity, m map[string]any) {
+	e.X += numberValue(m["dX"]) * t.moveUnit
+	e.Y += numberValue(m["dY"]) * t.moveUnit
+	e.Z += numberValue(m["dZ"]) * t.moveUnit
+}
+
+func (t *Tracker) packetVelocity(e *Entity, vals map[string]any) {
+	if t.features.SplitLivingVelocity {
+		if data, ok := vals["objectData"].(map[string]any); ok {
+			vals = data
+		}
+		e.DX = numberValue(vals["velocityX"]) / 8000
+		e.DY = numberValue(vals["velocityY"]) / 8000
+		e.DZ = numberValue(vals["velocityZ"]) / 8000
+		return
+	}
+	t.applyVelocity(e, vals["velocity"])
+}
+
+// applyVelocity 按版本量化单位保存实体速度，773 以前为 i16/8000，后续为 lpVec3。
 func (t *Tracker) applyVelocity(e *Entity, raw any) {
 	m, ok := raw.(map[string]any)
 	if !ok {
 		return
 	}
 	scale := 1.0
-	if t.protocol < 773 {
+	if !t.features.PackedVelocity {
 		scale = 1.0 / 8000.0
 	}
 	e.DX = numberValue(m["x"]) * scale
@@ -232,11 +310,8 @@ func (t *Tracker) applyVelocity(e *Entity, raw any) {
 	e.DZ = numberValue(m["z"]) * scale
 }
 
-// 1.20-1.21 原版 Entity 占 metadata 0-7，LivingEntity 的 DATA_HEALTH_ID 固定为 9。
-const entityMetadataHealthKey = 9
-
 // applyMetadata 从实体元数据条目中提取生命值；其他字段按最小感知原则忽略。
-func applyMetadata(e *Entity, raw any) {
+func (t *Tracker) applyMetadata(e *Entity, raw any) {
 	entries, ok := raw.([]any)
 	if !ok {
 		return
@@ -247,10 +322,10 @@ func applyMetadata(e *Entity, raw any) {
 			continue
 		}
 		key, ok := entry["key"]
-		if !ok || int(numberValue(key)) != entityMetadataHealthKey {
+		if !ok || int(numberValue(key)) != t.features.HealthKey {
 			continue
 		}
-		if typ, _ := entry["type"].(string); typ != "float" {
+		if typ, _ := entry["type"].(string); typ != "float" && (t.features.NamedMetadata || int(numberValue(entry["type"])) != t.features.HealthFloatType) {
 			continue
 		}
 		value, ok := entry["value"]
@@ -292,7 +367,7 @@ func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch name {
-	case "spawn_entity":
+	case "spawn_entity", "spawn_entity_living":
 		if _, ok := vals["type"]; !ok || vals["z"] == nil {
 			return false
 		}
@@ -300,16 +375,22 @@ func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 		e := &Entity{
 			ID:   id(),
 			Type: typ,
-			X:    num("x"), Y: num("y"), Z: num("z"),
+			X:    num("x") * t.positionUnit, Y: num("y") * t.positionUnit, Z: num("z") * t.positionUnit,
 			Yaw: byteAngleValue(vals["yaw"]), Pitch: byteAngleValue(vals["pitch"]),
-			// 1.20.2+ 玩家经本包生成：类型 id 命中版本玩家注册表 id 即玩家
-			IsPlayer: t.playerTypeID > 0 && typ == t.playerTypeID,
 		}
-		t.applyVelocity(e, vals["velocity"])
-		e.UUID, _ = vals["objectUUID"].([16]byte)
-		if meta, ok := data.LookupEntity(t.protocol, typ); ok {
+		t.packetVelocity(e, vals)
+		lookup := data.LookupObject
+		uuid := "objectUUID"
+		if name == "spawn_entity_living" {
+			lookup = data.LookupEntity
+			uuid = "entityUUID"
+		}
+		e.UUID, _ = vals[uuid].([16]byte)
+		if meta, ok := lookup(t.protocol, typ); ok {
 			e.Kind, e.TypeName, e.Name = meta.Kind, meta.Name, meta.Name
+			e.IsPlayer = meta.Kind == data.EntityPlayer
 		}
+		t.applyMetadata(e, vals["metadata"])
 		if e.IsPlayer {
 			t.linkPlayer(e)
 		}
@@ -320,10 +401,17 @@ func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 			ID:       id(),
 			Type:     -1,
 			IsPlayer: true,
-			X:        num("x"), Y: num("y"), Z: num("z"),
+			X:        num("x") * t.positionUnit, Y: num("y") * t.positionUnit, Z: num("z") * t.positionUnit,
 			Yaw: byteAngleValue(vals["yaw"]), Pitch: byteAngleValue(vals["pitch"]),
 		}
 		e.UUID, _ = vals["playerUUID"].([16]byte)
+		if text, ok := vals["playerUUID"].(string); ok {
+			if raw, err := hex.DecodeString(strings.ReplaceAll(text, "-", "")); err == nil && len(raw) == 16 {
+				copy(e.UUID[:], raw)
+			}
+		}
+		e.Name, _ = vals["playerName"].(string)
+		t.applyMetadata(e, vals["metadata"])
 		t.linkPlayer(e)
 		t.entities[e.ID] = e
 		return true
@@ -337,8 +425,15 @@ func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 		}
 		return true
 	case "entity_status":
-		if e := t.entities[id()]; e != nil && num("entityStatus") == 3 {
-			e.Dead = true
+		if e := t.entities[id()]; e != nil {
+			switch num("entityStatus") {
+			case 2:
+				if !t.features.NamedMetadata {
+					e.HurtCount++
+				}
+			case 3:
+				e.Dead = true
+			}
 		}
 		return true
 	case "hurt_animation":
@@ -348,15 +443,23 @@ func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 		return true
 	case "entity_metadata":
 		if e := t.entities[id()]; e != nil {
-			applyMetadata(e, vals["metadata"])
+			t.applyMetadata(e, vals["metadata"])
 		}
 		return true
 	case "rel_entity_move", "entity_move_look":
 		if e, ok := t.entities[id()]; ok {
-			e.X += num("dX") * relMoveUnit
-			e.Y += num("dY") * relMoveUnit
-			e.Z += num("dZ") * relMoveUnit
-			if ground, ok := vals["onGround"].(bool); ok {
+			motion := vals
+			if move, ok := vals["move"].(map[string]any); ok {
+				motion = move
+				steps, _ := move["steps"].([]any)
+				for _, entry := range steps {
+					step, _ := entry.(map[string]any)
+					t.moveEntity(e, step)
+				}
+			} else {
+				t.moveEntity(e, vals)
+			}
+			if ground, ok := motion["onGround"].(bool); ok {
 				e.OnGround = ground
 			}
 			if name == "entity_move_look" {
@@ -376,13 +479,17 @@ func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 		return true
 	case "entity_velocity":
 		if e := t.entities[id()]; e != nil {
-			t.applyVelocity(e, vals["velocity"])
+			t.packetVelocity(e, vals)
 		}
 		return true
 	case "entity_teleport", "sync_entity_position":
-		if e := t.entities[id()]; e != nil && vals["z"] != nil {
+		position := vals
+		if steps, ok := vals["steps"].([]any); ok && len(steps) > 0 {
+			position, _ = steps[len(steps)-1].(map[string]any)
+		}
+		if e := t.entities[id()]; e != nil && position["z"] != nil {
 			yaw, pitch := float32(num("yaw")), float32(num("pitch"))
-			if t.protocol < 768 {
+			if !t.features.FloatTeleportAngles {
 				yaw, pitch = byteAngleValue(vals["yaw"]), byteAngleValue(vals["pitch"])
 			}
 			previous := session.PlayerPose{
@@ -392,7 +499,7 @@ func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 			c := session.PositionCorrection{
 				Flags: uint32(num("flags")),
 				PlayerPose: session.PlayerPose{
-					X: num("x"), Y: num("y"), Z: num("z"),
+					X: numberValue(position["x"]) * t.positionUnit, Y: numberValue(position["y"]) * t.positionUnit, Z: numberValue(position["z"]) * t.positionUnit,
 					Yaw: yaw, Pitch: pitch,
 					DX: num("dx"), DY: num("dy"), DZ: num("dz"),
 				},
@@ -405,6 +512,9 @@ func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 				e.OnGround = ground
 			}
 		}
+		return true
+	case "destroy_entity":
+		delete(t.entities, id())
 		return true
 	case "entity_destroy":
 		if ids, ok := vals["entityIds"].([]any); ok {
@@ -427,11 +537,36 @@ func (t *Tracker) HandlePacket(name string, vals map[string]any) bool {
 // IsEntityPacket 实体系包名判定（追踪覆盖面=位置生命周期核心五族）。
 func IsEntityPacket(name string) bool {
 	switch name {
-	case "spawn_entity", "named_entity_spawn", "rel_entity_move",
+	case "spawn_entity", "spawn_entity_living", "destroy_entity", "named_entity_spawn", "rel_entity_move",
 		"entity_move_look", "entity_look", "entity_teleport", "sync_entity_position", "entity_velocity", "entity_status", "hurt_animation", "entity_metadata", "player_remove", "entity_destroy":
 		return true
 	}
 	return false
+}
+
+// ApplyMovement 接收协议库已经归一化的移动事件。旧版的坐标已换算，不能再次缩放。
+// 1.7 的移动包不包含落地标志，应保留之前的观测值。
+func (t *Tracker) ApplyMovement(e *session.EntityEvent) {
+	if e == nil || (e.Kind != session.EntityEventMove && e.Kind != session.EntityEventMoveLook) {
+		return
+	}
+	dx, dy, dz := e.DeltaBlocks()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	target := t.entities[e.EntityID]
+	if target == nil {
+		return
+	}
+	target.X += dx
+	target.Y += dy
+	target.Z += dz
+	if !t.features.IntEntityID {
+		target.OnGround = e.OnGround
+	}
+	if e.Kind == session.EntityEventMoveLook {
+		target.Yaw = e.Yaw
+		target.Pitch = e.Pitch
+	}
 }
 
 // HandleTyped 类型化快道消费：genproto 生成结构体经族接口取字段直更实体表。
@@ -451,9 +586,9 @@ func (t *Tracker) HandleTyped(name string, decoded any) bool {
 		}
 		id, dx, dy, dz, ground := rm.RelMoveFields()
 		if e, hit := t.entities[id]; hit {
-			e.X += float64(dx) * relMoveUnit
-			e.Y += float64(dy) * relMoveUnit
-			e.Z += float64(dz) * relMoveUnit
+			e.X += float64(dx) * t.moveUnit
+			e.Y += float64(dy) * t.moveUnit
+			e.Z += float64(dz) * t.moveUnit
 			e.OnGround = ground
 		}
 		return true
@@ -473,9 +608,9 @@ func (t *Tracker) HandleTyped(name string, decoded any) bool {
 		id, dx, dy, dz, ground := rm.RelMoveFields()
 		yaw, pitch := look.LookFields()
 		if e, hit := t.entities[id]; hit {
-			e.X += float64(dx) * relMoveUnit
-			e.Y += float64(dy) * relMoveUnit
-			e.Z += float64(dz) * relMoveUnit
+			e.X += float64(dx) * t.moveUnit
+			e.Y += float64(dy) * t.moveUnit
+			e.Z += float64(dz) * t.moveUnit
 			e.Yaw, e.Pitch = decodeByteAngle(yaw), decodeByteAngle(pitch)
 			e.OnGround = ground
 		}

@@ -4,14 +4,21 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	worker "github.com/wcpe/JianManager/proto/botworkerpb"
 	"github.com/wcpe/mcbot/bot"
 	pb "github.com/wcpe/mcbot/internal/botgamepb"
 	"github.com/wcpe/mcproto/version"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -145,4 +152,61 @@ func TestGameControlRejectsUnsafeBounds(t *testing.T) {
 			t.Errorf("未拒绝 %s", a.Action)
 		}
 	}
+}
+
+// 独立机器人从 Worker 服务创建，跨服务读取真实出生轮次及背包，再用本轮唯一消息核对服务端下行。
+func TestGRPCLiveGameControl(t *testing.T) {
+	nonce := os.Getenv("MCBOT_LIVE_GAME_NONCE")
+	if nonce == "" {
+		t.Skip("未指定本地真服游戏交互回执")
+	}
+	host, portText, err := net.SplitHostPort(os.Getenv("MCBOT_LIVE_HOST"))
+	port, parseErr := strconv.ParseUint(portText, 10, 16)
+	if err != nil || parseErr != nil || port == 0 || !net.ParseIP(host).IsLoopback() || !regexp.MustCompile("^[a-f0-9]{16}$").MatchString(nonce) {
+		t.Fatal("需要本机回环真服和本轮标识")
+	}
+	w, game, closeWorker := dialGRPCServices(t)
+	defer closeWorker()
+	ctx, cancel := context.WithTimeout(t.Context(), 22*time.Second)
+	defer cancel()
+	target := &pb.GameTarget{BotId: "solo"}
+	_, err = w.CreateBots(ctx, &worker.CreateBotsRequest{BatchId: "game", Bots: []*worker.BotConfig{{
+		Id: target.BotId, Name: "GameProbe", Username: "GameProbe", Host: host, Port: int32(port), Auth: "offline", Version: os.Getenv("MCBOT_LIVE_VERSION"),
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap *pb.GameSnapshot
+	for ctx.Err() == nil {
+		snap, err = game.Snapshot(ctx, target)
+		if err == nil && snap.Ready && snap.Inventory != nil && snap.Dimension != "" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil || snap == nil || !snap.Ready || !snap.Physics || snap.Connection == "" || snap.SpawnRound != 1 || snap.Inventory == nil || snap.Inventory.Size < 45 || len(snap.Ground) != 289 || snap.Dimension == "" {
+		t.Fatalf("独立机器人世界、物理或背包未就绪 %v", err)
+	}
+	action := &pb.GameAction{BotId: target.BotId, Connection: snap.Connection, SpawnRound: snap.SpawnRound + 1, Action: "chat", Text: "gamecheck-" + nonce}
+	if _, err = game.Act(ctx, action); status.Code(err) != codes.Aborted {
+		t.Fatalf("错误世界轮次未拒绝 %v", err)
+	}
+	action.SpawnRound = snap.SpawnRound
+	receipt, err := game.Act(ctx, action)
+	if err != nil || !receipt.Accepted || receipt.Action != "chat" {
+		t.Fatalf("独立机器人发送失败 %v", err)
+	}
+	for ctx.Err() == nil {
+		after, err := game.Snapshot(ctx, target)
+		if err != nil || after.Connection != snap.Connection || after.SpawnRound != snap.SpawnRound {
+			t.Fatalf("机器人连接或世界发生变化 %v", err)
+		}
+		for _, m := range after.Messages {
+			if m.Cursor > receipt.MessageCursor && strings.Contains(m.Text, action.Text) {
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("消息游标未收到本轮下行")
 }

@@ -24,9 +24,10 @@ mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库�
 | [v0.34.0](https://github.com/wcpe/mcbot/releases/tag/v0.34.0) | v0.13.0 | IPC v1、按连接代次报告生命周期 / 0.2.0 | 消息订阅与等待接入前的回退版本 |
 | [v0.35.0](https://github.com/wcpe/mcbot/releases/tag/v0.35.0) | [v0.14.0](https://github.com/wcpe/mcproto/releases/tag/v0.14.0) | IPC v1、[消息订阅与等待](../ipc/messages.md) / 0.2.0 | 763 和 767 的聊天、系统消息、动作栏、历史游标、取消和重连隔离 |
 | [v0.36.0](https://github.com/wcpe/mcbot/releases/tag/v0.36.0)、[v0.36.1](https://github.com/wcpe/mcbot/releases/tag/v0.36.1) | [v0.15.0](https://github.com/wcpe/mcproto/releases/tag/v0.15.0) | IPC v1、[二进制插件消息](../ipc/payloads.md) / 0.2.0 | 763 的 Forge 队列满处理，763 和 767 的频道声明与消息隔离，768 的连续重配置、频道重申、旧发送函数失效和 NeoForge 超限应答 |
-| 开发中 | [v0.16.0](https://github.com/wcpe/mcproto/releases/tag/v0.16.0) | IPC v1、[背包查询与订阅](../ipc/inventory.md) / 0.2.0 | 763 和 767 的全量、单槽、光标与快捷栏，独立模块构建及回退边界 |
+| 开发中 | [v0.17.0](https://github.com/wcpe/mcproto/releases/tag/v0.17.0) | IPC v1、Worker 0.2.0 | Java 1.7.2 至 26.4.1 的 86 个正式版和 54 个稳定协议。按游戏版本名或协议号查询能力 |
+| v0.37.0 | [v0.16.0](https://github.com/wcpe/mcproto/releases/tag/v0.16.0) | IPC v1、[背包查询与订阅](../ipc/inventory.md) / 0.2.0 | 763 和 767 的全量、单槽、光标与快捷栏，独立模块构建及回退边界 |
 
-消费工具按目标版本核对协议依赖。本次候选程序的 `version --json` 应报告 `mcprotoVersion` 为 `v0.16.0`，`mcprotoReplaced` 为 `false`。用 `consume` 回退到 v0.36.0 或 v0.36.1 时应报告 v0.15.0，回退到 v0.35.0 时仍应报告 v0.14.0，回退到 v0.34.0 时应报告 v0.13.0。各版本均拒绝本地替换。
+消费工具按目标版本核对协议依赖。本次候选程序的 `version --json` 应报告 `mcprotoVersion` 为 `v0.17.0`，`mcprotoReplaced` 为 `false`。回退 v0.37.0 时同时恢复 mcproto v0.16.0，不再使用新增协议和动作字段。用 `consume` 回退到 v0.36.0 或 v0.36.1 时应报告 v0.15.0，回退到 v0.35.0 时仍应报告 v0.14.0，回退到 v0.34.0 时应报告 v0.13.0。各版本均拒绝本地替换。
 
 mcproto v0.16.0 提供严格的窗口解码、独立光标和直接背包更新，支持宽窗口编号。点击和关窗沿用原 API，无效参数、组件与连接阶段检查更严格。回退到 v0.36.0 或 v0.36.1 时同时恢复旧二进制或 SDK 和依赖，停止背包订阅与查询。仅降级协议库会缺少 `DecodeContainerEvent` 等接口。
 
@@ -56,11 +57,11 @@ go version -m ./mcbot-candidate
 
 - 先确认上游标签已发布，阅读变更记录。核对受影响的游戏版本、阶段、公开 API、错误语义、资源开销以及是否改变 IPC 或 Worker 契约。
 - 按需单独提出依赖升级 PR，写明原组合、候选组合、可用回退标签或摘要、行为差异及迁移措施。依赖变更只包含目标模块和确有必要的传递依赖，解释每项额外差异。保留开发用 `go.work`，独立验证时禁用它。
-- 下面用 v0.16.0 示范。命令使用 Bash，PowerShell 会话应先设置 `$env:GOWORK = 'off'`，完成后还原原值。
+- 下面用 v0.17.0 示范。命令使用 Bash，PowerShell 会话应先设置 `$env:GOWORK = 'off'`，完成后还原原值。
 
 ```bash
 export GOWORK=off
-go mod edit '-require=github.com/wcpe/mcproto@v0.16.0'
+go mod edit '-require=github.com/wcpe/mcproto@v0.17.0'
 go mod tidy
 git diff -- go.mod go.sum
 go mod verify
@@ -113,3 +114,9 @@ go version -m $file
 ```
 
 通过 Go 安装的 CLI 可在独立 `GOBIN` 中执行 `go install github.com/wcpe/mcbot/cmd/mcbot@v0.17.0`。本地重新编译的文件应核对模块版本、依赖和平台，字节摘要可能与 Release 不同。SDK 消费者恢复升级前的 `go.mod` 与 `go.sum`，重建应用并核对实际选中版本。
+
+## 静态编解码与构建体积
+
+默认 CLI、Worker 和 SDK 通过 mcproto 的 `DecodeEntityEvent` 处理相对移动和视角移动。协议 4、5、47 的定点位移及 777 起的插值步统一用 `DeltaBlocks` 换算。每个连接只保存可变的追踪状态，同一协议共享只读布局。全部稳定协议与版本别名可直接使用。
+
+如果应用直接调用 `genproto.Lookup` 或 `DecodeTypedClientbound`，需要显式导入对应的生成包。要一次注册全部协议的静态包，可用 `go build -tags=fullcodecs ./cmd/mcbot`。该选项会增加体积，不增加可连接的游戏版本。可用 `go test -tags=fullcodecs ./bot` 检查注册表。

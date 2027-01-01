@@ -35,7 +35,7 @@ type ipcPlayer struct {
 func (p *processControl) startPlayer(parent context.Context, s *ipcSession, c ipcCommand, previous *ipcPlayer) *ipcPlayer {
 	u := &ipcPlayer{p: p, s: s, recovery: &ipcRecovery{}}
 	if previous == nil {
-		u.join = ipcCommand{Cmd: "spawn", ID: c.ID, Addr: c.Addr, Username: c.Username, GameProtocol: c.EffectiveGameProtocol(), MoveHz: c.MoveHz, LifecycleEvents: c.LifecycleEvents, RequestID: c.RequestID, Reconnect: c.Reconnect}
+		u.join = ipcCommand{Cmd: "spawn", ID: c.ID, Addr: c.Addr, Username: c.Username, Loader: c.Loader, Mods: append([]string(nil), c.Mods...), ModChannels: append([]string(nil), c.ModChannels...), GameProtocol: c.EffectiveGameProtocol(), MoveHz: c.MoveHz, LifecycleEvents: c.LifecycleEvents, RequestID: c.RequestID, Reconnect: c.Reconnect}
 	} else {
 		u.recovery = previous.recovery
 		u.join = previous.join

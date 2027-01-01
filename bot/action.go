@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/wcpe/mcproto/profile"
 )
 
 // 动作名称是各入口之间共享的稳定语义标识。
@@ -80,6 +82,9 @@ func actionExecution(err error) error {
 	var actionErr *ActionError
 	if errors.As(err, &actionErr) {
 		return err
+	}
+	if errors.Is(err, profile.ErrUnsupported) {
+		return &ActionError{Code: ActionErrorUnsupported, Message: err.Error(), Cause: err}
 	}
 	return &ActionError{Code: ActionErrorExecutionFailed, Message: err.Error(), Cause: err}
 }
@@ -262,6 +267,11 @@ func (b *Bot) ExecuteAction(ctx context.Context, r ActionRequest) error {
 			return &ActionError{Code: ActionErrorExecutionFailed, Message: ctx.Err().Error(), Cause: ctx.Err()}
 		default:
 		}
+	}
+	features := profile.For(b.Protocol)
+	takesHand := r.Kind == ActionUseItem || r.Kind == ActionUseItemOnBlock || r.Kind == ActionInteractEntity || r.Kind == ActionInteractAt
+	if (takesHand && r.Hand == 1 && !features.Offhand) || (r.Kind == ActionInteractAt && features.Stance) {
+		return actionUnsupported(r.Kind)
 	}
 	if r.Kind == ActionAttack && !r.Nearest && b.Entities != nil {
 		entity, ok := b.Entities.Get(r.EntityID)

@@ -146,7 +146,7 @@ func (p *processControl) run(args []string) int {
 		return 2
 	}
 	profile, err := parseModProfile(*modsim, *mods, *modchannels)
-	if err != nil {
+	if err != nil || profile != nil && !bot.SupportsModProfile(protocol, profile.Loader) {
 		fmt.Fprintln(os.Stderr, "CLI_INVALID_ARGUMENT mod 客户端模拟配置无效")
 		return 2
 	}

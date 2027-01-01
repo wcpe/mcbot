@@ -3,6 +3,7 @@ package bot
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -66,8 +67,14 @@ func (t *InventoryTracker) Apply(name string, packet map[string]any) {
 		if !ok || id < 0 {
 			return
 		}
+		if len(items) > maxInventorySlots {
+			return
+		}
 		e.kind, e.items = "items", items
 		e.item, e.cursorKnown = packet["cursorItem"]
+		if !e.cursorKnown {
+			e.item, e.cursorKnown = packet["carriedItem"]
+		}
 	case "set_slot":
 		slot, ok := int32Of(packet["slot"])
 		if !ok {
@@ -92,6 +99,11 @@ func (t *InventoryTracker) Apply(name string, packet map[string]any) {
 	default:
 		return
 	}
+	// Apply 的调用方持有原始 map，收包路径则独占解码器产生的值。
+	if e.items != nil {
+		e.items = copyItem(e.items).([]any)
+	}
+	e.item = copyItem(e.item)
 	t.apply(e)
 }
 
@@ -108,9 +120,9 @@ func (t *InventoryTracker) Window(windowID uint8) (stateID int32, slotCount int,
 	}
 	copied := make(map[int16]any, len(window.Slots))
 	for slot, item := range window.Slots {
-		copied[slot] = item
+		copied[slot] = copyItem(item)
 	}
-	return window.StateID, window.SlotCount, copied, window.Cursor, true
+	return window.StateID, window.SlotCount, copied, copyItem(window.Cursor), true
 }
 
 // Slot 返回单个槽位物品。
@@ -125,7 +137,7 @@ func (t *InventoryTracker) Slot(windowID uint8, slot int16) (any, bool) {
 		return nil, false
 	}
 	item, ok := window.Slots[slot]
-	return item, ok
+	return copyItem(item), ok
 }
 
 // Cursor 返回鼠标持有物。
@@ -136,7 +148,7 @@ func (t *InventoryTracker) Cursor(windowID uint8) any {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if window := t.windows[int32(windowID)]; window != nil {
-		return window.Cursor
+		return copyItem(window.Cursor)
 	}
 	return nil
 }
@@ -190,6 +202,9 @@ func IsEmptyItem(item any) bool {
 	if !ok {
 		return false
 	}
+	if id, ok := ItemID(item); ok && id < 0 {
+		return true
+	}
 	if present, ok := m["present"].(bool); ok && !present {
 		return true
 	}
@@ -208,7 +223,10 @@ func ItemID(item any) (int32, bool) {
 	if !ok {
 		return 0, false
 	}
-	return int32Of(m["itemId"])
+	if id, ok := int32Of(m["itemId"]); ok {
+		return id, true
+	}
+	return int32Of(m["blockId"])
 }
 
 // ItemCount 提取物品数量。
@@ -241,4 +259,34 @@ func int32Of(value any) (int32, bool) {
 func DescribeInventory(summary map[string]any) string {
 	windows, _ := summary["windows"].([]any)
 	return fmt.Sprintf("inventory windows=%d", len(windows))
+}
+
+func copyItem(value any) any { return cloneItem(value, 0) }
+func cloneItem(value any, depth int) any {
+	if depth > 512 {
+		return nil
+	}
+	switch x := value.(type) {
+	case map[string]any:
+		dst := make(map[string]any, len(x))
+		for k, v := range x {
+			dst[k] = cloneItem(v, depth+1)
+		}
+		return dst
+	case []any:
+		dst := make([]any, len(x))
+		for i, v := range x {
+			dst[i] = cloneItem(v, depth+1)
+		}
+		return dst
+	case []byte:
+		return slices.Clone(x)
+	case []int8:
+		return slices.Clone(x)
+	case []int32:
+		return slices.Clone(x)
+	case []int64:
+		return slices.Clone(x)
+	}
+	return value
 }

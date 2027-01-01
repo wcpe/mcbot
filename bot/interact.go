@@ -3,6 +3,7 @@ package bot
 import (
 	"fmt"
 
+	"github.com/wcpe/mcproto/profile"
 	"github.com/wcpe/mcproto/session"
 )
 
@@ -82,8 +83,21 @@ func (b *Bot) EnchantItem(windowID uint8, button int8) error {
 func (b *Bot) currentWindowState(id uint8) int32 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// 无状态编号的旧版用单独的有符号交易流水号，零也是合法窗口。
+	if profile.For(b.Protocol).Transaction {
+		b.transactionID++
+		return int32(b.transactionID)
+	}
 	if int(id) != b.windowID {
 		return 0
 	}
 	return b.windowState
+}
+
+// SwapHotbar 将窗口槽与指定快捷栏槽交换。实际结果以服务端的库存同步为准。
+func (b *Bot) SwapHotbar(windowID uint8, slot int16, hotbar int8) error {
+	if hotbar < 0 || hotbar > 8 || slot < 0 {
+		return session.ErrContainerField
+	}
+	return b.conn.WindowClick(windowID, b.currentWindowState(windowID), slot, hotbar, session.ClickHotbar, nil, session.EmptySlot())
 }

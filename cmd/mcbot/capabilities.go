@@ -35,8 +35,14 @@ func (s *ipcSession) protocolActions(protocol int32) (ipcActionSet, error) {
 	if err != nil {
 		return nil, err
 	}
+	caps, ok := version.Describe(protocol)
+	if !ok {
+		return nil, fmt.Errorf("不支持的游戏协议 %d", protocol)
+	}
 	actions := make(ipcActionSet, len(ipcActions))
 	for name, spec := range ipcActions {
+		// 只调整连接自己的动作副本，不污染其他协议或全局注册表。
+		spec.packet = caps.Layout.ActionPacket(name, spec.packet)
 		if spec.packet != "" {
 			if _, ok := reg.PacketID("play", "toServer", spec.packet); !ok {
 				continue
@@ -130,14 +136,30 @@ func (s *ipcSession) capabilities(c ipcCommand, x *ipcBot) ipcEvent {
 			"state", "subscribed", "telemetry", "unsubscribed"},
 		EventStream: ipcStreamCapabilities(),
 	}
+	if info, ok := version.Describe(protocol); ok {
+		caps.GameVersionAliases = slices.Clone(info.GameAliases)
+		caps.ServerJavaMajor = info.ServerJavaMajor
+		caps.GameProtocolStatus = "stable"
+		if x != nil {
+			caps.ServerHandshake = x.b.ServerHandshake()
+		}
+		caps.GameFeatures = make(map[string]string, len(info.Features))
+		for feature, status := range info.Features {
+			caps.GameFeatures[feature] = string(status)
+		}
+		if !bot.SupportsModProfile(protocol, modproto.LoaderFabric) {
+			caps.CLIModProfiles = []string{"vanilla"}
+		}
+		caps.IPCSpawnProfiles = slices.Clone(caps.CLIModProfiles)
+	}
 	var history *ipcMessageHistory
 	if x != nil {
 		history = &x.messages
 	}
 	caps.MessageHistory = history.snapshot()
 	for _, name := range ipcActionNames {
-		_, supported := actions[name]
-		item := ipcclient.CapabilityAction{Name: name, RequiresConnection: true, SupportsAsync: true, ProtocolSupported: supported}
+		action, supported := actions[name]
+		item := ipcclient.CapabilityAction{Name: name, WirePacket: action.packet, RequiresConnection: true, SupportsAsync: true, ProtocolSupported: supported}
 		if err := actions.check(name, ready, state); err != nil {
 			item.UnavailableReason = err.Code
 		} else if state == "offline" {

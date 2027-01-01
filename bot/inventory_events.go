@@ -58,7 +58,7 @@ func (b *Bot) observeInventory(name string, body []byte) {
 			b.applyInventory(inventoryUpdate{kind: "invalid_item"})
 			return
 		}
-		e.kind, e.cursorKnown = "items", true
+		e.kind, e.cursorKnown = "items", packet.HasStateID
 		e.items = make([]any, len(packet.Items))
 		for i, item := range packet.Items {
 			e.items[i] = stackSummary(item)
@@ -77,7 +77,14 @@ func (b *Bot) observeInventory(name string, body []byte) {
 		if raw, ok, err := b.conn.DecodeClientbound(name, body); ok && err == nil {
 			if name == "window_items" {
 				if items, ok := raw["items"].([]any); ok && len(items) == len(e.items) {
-					e.items, e.item = items, raw["cursorItem"]
+					e.items = items
+					if cursor, exists := raw["cursorItem"]; exists {
+						e.item = cursor
+						e.cursorKnown = true
+					} else if carried, exists := raw["carriedItem"]; exists {
+						e.item = carried
+						e.cursorKnown = true
+					}
 				}
 			} else if item, ok := raw["item"]; ok {
 				e.item = item

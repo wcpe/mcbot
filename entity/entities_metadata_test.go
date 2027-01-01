@@ -9,6 +9,8 @@ import (
 	"github.com/wcpe/mcproto/version"
 )
 
+const entityMetadataHealthKey = 9
+
 func appendMetadataFloat(body []byte, key uint8, value float32) []byte {
 	body = append(body, key, 3)
 	var bits [4]byte

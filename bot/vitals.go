@@ -18,15 +18,10 @@ func (b *Bot) SetSprinting(on bool) error {
 	if !on {
 		action = "stop_sprinting"
 	}
-	return b.conn.SendPlay("entity_action", map[string]any{
-		"entityId":  int64(b.OwnEntityID()),
-		"actionId":  action,
-		"jumpBoost": int64(0),
-	})
+	return b.conn.EntityAction(b.OwnEntityID(), action)
 }
 
-// OwnEntityID 自身实体 id（join game 捕获；未捕获为 0——0 不是合法实体 id，
-// 调用方据此可判未就绪）。
+// OwnEntityID 返回加入世界包中的自身实体编号。旧服可分配零，是否就绪用 HasOwnEntityID 判断。
 func (b *Bot) OwnEntityID() int32 {
 	return int32(b.ownEntityID.Load())
 }
@@ -197,4 +192,11 @@ func (b *Bot) DigContext(ctx context.Context, x, y, z int32, face int8, d time.D
 		return err
 	}
 	return b.conn.Dig(session.DigFinish, x, y, z, face, b.nextSeq())
+}
+
+// HasOwnEntityID 表示已读到加入世界包。早期原版服可合法地分配编号零。
+func (b *Bot) HasOwnEntityID() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.ownEntityKnown
 }

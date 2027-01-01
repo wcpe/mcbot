@@ -97,6 +97,9 @@ func (b *Bot) traverseConfiguration(c *session.Conn) error {
 	if b.modProfile.Loader == modproto.LoaderNeoForge {
 		hooks.OnPayload = func(channel string, data []byte, send func(string, []byte) error) ([]byte, bool) {
 			// NeoForge 可能在不同频道应答，不能再触发同名自动回复。
+			if channel == "neoforge:register" {
+				b.handshake.Store(2)
+			}
 			for _, r := range b.neoforgeNego.HandlePayload(channel, data) {
 				if err := send(r.Channel, r.Data); err != nil {
 					replyErr = err
@@ -174,6 +177,8 @@ func ValidateModProfile(profile modproto.SimProfile) error {
 
 // ModProfile 配置 mod 客户端模拟画像——必须在 Connect 前设置。
 func (b *Bot) ModProfile(profile modproto.SimProfile) {
+	profile.Channels = append([]string(nil), profile.Channels...)
+	profile.Mods = append([]modproto.ModDefinition(nil), profile.Mods...)
 	b.modProfile = &profile
 }
 
@@ -182,7 +187,13 @@ func (b *Bot) loginPluginHandler() func(int32, string, []byte) ([]byte, bool) {
 	if b.modProfile == nil {
 		return nil
 	}
-	return modproto.LoginHandler(*b.modProfile)
+	handler := modproto.LoginHandler(*b.modProfile)
+	return func(id int32, ch string, data []byte) ([]byte, bool) {
+		if ch == modproto.ForgeLoginWrapper {
+			b.handshake.Store(1)
+		}
+		return handler(id, ch, data)
+	}
 }
 
 // announcePlay 进 play 后发出 mod 宣告序列。
@@ -196,4 +207,26 @@ func (b *Bot) announcePlay() error {
 		}
 	}
 	return nil
+}
+
+// SupportsModProfile 旧版频道格式不能携带现代加载器的命名空间声明。
+func SupportsModProfile(protocol int32, loader modproto.LoaderKind) bool {
+	switch loader {
+	case "":
+		return true
+	case modproto.LoaderFabric, modproto.LoaderForge, modproto.LoaderNeoForge:
+		return protocol >= 393
+	}
+	return false
+}
+
+// ServerHandshake 只报告服务端实际发起的专用询问，品牌和频道公告不会冒充握手成功。
+func (b *Bot) ServerHandshake() string {
+	switch b.handshake.Load() {
+	case 1:
+		return "forge"
+	case 2:
+		return "neoforge"
+	}
+	return "none"
 }

@@ -3,6 +3,7 @@ package bot
 import (
 	"slices"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/wcpe/mcproto/modproto"
 	"github.com/wcpe/mcproto/session"
@@ -19,7 +20,7 @@ func (b *Bot) SendPayload(channel string, data []byte) error {
 	if b == nil || b.conn == nil {
 		return session.ErrConnClosed
 	}
-	if channel == modproto.RegisterChannel || channel == modproto.UnregisterChannel {
+	if channel == registrationName(b.Protocol, true) || channel == registrationName(b.Protocol, false) {
 		b.registrationMu.Lock()
 		defer b.registrationMu.Unlock()
 		b.declared = nil
@@ -55,8 +56,7 @@ func (b *Bot) SetChannelRegistration(channel string, register bool) error {
 	if b == nil || b.conn == nil {
 		return session.ErrConnClosed
 	}
-	profile := modproto.SimProfile{Channels: []string{channel}}
-	if channel == "" || channel == modproto.RegisterChannel || channel == modproto.UnregisterChannel || profile.Validate() != nil {
+	if !validRegistration(b.Protocol, channel) {
 		return session.ErrPayloadChannel
 	}
 	b.registrationMu.Lock()
@@ -69,11 +69,12 @@ func (b *Bot) SetChannelRegistration(channel string, register bool) error {
 	if b.channelRegisteredLocked(channel) == register {
 		return nil
 	}
-	name := modproto.RegisterChannel
-	if !register {
-		name = modproto.UnregisterChannel
+	name := registrationName(b.Protocol, register)
+	data := []byte(channel)
+	if b.Protocol >= 393 {
+		data = modproto.ChannelRegistration([]string{channel})
 	}
-	if err := send(name, modproto.ChannelRegistration(profile.Channels)); err != nil {
+	if err := send(name, data); err != nil {
 		return err
 	}
 	b.declared = nil
@@ -97,6 +98,9 @@ func newPayloadHub() *payloadHub {
 // SubscribePayload 订阅指定通道的入向负载。
 // 同一通道可多个订阅者，按注册序调用，任一返回 true 即停止传播。
 func (b *Bot) SubscribePayload(channel string, sub PayloadSubscriber) {
+	if sub == nil {
+		return
+	}
 	b.payloadsMu.Lock()
 	defer b.payloadsMu.Unlock()
 	if b.payloads == nil {
@@ -120,16 +124,56 @@ func (b *Bot) dispatchPayload(channel string, data []byte) bool {
 		return false
 	}
 	hub.mu.RLock()
-	defer hub.mu.RUnlock()
-	for _, sub := range hub.subs[channel] {
+	// 仅追加的订阅表以本轮长度为界。回调可以再次订阅，调用时不能持读锁。
+	exact, all := hub.subs[channel], hub.all
+	hub.mu.RUnlock()
+	for _, sub := range exact {
 		if sub(channel, data) {
 			return true
 		}
 	}
-	for _, sub := range hub.all {
+	for _, sub := range all {
 		if sub(channel, data) {
 			return true
 		}
 	}
 	return false
+}
+
+func registrationName(protocol int32, register bool) string {
+	if protocol < 393 {
+		if register {
+			return "REGISTER"
+		}
+		return "UNREGISTER"
+	}
+	if register {
+		return modproto.RegisterChannel
+	}
+	return modproto.UnregisterChannel
+}
+
+// 老版按 Java 字符串长度限制频道名，允许大写和竖线。
+func validRegistration(protocol int32, channel string) bool {
+	if channel == "" || channel == registrationName(protocol, true) || channel == registrationName(protocol, false) {
+		return false
+	}
+	if protocol >= 393 {
+		p := modproto.SimProfile{Channels: []string{channel}}
+		return p.Validate() == nil
+	}
+	if len(channel) > 60 || !utf8.ValidString(channel) {
+		return false
+	}
+	units := 0
+	for _, r := range channel {
+		if r < 32 || r == 127 {
+			return false
+		}
+		units++
+		if r > 0xffff {
+			units++
+		}
+	}
+	return units <= 20
 }

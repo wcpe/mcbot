@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wcpe/mcproto/modproto"
+	"github.com/wcpe/mcproto/profile"
 	"github.com/wcpe/mcproto/schema"
 	"github.com/wcpe/mcproto/session"
 	"github.com/wcpe/mcproto/version"
@@ -50,6 +51,7 @@ type Bot struct {
 	// 移动校验——从不置真曾致生存挖掘被服务端反作弊时间窗持续拒绝。
 	onGround     bool
 	seq          int32
+	handshake    atomic.Uint32
 	modProfile   *modproto.SimProfile
 	neoforgeNego *modproto.NeoForgeNegotiator
 	closed       chan struct{}
@@ -120,6 +122,7 @@ type Bot struct {
 	worldSeq                             uint64
 	blockSeq                             uint64
 	windowState                          int32
+	transactionID                        int16 // 旧版点击序号独立于服务端的背包快照。
 	waitingLoad                          bool
 	physTickCount                        int
 	missingFootingTicks                  uint8
@@ -133,6 +136,7 @@ type Bot struct {
 	registrationMu sync.Mutex // 串行处理画像公告和主动注册，避免检查后重复声明。
 	declared       []string   // 本轮 play 的只读有序快照，声明变更或重配置后失效。
 	ownEntityID    atomic.Int32
+	ownEntityKnown bool
 	spawnSeq       atomic.Int64
 	combatHostile  atomic.Bool
 	configuring    atomic.Bool
@@ -175,6 +179,9 @@ func (b *Bot) Connect(addr string) error {
 // ConnectContext 可中断拨号、登录和配置协商。连接交付后由 Run 与 Close 管理生命周期。
 func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 	if b.modProfile != nil {
+		if !SupportsModProfile(b.Protocol, b.modProfile.Loader) {
+			return fmt.Errorf("%w: 加载器画像与协议不符", profile.ErrUnsupported)
+		}
 		if err := ValidateModProfile(*b.modProfile); err != nil {
 			return fmt.Errorf("mod 客户端画像无效: %w", err)
 		}
@@ -189,6 +196,13 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 		return fmt.Errorf("协议 %d schema 装载失败: %w", b.Protocol, err)
 	}
 	b.reg = reg
+	loginIDs, err := session.LoginIDsFromRegistry(reg, b.Protocol)
+	if err != nil {
+		return fmt.Errorf("协议 %d 登录包表装载失败: %w", b.Protocol, err)
+	}
+	if b.Entities != nil {
+		b.Entities.BindProtocol(b.Protocol)
+	}
 
 	host, portNum := splitHostPort(addr)
 	nc, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
@@ -207,6 +221,7 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 	_ = c.SetReadDeadline(time.Now().Add(30 * time.Second))
 	if _, err := session.PerformHandshakeAndLogin(c, session.LoginRequest{
 		ProtocolVersion:    b.Protocol,
+		PacketIDs:          &loginIDs,
 		Address:            host,
 		Port:               portNum,
 		Username:           b.Username,
@@ -224,7 +239,7 @@ func (b *Bot) ConnectContext(ctx context.Context, addr string) error {
 	}
 	// 764（1.20.2）起才有配置阶段。763 的加载器画像只需在 play 阶段宣告。
 	vc := session.NewVersionedConn(c, reg, b.Protocol)
-	if b.Protocol >= 764 {
+	if profile.For(b.Protocol).Configuration {
 		if err := vc.SendClientInformation(b.ViewDistance); err != nil {
 			return err
 		}
@@ -342,7 +357,7 @@ func (b *Bot) Run() (runErr error) {
 			}
 			if b.OnMessage != nil {
 				switch name {
-				case "player_chat", "profileless_chat", "system_chat", "action_bar":
+				case "chat", "player_chat", "profileless_chat", "system_chat", "action_bar":
 					b.observeMessage(name, stripPacketID(p))
 				}
 			}
@@ -362,7 +377,7 @@ func (b *Bot) Run() (runErr error) {
 				}
 				break
 			}
-			if name == "login" && b.Protocol == 763 {
+			if name == "login" && !profile.For(b.Protocol).Configuration {
 				if err := b.conn.SendClientInformation(b.ViewDistance); err != nil {
 					return err
 				}
@@ -380,17 +395,11 @@ func (b *Bot) Run() (runErr error) {
 			}
 			// 先在锁外读取高度与碰撞数据，再一次性替换区块。
 			if b.World != nil {
-				if name == "map_chunk" {
-					body := stripPacketID(p)
-					if cx, cz, hm, err := ParseChunkHeightmap(body, b.Protocol); err == nil {
-						b.World.setTerrain(cx, cz, hm, chunkTerrain(body, b.Protocol))
-					}
-				} else if name == "unload_chunk" {
-					b.unloadChunk(stripPacketID(p))
+				switch name {
+				case "map_chunk", "map_chunk_bulk", "unload_chunk":
+					b.observeChunk(name, stripPacketID(p))
 				}
 			}
-			// 方块变更旁观：position 打包 long（x 26/z 26/y 12 符号扩展）
-			// + blockstate varint。手工解析——schema 全解码对热路径过重。
 			if name == "block_change" {
 				b.applyBlockChange(stripPacketID(p))
 			}
@@ -398,20 +407,15 @@ func (b *Bot) Run() (runErr error) {
 			// 解析失败静默跳过——追踪是旁路感知，不得反噬主消费循环。
 			if b.Entities != nil && isEntityPacket(name) {
 				body := stripPacketID(p)
-				// 类型化快道优先：命中即零分配静态解码消费；
-				// 未命中（非直译包/形态漂移）回退解释器。
-				handled := false
+				// 协议库按版本解析共享的移动布局，避免为两个高频包链接整张静态包表。
 				if name == "rel_entity_move" || name == "entity_move_look" {
-					if typed, ok := b.conn.DecodeTypedClientbound(name, body); ok {
-						handled = b.Entities.HandleTyped(name, typed)
+					if event, known, err := b.conn.DecodeEntityEvent(name, body); known && err == nil {
+						b.Entities.ApplyMovement(&event)
 					}
-				}
-				if !handled {
-					if vals, ok, _ := b.conn.DecodeClientbound(name, body); ok && len(vals) > 0 {
-						b.Entities.HandlePacket(name, vals)
-					} else if os.Getenv("MCBOT_DEBUG") != "" {
-						fmt.Fprintf(os.Stderr, "[trk-dbg] %s ok=%v err=%v\n", name, ok, err)
-					}
+				} else if vals, ok, decodeErr := b.conn.DecodeClientbound(name, body); ok && decodeErr == nil && len(vals) > 0 {
+					b.Entities.HandlePacket(name, vals)
+				} else if os.Getenv("MCBOT_DEBUG") != "" {
+					fmt.Fprintf(os.Stderr, "[trk-dbg] %s ok=%v err=%v\n", name, ok, decodeErr)
 				}
 			}
 			// 生命征象旁路：join game 捕获自身实体 id、update_health 同步生命值。
@@ -441,7 +445,7 @@ func (b *Bot) Run() (runErr error) {
 
 // handleStartConfiguration 在 play 态收到服务器重配请求时，按原版顺序确认并穿越 configuration 阶段。
 func (b *Bot) handleStartConfiguration(pending [][]byte) error {
-	if b.Protocol < 764 || b.reg == nil {
+	if !profile.For(b.Protocol).Configuration || b.reg == nil {
 		return fmt.Errorf("协议 %d 不支持 play 态重新配置", b.Protocol)
 	}
 	b.configuring.Store(true)
