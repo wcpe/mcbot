@@ -22,6 +22,7 @@ sidebar_position: 2
 - [背包与物品](ipc/inventory.md) 查询服务端同步的槽位、光标和快捷栏，处理单槽更新与全量重同步
 - [二进制插件消息](ipc/payloads.md) 分别管理频道声明和本地订阅，在同一连接上收发多轮请求
 - [IPC v1 契约与会话样例](ipc/v1.md) 离线校验 JSON Schema，在 Kotlin 等控制端回放连接、动作、错误和退出
+- [独立 Bot 游戏交互](ipc/action-contract.md#独立-bot-游戏交互) 了解 JianManager 的快照、动作回执和旧版本兼容范围
 - [动作执行语义](ipc/action-contract.md) 了解 CLI、IPC、Worker 和场景动作的共用边界
 - [容器说明](../container/README.md) 了解 OCI 构建、摘要运行和只读容器验收
 

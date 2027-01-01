@@ -329,6 +329,7 @@ func (p *processControl) runJMGRPC(workerEpochGen int, socketPath string) int {
 
 	server := grpc.NewServer()
 	botworkerpb.RegisterBotWorkerServiceServer(server, &botWorkerServer{rt: rt})
+	registerGameService(server, rt)
 	stopServer := context.AfterFunc(p.ctx, server.Stop)
 	defer stopServer()
 	_, _ = os.Stderr.WriteString("mcbot gRPC bot-worker 就绪\n")
