@@ -153,6 +153,7 @@ func (b *Bot) resetWorld() {
 
 func (b *Bot) resetWorldLocked(keepTerrain bool) {
 	b.wanderClock = wanderClock{}
+	b.wanderLandedAt = time.Time{}
 	b.waitingForProgress.Store(false)
 	b.worldSeedKnown, b.respawnPending = false, false
 	b.dimension, b.dimensionKnown = "", false

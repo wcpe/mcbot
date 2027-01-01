@@ -28,6 +28,17 @@ func (b *Bot) canWanderLocked(now time.Time) bool {
 	return false
 }
 
+// 转服时的区块和位置更新可能成批抵达。连续越阶若在同一批里落地又起跳，
+// 对端每拍末尾可能只看到悬空。给漫游留出连续着地的时间，允许继续平走。
+// 有周期广播时还需看到落地后的世界进度，时间包本身不代表服务端已确认位置。
+func (b *Bot) canWanderJumpLocked(now time.Time) bool {
+	if b.wanderLandedAt.IsZero() {
+		return true
+	}
+	return now.Sub(b.wanderLandedAt) >= 500*time.Millisecond &&
+		(!b.wanderClock.periodic || b.wanderClock.last.After(b.wanderLandedAt))
+}
+
 // 部分服会在运行中关闭时间广播。确认游戏仍在推进后退回普通漫游，
 // 不能把聊天、标签列表等代理消息误当成世界进度。
 func (b *Bot) resumeOnWorldActivity(name string) {

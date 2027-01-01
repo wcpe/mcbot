@@ -111,6 +111,7 @@ type Bot struct {
 	missingFootingTicks                  uint8
 	awaitingSpawnGround                  bool
 	wanderClock                          wanderClock
+	wanderLandedAt                       time.Time
 	waitingForProgress                   atomic.Bool
 
 	payloads       *payloadHub

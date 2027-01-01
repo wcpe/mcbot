@@ -141,7 +141,7 @@ func (w *WorldStore) slideLocked(x, y, z, dx, dz float64) (float64, float64) {
 }
 
 // advanceMotion 在同一份区块状态上计算本拍位置。只在地形计算期间持读锁，不跨网络调用。
-func (b *Bot) advanceMotion(stepX, stepZ float64, walking bool) (collision, jumped bool) {
+func (b *Bot) advanceMotion(stepX, stepZ float64, allowJump bool) (collision, jumped bool) {
 	nx, nz := b.x+stepX+b.vx, b.z+stepZ+b.vz
 	w := b.World
 	if w == nil {
@@ -151,14 +151,13 @@ func (b *Bot) advanceMotion(stepX, stepZ float64, walking bool) (collision, jump
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	moving := nx != b.x || nz != b.z
-	fromWater := false
+	var from footing
 	if moving {
-		from := w.footingLocked(b.x, b.z, b.y, true)
-		fromWater = from.wet
+		from = w.footingLocked(b.x, b.z, b.y, true)
 		if b.onGround && (!from.known || from.floor < b.y-collisionEpsilon || from.wet) {
 			b.onGround = false
 		}
-		if b.onGround && walking {
+		if b.onGround && allowJump {
 			f := w.footingLocked(nx, nz, b.y, false)
 			rise := f.floor - b.y
 			if f.complete && f.known && !f.wet && !f.blocked && rise > .6 && rise <= 1.25 &&
@@ -174,7 +173,7 @@ func (b *Bot) advanceMotion(stepX, stepZ float64, walking bool) (collision, jump
 	rx, rz := b.resolveHorizontalLocked(nx, nz, true)
 	if rx != b.x || rz != b.z {
 		level := b.y
-		if b.onGround || fromWater {
+		if b.onGround || from.wet {
 			// 台阶只允许抬到真实可达的脚面，原地头顶同样需要足够空间。
 			f := w.footingLocked(rx, rz, level, false)
 			rise := f.floor - level
@@ -184,6 +183,11 @@ func (b *Bot) advanceMotion(stepX, stepZ float64, walking bool) (collision, jump
 		}
 		rx, rz = w.slideLocked(b.x, level, b.z, rx-b.x, rz-b.z)
 		dest := w.footingLocked(rx, rz, level, true)
+		// 跳跃的净空余量不能当作额外下行台阶。下降时脚部已接近地面，
+		// 仍须按滑动前后实际支撑面的高差复核，防止主动走进无法跳出的窄坑。
+		if b.goal.wander && b.vx == 0 && b.vz == 0 && from.known && (!dest.known || from.floor-dest.floor > 1.25) {
+			return true, jumped
+		}
 		if level > b.y && dest.known && !dest.wet && math.Abs(dest.floor-level) <= collisionEpsilon {
 			b.y, b.vy, b.onGround = level, 0, true
 		}
