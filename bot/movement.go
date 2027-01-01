@@ -45,7 +45,10 @@ func (b *Bot) applyCorrection(c session.PositionCorrection) error {
 	b.pursuitUntil.Store(0)
 	b.sincePosition = 0
 	b.missingFootingTicks = 0
-	b.awaitingSpawnGround = !b.motionReady && b.World != nil && p.DY == 0
+	// 跨服后第一次受限下落可能被退回原位，此时 motionReady 已经为真。
+	// 只有服务端重新定位到缺块处才重开有界等待，普通卸载仍走短等待。
+	b.awaitingSpawnGround = b.World != nil && p.DY == 0 && (!b.motionReady || !b.hasGroundLocked())
+	b.wanderLandedAt = time.Time{}
 	b.wanderClock = wanderClock{}
 	b.waitingForProgress.Store(false)
 	b.poseSeq++
@@ -233,8 +236,13 @@ func (b *Bot) motionStep(now time.Time) error {
 			}
 			b.sprinting = sprint
 		}
+		grounded := b.onGround
+		allowJump := inputs&1 != 0 && (!g.wander || b.canWanderJumpLocked(now))
 		var autoJump bool
-		collision, autoJump = b.advanceMotion(stepX, stepZ, inputs&1 != 0)
+		collision, autoJump = b.advanceMotion(stepX, stepZ, allowJump)
+		if !grounded && b.onGround {
+			b.wanderLandedAt = now
+		}
 		jump = jump || autoJump
 		if b.World != nil && b.physTickCount%100 == 0 {
 			b.World.EvictBeyond(int32(floorF(b.x))>>4, int32(floorF(b.z))>>4)
