@@ -283,9 +283,12 @@ func (t *Tracker) moveEntity(e *Entity, m map[string]any) {
 }
 
 func (t *Tracker) packetVelocity(e *Entity, vals map[string]any) {
-	if t.features.SplitLivingVelocity {
-		if data, ok := vals["objectData"].(map[string]any); ok {
-			vals = data
+	// 协议 4、5 的物体生成包都把速度放在 objectData 内。
+	// 只有协议 4 的生物生成包与独立速度包还使用顶层分量。
+	object, nested := vals["objectData"].(map[string]any)
+	if t.features.SplitLivingVelocity || (t.features.IntEntityID && nested) {
+		if nested {
+			vals = object
 		}
 		e.DX = numberValue(vals["velocityX"]) / 8000
 		e.DY = numberValue(vals["velocityY"]) / 8000

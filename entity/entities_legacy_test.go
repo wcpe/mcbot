@@ -97,3 +97,31 @@ func TestSteppedEntityMovement(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyObjectVelocity(t *testing.T) {
+	// 实体 7，物体类型 2，附加数据非零，三个有符号速度分量按 1/8000 方块编码。
+	body := []byte{7, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0x0f, 0xa0, 0xe0, 0xc0, 0x07, 0xd0}
+	for _, p := range []int32{4, 5} {
+		r, err := version.NewRegistry().Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn := session.NewVersionedConn(nil, r, p)
+		fields, ok, err := conn.DecodeClientbound("spawn_entity", body)
+		if err != nil || !ok {
+			t.Fatalf("%d 生成包解码异常 %v", p, err)
+		}
+		tr := NewTrackerForVersion(p)
+		tr.HandlePacket("spawn_entity", fields)
+		e, ok := tr.Get(7)
+		if !ok || e.DX != 0.5 || e.DY != -1 || e.DZ != 0.25 {
+			t.Errorf("%d 丢失物体初速度 %+v", p, e)
+		}
+		if p == 5 {
+			tr.HandlePacket("entity_velocity", map[string]any{"entityId": int32(7), "velocity": map[string]any{"x": int16(-4000)}})
+			if e, _ := tr.Get(7); e.DX != -0.5 || e.DY != 0 {
+				t.Error("协议 5 的独立速度包仍应使用向量布局")
+			}
+		}
+	}
+}
