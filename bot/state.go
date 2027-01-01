@@ -177,6 +177,8 @@ func (b *Bot) resetWorldLocked(keepTerrain bool) {
 	b.missingFootingTicks = 0
 	b.awaitingSpawnGround = false
 	b.jumpQueued, b.onGround = false, false
+	// 新后端没有收到上一世界的按键状态，首个同向输入必须重新发送。
+	b.input = 0
 	b.goal = movementGoal{}
 	b.vx, b.vy, b.vz = 0, 0, 0
 	b.windowID, b.windowState = 0, 0
