@@ -426,16 +426,27 @@ func validateConsumerAssets(assets []githubAssetRecord) error {
 
 // 只给本轮隔离缓存开启可写目录，避免普通用户在验收后无法移除只读模块目录。
 // 保留测试入口的并行预算，不继承可能改变构建结果的用户 GOFLAGS。
-func goConsumerEnv(dir string) []string {
+func goConsumerEnv(ctx context.Context, goPath, dir string) ([]string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("无法定位独立 Go 消费目录")
+	}
+	config := filepath.Join(dir, "config")
 	env := append(isolatedConsumerEnv(dir),
 		"GOWORK=off", "GO111MODULE=on", "GOTOOLCHAIN=local", "GOFLAGS=-modcacherw",
+		"APPDATA="+config, "XDG_CONFIG_HOME="+config, "GOENV=off",
 		"GOBIN="+filepath.Join(dir, "bin"), "GOMODCACHE="+filepath.Join(dir, "modcache"), "GOCACHE="+filepath.Join(dir, "cache"),
 		"GOPROXY=https://proxy.golang.org,direct", "GOSUMDB=sum.golang.org",
 	)
 	if jobs := os.Getenv("GOMAXPROCS"); jobs != "" {
 		env = append(env, "GOMAXPROCS="+jobs)
 	}
-	return env
+	// go env 和 go install 都可能在命令退出后继续写入遥测文件。
+	// 仅在隔离的配置目录中关闭遥测，避免后台进程与临时目录回收竞争。
+	if err := runConsumerCommand(ctx, dir, env, goPath, "telemetry", "off"); err != nil {
+		return nil, fmt.Errorf("设置独立 Go 消费的遥测模式失败：%w", err)
+	}
+	return env, nil
 }
 
 func consumeGoModule(ctx context.Context, options consumerOptions, workDir string, result *consumerChannel) error {
@@ -451,7 +462,10 @@ func consumeGoModule(ctx context.Context, options consumerOptions, workDir strin
 	if err := os.MkdirAll(binDir, 0700); err != nil {
 		return fmt.Errorf("创建 Go 安装目录失败")
 	}
-	env := goConsumerEnv(dir)
+	env, err := goConsumerEnv(ctx, goPath, dir)
+	if err != nil {
+		return err
+	}
 	if err := runConsumerCommand(ctx, dir, env, goPath, "install", "-trimpath", appModule+"/cmd/mcbot@"+options.Version); err != nil {
 		return fmt.Errorf("go install 失败：%w", err)
 	}
@@ -474,7 +488,10 @@ func consumeGoModule(ctx context.Context, options consumerOptions, workDir strin
 		if err := os.MkdirAll(previousBin, 0700); err != nil {
 			return fmt.Errorf("创建 Go 回退安装目录失败")
 		}
-		previousEnv := goConsumerEnv(previousDir)
+		previousEnv, err := goConsumerEnv(ctx, goPath, previousDir)
+		if err != nil {
+			return err
+		}
 		if err := runConsumerCommand(ctx, previousDir, previousEnv, goPath, "install", "-trimpath", appModule+"/cmd/mcbot@"+options.Previous); err != nil {
 			return fmt.Errorf("go 回退版本安装失败：%w", err)
 		}

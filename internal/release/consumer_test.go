@@ -97,18 +97,25 @@ func TestConsumeManagedOutput(t *testing.T) {
 		dir := t.TempDir()
 		t.Setenv("GOMAXPROCS", "1")
 		t.Setenv("GOFLAGS", "-p=16")
-		env := goConsumerEnv(dir)
-		cmd := exec.CommandContext(t.Context(), "go", "env", "-json", "GOFLAGS", "GOMODCACHE", "GOCACHE", "GOBIN")
+		env, err := goConsumerEnv(t.Context(), "go", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), "go", "env", "-json", "GOFLAGS", "GOMODCACHE", "GOCACHE", "GOBIN", "GOTELEMETRY", "GOTELEMETRYDIR")
 		cmd.Dir, cmd.Env = dir, env
 		raw, err := cmd.Output()
 		if err != nil {
 			t.Fatal(err)
 		}
-		var got struct{ GOFLAGS, GOMODCACHE, GOCACHE, GOBIN string }
+		var got struct{ GOFLAGS, GOMODCACHE, GOCACHE, GOBIN, GOTELEMETRY, GOTELEMETRYDIR string }
 		if json.Unmarshal(raw, &got) != nil || got.GOFLAGS != "-modcacherw" ||
 			got.GOMODCACHE != filepath.Join(dir, "modcache") || got.GOCACHE != filepath.Join(dir, "cache") ||
 			got.GOBIN != filepath.Join(dir, "bin") || !slices.Contains(env, "GOMAXPROCS=1") {
 			t.Fatal("Go 子进程缺少隔离缓存或并行预算")
+		}
+		rel, err := filepath.Rel(dir, got.GOTELEMETRYDIR)
+		if err != nil || !filepath.IsLocal(rel) || got.GOTELEMETRY != "off" {
+			t.Fatal("Go 遥测未限制在本轮临时目录或仍可能派生后台任务")
 		}
 	})
 	// 使用缺少摘要的镜像检查作为离线失败用例，确认失败报告与大目录的生命周期分离。
