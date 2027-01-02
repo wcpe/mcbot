@@ -93,23 +93,34 @@ func (b *Bot) Abilities() (flags int8, flying bool, known bool) {
 // SendAbilities 上报能力位（0x01 无敌、0x02 飞行、0x04 允许飞行、0x08 创造）。
 func (b *Bot) SendAbilities(flags int8) error {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sendAbilitiesLocked(flags)
+}
+
+// 上报与接收端使用同一把锁。入队失败时仍保留最近一次有效的能力状态。
+func (b *Bot) sendAbilitiesLocked(flags int8) error {
+	if b.conn == nil {
+		return session.ErrConnClosed
+	}
+	if err := b.conn.SendAbilities(flags); err != nil {
+		return err
+	}
 	b.abilitiesFlags = flags
-	b.mu.Unlock()
-	return b.conn.SendAbilities(flags)
+	return nil
 }
 
 // SetFlying 切换飞行位并保留服务端同步的其余能力位。
 // 运动循环仍按地面物理积分；World 为 nil（关闭重力）时可配合 3D 位置包自由飞行。
 func (b *Bot) SetFlying(on bool) error {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	flags := b.abilitiesFlags
 	if on {
 		flags |= 0x02
 	} else {
 		flags &^= 0x02
 	}
-	b.mu.Unlock()
-	return b.SendAbilities(flags)
+	return b.sendAbilitiesLocked(flags)
 }
 
 // Flying 最近一次能力位中的飞行标记。

@@ -196,6 +196,11 @@ dig:
 			t.Fatalf("挖掘期间断开 %v", err)
 		}
 	}
+	// 生存模式的首次能力同步应来自服务端，零值本身不能证明已收到能力包。
+	if _, flying, known := b.Abilities(); !known || flying {
+		t.Fatal("未同步生存模式飞行状态")
+	}
+	t.Log("server_abilities")
 	if !b.HasOwnEntityID() || b.State().Dimension == "" {
 		t.Fatal("未解析自身编号或维度")
 	}

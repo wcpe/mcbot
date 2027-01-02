@@ -74,7 +74,14 @@ func (b *Bot) observeState(name string, body []byte) {
 		b.mu.Unlock()
 		return
 	}
-	m, ok, _ := b.conn.DecodeClientbound(name, body)
+	// 能力包的完整布局为一个标志字节和两个浮点数。宽容解码的部分值不能覆盖旧状态。
+	if name == "abilities" && len(body) != 9 {
+		return
+	}
+	m, ok, decodeErr := b.conn.DecodeClientbound(name, body)
+	if name == "abilities" && decodeErr != nil {
+		return
+	}
 	if !ok || m == nil {
 		if name == "respawn" || name == "login" && b.State().Ready {
 			b.resetWorld()
@@ -198,7 +205,8 @@ func (b *Bot) resetWorldLocked(keepTerrain bool) {
 	b.goal = movementGoal{}
 	b.vx, b.vy, b.vz = 0, 0, 0
 	b.windowID, b.windowState, b.transactionID = 0, 0, 0
-	b.abilitiesKnown = false
+	b.abilitiesFlags, b.abilitiesKnown = 0, false
+	b.flyingSpeed, b.walkingSpeed = 0, 0
 	b.x, b.y, b.z, b.yaw, b.pit = 0, 0, 0, 0, 0
 	b.sprinting = false
 	b.healthKnown = false

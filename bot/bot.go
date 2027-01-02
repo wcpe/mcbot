@@ -436,7 +436,7 @@ func (b *Bot) Run() (runErr error) {
 				b.mu.Unlock()
 			}
 			switch name {
-			case "login", "respawn", "update_health", "window_items", "set_slot", "explosion", "update_time":
+			case "login", "respawn", "update_health", "abilities", "window_items", "set_slot", "explosion", "update_time":
 				b.observeState(name, stripPacketID(p))
 			}
 		}

@@ -247,3 +247,40 @@ func TestEntityInteractionHandOnWire(t *testing.T) {
 		}
 	}
 }
+
+func TestAbilitiesDispatchAndReset(t *testing.T) {
+	vc, peer := newPluginTestSession(t, 763, 64)
+	b := &Bot{Protocol: 763, conn: vc, reg: vc.Reg, closed: make(chan struct{}), spawnCh: make(chan struct{})}
+	go b.Run()
+	defer func() { b.Close(); <-b.Done() }()
+	// 对端下发允许飞行且正在飞行，随后用保活回执确认收包循环已经消费前帧。
+	syncState := func(frame []byte) {
+		sendPluginFrame(t, peer, frame)
+		sendPluginFrame(t, peer, []byte{0x23, 1, 2, 3, 4, 5, 6, 7, 8})
+		expectPluginFrame(t, peer, []byte{0x12, 1, 2, 3, 4, 5, 6, 7, 8})
+	}
+	syncState([]byte{0x34, 6, 0x3d, 0x4c, 0xcc, 0xcd, 0x3d, 0xcc, 0xcc, 0xcd})
+	if flags, flying, known := b.Abilities(); !known || !flying || flags != 6 {
+		t.Fatalf("未应用服务端能力 %d %v %v", flags, flying, known)
+	}
+	syncState([]byte{0x34, 0})
+	if flags, _, _ := b.Abilities(); flags != 6 {
+		t.Error("截断包覆盖了能力")
+	}
+	b.resetWorld()
+	if flags, flying, known := b.Abilities(); known || flying || flags != 0 {
+		t.Fatal("切换后仍有旧飞行能力")
+	}
+}
+
+func TestFailedAbilitiesSendPreservesState(t *testing.T) {
+	b, _, closeBot := newWireBot(t, 763)
+	b.abilitiesFlags, b.abilitiesKnown = 4, true
+	closeBot()
+	if err := b.SetFlying(true); err == nil {
+		t.Fatal("关闭的连接不应接受飞行切换")
+	}
+	if flags, flying, known := b.Abilities(); flags != 4 || flying || !known {
+		t.Fatal("入队失败覆盖了能力状态")
+	}
+}
