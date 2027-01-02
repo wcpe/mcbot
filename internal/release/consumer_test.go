@@ -281,6 +281,7 @@ func TestConsumerMessageProtocolUpgrade(t *testing.T) {
 		{"v0.37.0", "v0.16.0", true},
 		{"v0.37.0", latest, false},
 		{"v0.37.1", latest, true},
+		{"v0.37.1", "v0.17.0", false},
 		{"v0.37.1", "v0.16.0", false},
 		{"v0.35.0-rc.1", previous, false},
 		{"v1.2.3", latest, true},

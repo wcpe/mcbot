@@ -5,7 +5,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/wcpe/mcproto/profile"
 	"github.com/wcpe/mcproto/session"
 )
 
@@ -21,13 +20,7 @@ type movementGoal struct {
 func (b *Bot) confirmPosition(id int32, p session.PlayerPose) error {
 	b.confirmMu.Lock()
 	defer b.confirmMu.Unlock()
-	// mcproto v0.17.0 在进服时只等待固定时长，并发登录时可能早于服务端首拍。
-	// 仅在 Join Game 配对的首次校正前发送无坐标状态。新协议库会识别本次显式同步。
-	if profile.For(b.Protocol).TeleportPose && b.conn.PendingWorldChange() == session.WorldChangeLogin {
-		if err := b.conn.SendMovement(session.PlayerPose{}, false, false, false, false); err != nil {
-			return err
-		}
-	}
+	// mcproto 将首次进服需要的状态帧与带坐标的确认一起入队。
 	return b.conn.ConfirmPosition(id, p)
 }
 

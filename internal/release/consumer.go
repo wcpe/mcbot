@@ -814,7 +814,7 @@ func expectedConsumerProtocol(version string) string {
 			return "v0.16.0"
 		}
 	}
-	return "v0.17.0"
+	return "v0.17.1"
 }
 
 func checkConsumerVersion(raw []byte, version, revision, build string) error {
