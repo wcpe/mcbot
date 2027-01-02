@@ -403,9 +403,14 @@ func (b *Bot) VanillaOp(name string, args json.RawMessage) (any, error) {
 		if err := decodeOpArgs(args, &a); err != nil {
 			return nil, err
 		}
-		uuid, err := parseUUIDArg(a.UUID)
-		if err != nil {
-			return nil, err
+		var uuid [16]byte
+		// 旧版应答只有状态。兼容旧客户端显式传入的有效 UUID，但不写入旧版帧。
+		if resourcePackUUID(b.Protocol) || a.UUID != "" {
+			parsed, err := parseUUIDArg(a.UUID)
+			if err != nil {
+				return nil, fmt.Errorf("资源包 UUID 无效")
+			}
+			uuid = parsed
 		}
 		return opAck(name, nil), b.ResourcePackReceive(uuid, a.Result)
 	case "advancement_tab":

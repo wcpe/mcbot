@@ -8,22 +8,24 @@
 
 mcbot 是用 Go 编写的 Minecraft Java 版无头机器人。用命令行启动一组玩家，用标准输入输出编排动作，或在 Go 应用中直接使用 `bot` 包。底层协议、版本数据和加载器协商由 [mcproto](https://github.com/wcpe/mcproto) 提供。
 
+[v0.38.0](https://github.com/wcpe/mcbot/releases/tag/v0.38.0) 使用 mcproto v0.17.1，覆盖 Java 1.7.2 至 26.4.1 的 86 个正式版、54 个协议。参见[原版验收与能力边界](docs/development/vanilla-compatibility.md)。
+
 ## 先跑一次
 
 已安装 Node.js 和 npm 时，可从公共 npm 源直接检查指定版本。首次运行需要联网获取包，版本查询不会连接游戏服务器。
 
 ```sh
-npx --yes @wcpe/mcbot@0.25.0 version --json
+npx --yes @wcpe/mcbot@0.38.0 version --json
 ```
 
-输出应包含 `version` 为 `v0.25.0`、`mcprotoVersion` 为 `v0.13.0` 和本机平台。npm 用户只需安装 `@wcpe/mcbot`，入口会选择对应平台的版本。要使用下面的 `mcbot` 命令，请任选一种安装方式。
+输出应包含 `version` 为 `v0.38.0`、`mcprotoVersion` 为 `v0.17.1` 和本机平台。npm 用户只需安装 `@wcpe/mcbot`，入口会选择对应平台的版本。要使用下面的 `mcbot` 命令，请任选一种安装方式。
 
 | 使用环境 | 安装方式 |
 | --- | --- |
-| 无 Go 或 Node.js、需要离线部署 | 下载 [v0.25.0](https://github.com/wcpe/mcbot/releases/tag/v0.25.0) 的平台程序、`manifest.json` 和 `checksums.txt`，按 [Windows](docs/installation/README.md#windows) 或 [Linux 与 macOS](docs/installation/README.md#linux-与-macos) 指南校验 |
-| 公共 npm | `npm install -g --include=optional @wcpe/mcbot@0.25.0` |
+| 无 Go 或 Node.js、需要离线部署 | 下载 [v0.38.0](https://github.com/wcpe/mcbot/releases/tag/v0.38.0) 的平台程序、`manifest.json` 和 `checksums.txt`，按 [Windows](docs/installation/README.md#windows) 或 [Linux 与 macOS](docs/installation/README.md#linux-与-macos) 指南校验 |
+| 公共 npm | `npm install -g --include=optional @wcpe/mcbot@0.38.0` |
 | GitHub Packages | [在独立项目中配置源和读取权限](docs/releases/distribution.md#github-packages)，本地安装后用 `npx --no mcbot` |
-| Go 1.26.2 或更高版本 | `go install github.com/wcpe/mcbot/cmd/mcbot@v0.25.0`。嵌入应用请看 [Go SDK](docs/installation/README.md#go-sdk) |
+| Go 1.26.2 或更高版本 | `go install github.com/wcpe/mcbot/cmd/mcbot@v0.38.0`。嵌入应用请看 [Go SDK](docs/installation/README.md#go-sdk) |
 | Linux 容器 | 按[容器指南](container/README.md)验证 OCI 归档或已发布的镜像摘要 |
 
 ## 检查 IPC

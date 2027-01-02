@@ -3,6 +3,7 @@ package bot
 import (
 	"fmt"
 
+	"github.com/wcpe/mcproto/profile"
 	"github.com/wcpe/mcproto/session"
 )
 
@@ -39,12 +40,12 @@ func (b *Bot) SetSneaking(on bool) error {
 	} else {
 		inputs &^= 32
 	}
-	sendInput := proto >= 768 && inputs != b.input
+	sendInput := profile.For(proto).MovementFlags && inputs != b.input
 	if sendInput {
 		b.input = inputs
 	}
 	b.mu.Unlock()
-	if proto <= 770 {
+	if sneakEntityAction(proto) {
 		if err := b.conn.SetSneaking(entityID, on); err != nil {
 			return err
 		}

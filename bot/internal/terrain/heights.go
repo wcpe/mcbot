@@ -40,9 +40,9 @@ func heightTable(count int, changes []span) func() []uint16 {
 
 // Heights 返回当前协议的只读高度或形状索引。未知协议仍使用高度图。
 func Heights(protocol int32) []uint16 {
-	const first = 763
-	if protocol < first || protocol >= first+int32(len(versions)) {
+	lookup := versions[protocol]
+	if lookup == nil {
 		return nil
 	}
-	return versions[protocol-first]()
+	return lookup()
 }

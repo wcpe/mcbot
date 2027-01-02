@@ -3,6 +3,8 @@ package bot
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/wcpe/mcproto/profile"
 )
 
 // 消息只提取字面文本及 extra。翻译键、点击事件、悬停文本等不能充当场景响应。
@@ -19,7 +21,7 @@ func (b *Bot) observeSystemMessage(body []byte) {
 		return
 	}
 	content := fields["content"]
-	if b.Protocol < 765 {
+	if !profile.For(b.Protocol).NBTChat {
 		raw, ok := content.(string)
 		if !ok || json.Unmarshal([]byte(raw), &content) != nil {
 			return

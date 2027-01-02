@@ -5,7 +5,7 @@ import "math"
 // 1.20 和 1.20.2 在爆炸事件中直接提供被移除的方块，未必再逐格下发 block_change。
 // 后续协议另有方块交互模式或独立方块更新，不能把同名的数据包一律当作破坏。
 func (b *Bot) observeTerrainExplosion(body []byte) {
-	if b.World == nil || b.Protocol < 763 || b.Protocol > 764 {
+	if b.World == nil || !explosionRemovesBlocks(b.Protocol) {
 		return
 	}
 	m, ok, err := b.conn.DecodeClientbound("explosion", body)

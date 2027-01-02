@@ -61,3 +61,19 @@ type MessageHistory struct {
 	MaxTextBytes      int    `json:"max_text_bytes"`
 	MaxComponentBytes int    `json:"max_component_bytes"`
 }
+
+// WithServer 用已确认的服务端能力收窄协议能力。未观察到握手不足以判为未提供。
+// 老版本没有返回能力表时，调用方仍需按未验证处理。
+func (c Capabilities) WithServer(feature string, provided bool) string {
+	if len(c.GameFeatures) == 0 {
+		return "unverified"
+	}
+	state, ok := c.GameFeatures[feature]
+	if !ok || state == "unsupported" {
+		return "unsupported"
+	}
+	if !provided {
+		return "server_unavailable"
+	}
+	return state
+}

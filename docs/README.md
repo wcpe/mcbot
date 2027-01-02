@@ -10,6 +10,8 @@ sidebar_position: 2
 
 ## 使用者入口
 
+- [原版兼容与验证范围](development/vanilla-compatibility.md)
+
 - [根目录 README](../README.md) 了解项目定位、安装方式和最小命令
 - [安装指南](installation/README.md) 选择 Release、Go、npm 或 GitHub Packages，并完成校验、升级和回退
 - [命令行参考](cli/README.md) 查看版本字段、参数表、画像、认证和分片用法

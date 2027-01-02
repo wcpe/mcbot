@@ -23,7 +23,14 @@ function encode(boxes) {
   return shapes.get(key)
 }
 
-for (let protocol = 763; protocol <= 774; protocol++) {
+// 只为已有独立碰撞数据的两个游戏版本系列生成表，协议号来自固定依赖的来源清单。
+const moduleDir = execFileSync('go', ['list', '-mod=readonly', '-m', '-f', '{{.Dir}}', 'github.com/wcpe/mcproto'], {
+  cwd: __dirname, env: { ...process.env, GOWORK: 'off' }, encoding: 'utf8'
+}).trim()
+const sources = JSON.parse(fs.readFileSync(path.join(moduleDir, 'data', 'sources.json'), 'utf8'))
+for (const [keyProtocol, spec] of Object.entries(sources.protocols)) {
+  if (!/^1\.(20|21)(\.|$)/.test(spec.gameVersion)) continue
+  const protocol = Number(keyProtocol)
   const mc = data(protocol)
   if (mc.version.version !== protocol) throw new Error('缺少对应协议')
   const ranges = []
@@ -52,9 +59,9 @@ for (let protocol = 763; protocol <= 774; protocol++) {
     for (let j = 0; j < ranges.length; j += 6) out.push(ranges.slice(j, j + 6).map(r => '{' + r.join(',') + '},').join(''))
     out.push('})')
   }
-  versions.push(protocols.get(key))
+  versions.push(protocol + ":" + protocols.get(key))
 }
-out.push('var versions = [...]func() []uint16{' + versions.join(',') + '}')
+out.push('var versions = map[int32]func() []uint16{' + versions.join(',') + '}')
 out.push('var patterns = [...][]uint16{')
 for (const p of patterns.keys()) out.push('{' + p + '},')
 out.push('}', 'var shapes = [...][]Box{')

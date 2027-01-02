@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/wcpe/mcproto/profile"
 	"github.com/wcpe/mcproto/session"
 )
 
@@ -273,7 +274,7 @@ func (b *Bot) motionStep(now time.Time) error {
 	if b.sneaking {
 		inputs |= 32
 	}
-	if b.Protocol >= 768 && inputs != b.input {
+	if profile.For(b.Protocol).MovementFlags && inputs != b.input {
 		if err := b.conn.PlayerInput(inputs); err != nil {
 			return err
 		}
@@ -303,7 +304,7 @@ func (b *Bot) motionStep(now time.Time) error {
 		}
 		b.lastGround, b.lastCollision = b.onGround, collision
 	}
-	if b.Protocol >= 768 {
+	if profile.For(b.Protocol).MovementFlags {
 		return b.conn.SendPlay("tick_end", nil)
 	}
 	return nil

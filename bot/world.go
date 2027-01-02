@@ -122,9 +122,9 @@ func ParseChunkHeightmap(body []byte, protocol int32) (int32, int32, *[256]int16
 	rest := body[8:]
 	var longs []int64
 	var err error
-	if protocol >= 770 {
+	if profile.For(protocol).Chunks == profile.TypedHeight {
 		longs, err = parseHeightmapArray(rest)
-	} else if protocol >= 764 {
+	} else if profile.For(protocol).AnonymousNBT {
 		// 1.20.2 起网络 NBT 省略根标签名，子标签仍包含名称。
 		longs, err = parseHeightmapCompound(rest, 1)
 	} else {
