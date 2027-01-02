@@ -10,7 +10,7 @@
 
 - 默认构建按版本使用类型化实体事件，复用只读协议布局。需整套静态包注册的 SDK 调用方可选 `-tags=fullcodecs`，详见[构建说明](docs/development/dependency-upgrades.md#静态编解码与构建体积)。Worker 的独立游戏交互与普通连接使用同一份实体、库存、世界及消息状态。
 
-- 升级到 [mcproto v0.17.0](docs/development/dependency-upgrades.md)，接入 Java 1.7.2 至 26.4.1 的正式版，保留 v0.37.0 的回退依赖。按协议处理登录、早期交易与物品、地面高度、实体移动和动作包，提供 `HasOwnEntityID` 与 `SwapHotbar`。精细碰撞依赖各版本形状数据，其他版本使用区块高度。
+- 升级到 [mcproto v0.17.1](docs/development/dependency-upgrades.md)，由协议库将首次移动状态与位置确认一起入队。安装校验拒绝仍携带 v0.17.0 的候选制品。接入 Java 1.7.2 至 26.4.1 的正式版，保留 v0.37.0 的回退依赖。按协议处理登录、早期交易与物品、地面高度、实体移动和动作包，提供 `HasOwnEntityID` 与 `SwapHotbar`。精细碰撞依赖各版本形状数据，其他版本使用区块高度。
 - [普通 IPC](docs/ipc/README.md) 的能力查询返回协议别名、Java 主版本及上行包名。协商后可在创建连接时指定加载器画像。修复订阅回调再次订阅时的阻塞和背包快照共享可写数据的问题。
 
 - mcproto 从 v0.15.0 升至 [v0.16.0](docs/development/dependency-upgrades.md#兼容矩阵)，保留 v0.36.0 和 v0.36.1 的回退依赖校验。普通 IPC v1 新增[背包与物品](docs/ipc/inventory.md)查询和订阅。Go 跟踪器按连接和窗口区分未知槽、空槽、单槽纠正、光标、选中槽与全量重同步。
