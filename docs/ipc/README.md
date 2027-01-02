@@ -37,6 +37,8 @@ sidebar_position: 1
 | `game_protocol` | Minecraft 连接 | 例如 `763` 或 `767`。它不是 IPC 版本，也不是 mcbot 应用版本 |
 | `application_version` | mcbot 进程 | 来自 mcbot 构建信息，例如 `v0.25.0` 或 `dev` |
 
+协商 IPC v1 后，`spawn` 可带 `loader`（默认 `vanilla`）、`mods` 和 `mod_channels` 两个字符串数组。数组各限 256 项，模组 ID 与频道名每项最多 128 字节。只有非原版画像可声明模组与频道。重连沿用原连接参数，其他命令不能修改画像。
+
 旧版 `spawn` 的 `protocol` 字段继续接受。新客户端在协商后使用 `game_protocol`，避免把两个版本概念混在一起。
 
 ## ready 与协商
@@ -137,7 +139,10 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 | `actions`、`events` | 当前二进制已注册的普通 IPC 动作和可能发出的事件，按名称排序 |
 | `message_history` | 当前消息游标、保留窗口、等待数量与容量。旧进程可能省略，不含消息正文 |
 | `event_stream` | 可订阅的 `categories`、双向帧上限、控制队列和订阅数预算。旧版缺少此对象时不要发送订阅命令 |
-| `cli_mod_profiles`、`ipc_spawn_profiles` | 直连 CLI 支持原版、Fabric、Forge 和 NeoForge 画像，普通 IPC 的 `spawn` 目前仅支持原版 |
+| `cli_mod_profiles`、`ipc_spawn_profiles` | 协议 393 起直连 CLI 与协商后的普通 IPC 可选原版、Fabric、Forge 和 NeoForge 画像。更早版本仅支持原版 |
+| `game_protocol_status`、`game_version_aliases`、`server_java_major` | 稳定状态、共用同一协议的其他正式版本和服务端 Java 主版本 |
+| `game_features`、`actions[].wire_packet` | 静态能力与实际使用的协议包名。纯本地或复合操作可能不提供包名 |
+| `server_handshake` | 当前连接已观察到的专用询问，取值为 `none`、`forge` 或 `neoforge`。它不表示模组验证成功 |
 | `worker_features` | 专用 Worker 的能力标识，独立于普通 IPC 动作清单 |
 
 每个动作包含 `name`、`requires_connection`、`supports_async`、`protocol_supported`、`available`。不可用时还会给出 `unavailable_reason`。以下是同一个动作在离线和已就绪连接上的两条示例。

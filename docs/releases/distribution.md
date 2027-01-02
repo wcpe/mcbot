@@ -111,7 +111,7 @@ GitHub Packages 发布任务应使用关联仓库的工作流身份，单独授�
 
 ## 真实渠道消费验证
 
-发布后使用维护工具的 `consume` 命令从真实渠道安装固定版本。它在独立工作目录中运行，不读取本地 Go 工作区、npm 用户配置或 Docker 默认凭据，也不会发布、覆盖或删除任何渠道内容。默认验证 GitHub Release、Go 模块和公共 npm。每个渠道单独记录 `passed` 或 `failed`，一个渠道失败时仍继续验证其他渠道，并以非零退出码结束。
+发布后使用维护工具的 `consume` 命令从真实渠道安装固定版本。它在独立工作目录中运行，Go 消费与回退安装会在各自的临时配置目录内关闭工具链遥测，避免后台写入与清理冲突。该设置仅作用于消费子进程。工具不读取本地 Go 工作区、npm 用户配置或 Docker 默认凭据，也不会发布、覆盖或删除任何渠道内容。默认验证 GitHub Release、Go 模块和公共 npm。每个渠道单独记录 `passed` 或 `failed`，一个渠道失败时仍继续验证其他渠道，并以非零退出码结束。
 
 ```bash
 GOWORK=off go run -p=2 ./internal/testrun -- go run -mod=readonly ./internal/release consume \

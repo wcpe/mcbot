@@ -12,7 +12,9 @@ import (
 
 	"github.com/wcpe/mcbot/bot"
 	"github.com/wcpe/mcbot/ipcclient"
+	"github.com/wcpe/mcproto/data"
 	"github.com/wcpe/mcproto/testkit"
+	"github.com/wcpe/mcproto/version"
 )
 
 func TestRunCapabilitiesOffline(t *testing.T) {
@@ -42,7 +44,7 @@ func TestRunCapabilitiesOffline(t *testing.T) {
 				t.Fatalf("离线元数据错误 %+v", caps)
 			}
 			if !slices.Equal(caps.CLIModProfiles, []string{"vanilla", "fabric", "forge", "neoforge"}) ||
-				!slices.Equal(caps.IPCSpawnProfiles, []string{"vanilla"}) || len(caps.WorkerFeatures) == 0 {
+				!slices.Equal(caps.IPCSpawnProfiles, []string{"vanilla", "fabric", "forge", "neoforge"}) || len(caps.WorkerFeatures) == 0 {
 				t.Fatalf("画像或 Worker 作用域错误 %+v", caps)
 			}
 			if strings.Join(caps.Events, ",") != "action,action_error,behavior_changed,capabilities,connect_failed,connected,disconnected,exiting,inventory,login,message,negotiated,payload,pong,protocol_error,ready,reconnect,respawned,spawned,state,subscribed,telemetry,unsubscribed" {
@@ -276,5 +278,81 @@ func BenchmarkIPCCapabilities(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_ = s.capabilities(c, nil)
+	}
+}
+
+func TestProtocolActionsMatrixForEveryImportedMcprotoProtocol(t *testing.T) {
+	s := newIPCSession()
+	for _, spec := range data.VersionManifest() {
+		if spec.Status != data.VersionStable {
+			t.Fatalf("非稳定协议 %d", spec.Protocol)
+		}
+		actions, err := s.protocolActions(spec.Protocol)
+		if err != nil {
+			t.Fatalf("协议 %d 动作矩阵装载失败: %v", spec.Protocol, err)
+		}
+		for _, name := range []string{"chat", "command", "wait_message", "move", "look_move", "switch_item"} {
+			if action, ok := actions[name]; !ok || action.run == nil {
+				t.Fatalf("协议 %d 缺少实际验收的动作 %s", spec.Protocol, name)
+			}
+		}
+		if spec.Protocol < 759 && (actions["chat"].packet != "chat" || actions["command"].packet != "chat") {
+			t.Fatalf("协议 %d 旧版聊天动作映射错误", spec.Protocol)
+		}
+		e := s.capabilities(ipcCommand{GameProtocol: spec.Protocol}, nil)
+		if e.Capabilities == nil || e.Capabilities.GameVersion != spec.GameVersion {
+			t.Fatalf("协议 %d 缺少主版本名", spec.Protocol)
+		}
+		p := spec.Protocol
+		expect := map[string]string{"swing": "arm_animation", "use_item": "use_item", "attack": "use_entity"}
+		if p < 107 {
+			expect["use_item"] = "block_place"
+		}
+		if p >= 775 {
+			expect["attack"] = "attack"
+		}
+		if p >= 777 {
+			expect["swing"] = "punch"
+		}
+		for name, pkt := range expect {
+			item := capabilityAction(t, e.Capabilities, name)
+			if !item.ProtocolSupported || item.WirePacket != pkt {
+				t.Errorf("%d %s 路由到 %q", p, name, item.WirePacket)
+			}
+		}
+		features := e.Capabilities.GameFeatures
+		if (features["offhand"] == "supported") != (p >= 107) || features["mod_negotiation"] != "unverified" || features["login"] != "supported" {
+			t.Errorf("%d 错误能力 %+v", p, features)
+		}
+	}
+	if ipcActions["chat"].packet != "chat_message" || ipcActions["command"].packet != "chat_command" {
+		t.Fatal("旧版查询污染了全局动作表")
+	}
+}
+
+func TestWorkerAndDefaultIPCResolveEveryRelease(t *testing.T) {
+	session := newIPCSession()
+	releases := version.Releases()
+	if len(releases) != 86 || len(data.Versions) != 54 || len(data.PendingVersions) != 0 {
+		t.Fatal("消费模块未覆盖全部稳定正式版")
+	}
+	for name, p := range releases {
+		for _, input := range []string{name, fmt.Sprint(p)} {
+			cfg := jmBotConfig{ID: "test", Username: "Example", Host: "127.0.0.1", Port: 25565, Version: input}
+			inst, err := cfg.prepare()
+			if err != nil || inst == nil || inst.cfg.Version != input {
+				t.Fatalf("%s Worker 准入失败 %v", input, err)
+			}
+		}
+		ev := session.capabilities(ipcCommand{GameProtocol: p, RequiredActions: []string{"use_item", "attack", "swing", "switch_item", "wait_message", "move", "chat", "dig"}}, nil)
+		if ev.Event != "capabilities" || ev.Capabilities == nil || !ev.Capabilities.ProtocolSupported || ev.Capabilities.GameProtocol != p || !slices.Equal(ev.Capabilities.SupportedGameProtocols, data.Versions) {
+			t.Fatalf("%s 普通 IPC 未通过稳定准入", name)
+		}
+	}
+	for _, input := range []string{"1.7.1", "26.4.2", "6", "780", "1.21-pre1"} {
+		cfg := jmBotConfig{ID: "test", Username: "Example", Host: "127.0.0.1", Port: 25565, Version: input}
+		if _, err := cfg.prepare(); err == nil {
+			t.Errorf("Worker 接纳未知版本 %s", input)
+		}
 	}
 }

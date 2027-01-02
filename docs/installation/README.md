@@ -264,6 +264,8 @@ type -a -p mcbot || true
 
 ## Go SDK
 
+调用 `Bot.Abilities()` 时请先检查返回的 `known`。进入新世界或重新配置会清空旧的能力状态，收到完整的服务端能力包后才重新标为已知。`SetFlying` 成功表示发送请求已入队，实际飞行仍取决于服务端。
+
 需要观察系统消息时，可以在启动收包循环之前设置 `Bot.OnSystemMessage`。回调在收包线程同步执行，只提供普通系统消息的字面文本，忽略动作栏。请避免在回调中阻塞、记录私人消息或等待另一个数据包。文件场景中的[响应匹配](../cli/responses.md)使用同一入口。
 
 在应用模块中用 [`go get` 管理依赖](https://go.dev/doc/modules/managing-dependencies)。这一步会修改模块文件，不安装 CLI。以下示例在空目录中执行，已有项目跳过 `go mod init`。若要排除本地工作区影响，在独立终端先执行 `export GOWORK=off`，PowerShell 用 `$env:GOWORK = 'off'`。

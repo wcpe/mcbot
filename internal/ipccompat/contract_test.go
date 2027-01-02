@@ -269,7 +269,7 @@ func matches(got, want ipcclient.Event) bool {
 	}
 	if g, w := got.Capabilities, want.Capabilities; g != nil && w != nil {
 		if g.ApplicationVersion == "" || g.EventStream == nil || w.EventStream == nil ||
-			!containsAll(g.Actions, w.Actions) || !containsAll(g.Events, w.Events) ||
+			!containsActions(g.Actions, w.Actions) || !containsAll(g.Events, w.Events) ||
 			!containsAll(g.SupportedGameProtocols, w.SupportedGameProtocols) ||
 			!containsAll(g.EventStream.Categories, w.EventStream.Categories) ||
 			!containsAll(g.CLIModProfiles, w.CLIModProfiles) || !containsAll(g.IPCSpawnProfiles, w.IPCSpawnProfiles) || !containsAll(g.WorkerFeatures, w.WorkerFeatures) {
@@ -278,6 +278,21 @@ func matches(got, want ipcclient.Event) bool {
 		caps, stream := *g, *g.EventStream
 		stream.Categories = w.EventStream.Categories
 		caps.ApplicationVersion, caps.EventStream = w.ApplicationVersion, &stream
+		if w.ServerJavaMajor == 0 {
+			caps.ServerJavaMajor = 0
+		}
+		if w.GameVersionAliases == nil {
+			caps.GameVersionAliases = nil
+		}
+		if w.GameProtocolStatus == "" {
+			caps.GameProtocolStatus = ""
+		}
+		if w.GameFeatures == nil {
+			caps.GameFeatures = nil
+		}
+		if w.ServerHandshake == "" {
+			caps.ServerHandshake = ""
+		}
 		caps.Actions, caps.Events, caps.SupportedGameProtocols = w.Actions, w.Events, w.SupportedGameProtocols
 		caps.CLIModProfiles, caps.IPCSpawnProfiles, caps.WorkerFeatures = w.CLIModProfiles, w.IPCSpawnProfiles, w.WorkerFeatures
 		got.Capabilities = &caps
@@ -292,4 +307,24 @@ func matches(got, want ipcclient.Event) bool {
 		got.Message = &m
 	}
 	return reflect.DeepEqual(got, want)
+}
+
+// 旧版样例没有线上包名。只忽略它没有声明的新字段，保留已有名称和可用性检查。
+func containsActions(got, want []ipcclient.CapabilityAction) bool {
+	for _, required := range want {
+		found := false
+		for _, actual := range got {
+			if required.WirePacket == "" {
+				actual.WirePacket = ""
+			}
+			if actual == required {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }

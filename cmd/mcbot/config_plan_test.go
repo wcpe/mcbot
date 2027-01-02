@@ -220,3 +220,19 @@ func TestFileConfigOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEntityInteractionHandInPlan(t *testing.T) {
+	op := operation{Action: "interact_entity", Entity: 7, Hand: 1}
+	if req, ok := op.actionRequest(); !ok || req.Hand != 1 {
+		t.Error("脚本丢失副手参数")
+	}
+	raw := strings.Replace(configSample(t, ".json"), `"switch_item", "slot": 2`, `"interact_entity", "entityId":7,"hand":1`, 1)
+	plan, err := parseConfig([]byte(raw), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := plan.Groups[0].Scenario.Steps[1]
+	if !bytes.Contains(step.Args, []byte(`"hand":1`)) {
+		t.Fatalf("场景丢失副手参数 %s", step.Args)
+	}
+}

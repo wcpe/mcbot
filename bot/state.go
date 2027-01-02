@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/wcpe/mcbot/bot/internal/terrain"
+	"github.com/wcpe/mcproto/profile"
 	"github.com/wcpe/mcproto/session"
 )
 
@@ -55,11 +56,11 @@ func (b *Bot) observeState(name string, body []byte) {
 			return
 		}
 		// 物品组件可能很大，只读窗口号和状态号前缀即可确认最近一次同步版本。
-		if len(body) < 2 {
+		if !profile.For(b.Protocol).StateID || len(body) < 2 {
 			return
 		}
 		id, n := int(int8(body[0])), 1
-		if b.Protocol >= 768 {
+		if profile.For(b.Protocol).WideContainerID {
 			id, n = readVarintBytes(body)
 		}
 		if n == 0 {
@@ -73,7 +74,14 @@ func (b *Bot) observeState(name string, body []byte) {
 		b.mu.Unlock()
 		return
 	}
-	m, ok, _ := b.conn.DecodeClientbound(name, body)
+	// 能力包的完整布局为一个标志字节和两个浮点数。宽容解码的部分值不能覆盖旧状态。
+	if name == "abilities" && len(body) != 9 {
+		return
+	}
+	m, ok, decodeErr := b.conn.DecodeClientbound(name, body)
+	if name == "abilities" && decodeErr != nil {
+		return
+	}
 	if !ok || m == nil {
 		if name == "respawn" || name == "login" && b.State().Ready {
 			b.resetWorld()
@@ -94,14 +102,25 @@ func (b *Bot) observeState(name string, body []byte) {
 			b.waitingForProgress.Store(false)
 		}
 	case "login", "respawn":
-		if id, ok := intOf(m["entityId"]); ok {
-			b.ownEntityID.Store(int32(id))
-		}
 		world, _ := m["worldName"].(string)
 		seed, known := intOf(m["hashedSeed"])
 		if info, ok := m["worldState"].(map[string]any); ok {
 			world, _ = info["name"].(string)
 			seed, known = intOf(info["hashedSeed"])
+		}
+		if world == "" {
+			if id, ok := intOf(m["dimension"]); ok {
+				switch id {
+				case -1:
+					world = "minecraft:the_nether"
+				case 0:
+					world = "minecraft:overworld"
+				case 1:
+					world = "minecraft:the_end"
+				}
+			} else {
+				world, _ = m["dimension"].(string)
+			}
 		}
 		if name == "login" && b.motionReady {
 			b.resetWorldLocked(false)
@@ -116,10 +135,14 @@ func (b *Bot) observeState(name string, body []byte) {
 				resetReason = "death"
 			}
 		}
+		if id, ok := intOf(m["entityId"]); ok {
+			b.ownEntityKnown = true
+			b.ownEntityID.Store(int32(id))
+		}
 		b.dimension = world
 		b.worldSeed, b.worldSeedKnown = seed, known
 		b.dimensionKnown = world != ""
-		b.waitingLoad = b.Protocol >= 769
+		b.waitingLoad = profile.For(b.Protocol).PlayerLoaded
 		b.stateSeq++
 		changed = true
 	case "update_health":
@@ -163,6 +186,8 @@ func (b *Bot) observeState(name string, body []byte) {
 func (b *Bot) resetWorld() {
 	b.mu.Lock()
 	b.resetWorldLocked(false)
+	b.ownEntityKnown = false
+	b.ownEntityID.Store(0)
 	b.mu.Unlock()
 	b.invalidateWindows()
 }
@@ -181,8 +206,9 @@ func (b *Bot) resetWorldLocked(keepTerrain bool) {
 	b.input = 0
 	b.goal = movementGoal{}
 	b.vx, b.vy, b.vz = 0, 0, 0
-	b.windowID, b.windowState = 0, 0
-	b.abilitiesKnown = false
+	b.windowID, b.windowState, b.transactionID = 0, 0, 0
+	b.abilitiesFlags, b.abilitiesKnown = 0, false
+	b.flyingSpeed, b.walkingSpeed = 0, 0
 	b.x, b.y, b.z, b.yaw, b.pit = 0, 0, 0, 0, 0
 	b.sprinting = false
 	b.healthKnown = false
@@ -191,7 +217,11 @@ func (b *Bot) resetWorldLocked(keepTerrain bool) {
 	b.pursuitUntil.Store(0)
 	b.lastAttack.Store(0)
 	if b.Entities != nil {
-		b.Entities.Reset()
+		if keepTerrain {
+			b.Entities.Reset()
+		} else {
+			b.Entities.ResetConnection()
+		}
 	}
 	if b.World != nil && !keepTerrain {
 		b.World.reset()
@@ -245,18 +275,10 @@ func (b *Bot) applyTerrainUpdates(updates []terrainUpdate, dx, dy, dz float64) {
 
 // applyBlockChange 解码 block_change 包体：打包 position 后接方块状态 varint。
 func (b *Bot) applyBlockChange(body []byte) {
-	if len(body) < 9 {
-		return
+	x, y, z, state, err := session.DecodeBlockChange(body, b.Protocol)
+	if err == nil {
+		b.blockChanged(x, y, z, state)
 	}
-	packed := int64(binary.BigEndian.Uint64(body[0:8]))
-	px := int32(packed >> 38)
-	py := int32(packed << 52 >> 52)
-	pz := int32(packed << 26 >> 38)
-	state, n := readVarintBytes(body[8:])
-	if n == 0 {
-		return
-	}
-	b.blockChanged(px, py, pz, int64(state))
 }
 
 // unloadChunk 按协议版本解码 unload_chunk 的 chunk 坐标并移除高度表。
@@ -268,43 +290,32 @@ func (b *Bot) unloadChunk(body []byte) {
 	first := int32(binary.BigEndian.Uint32(body[0:4]))
 	second := int32(binary.BigEndian.Uint32(body[4:8]))
 	cx, cz := first, second
-	if b.Protocol >= 764 {
+	if profile.For(b.Protocol).UnloadZFirst {
 		cx, cz = second, first
 	}
 	b.World.ForgetChunk(cx, cz)
 }
 
 func (b *Bot) multiBlockChange(body []byte) {
-	if len(body) < 9 {
-		return
+	var updates []terrainUpdate
+	if err := session.DecodeBlockChanges(body, b.Protocol, func(x, y, z int32, state int64) { updates = append(updates, terrainUpdate{x, y, z, state}) }); err == nil && len(updates) > 0 {
+		b.applyTerrainUpdates(updates, 0, 0, 0)
 	}
-	key := int64(binary.BigEndian.Uint64(body))
-	// SectionPos 三段都是 section 坐标，换算到方块坐标时三轴都要 ×16。
-	x, y, z := int32(key>>42)*16, int32(key<<44>>44)*16, int32(key<<22>>42)*16
-	count, n := readVarintBytes(body[8:])
-	if n == 0 || count > 4096 {
-		return
-	}
-	rest := body[8+n:]
-	updates := make([]terrainUpdate, 0, count)
-	for i := 0; i < count; i++ {
-		v, n := readVarintBytes(rest)
-		if n == 0 {
-			return
-		}
-		rest = rest[n:]
-		updates = append(updates, terrainUpdate{x + int32(v>>8&15), y + int32(v&15), z + int32(v>>4&15), int64(v >> 12)})
-	}
-	b.applyTerrainUpdates(updates, 0, 0, 0)
 }
 
 func (b *Bot) applyVelocity(body []byte) {
 	id, n := readVarintBytes(body)
+	if profile.For(b.Protocol).IntEntityID {
+		if len(body) < 4 {
+			return
+		}
+		id, n = int(binary.BigEndian.Uint32(body)), 4
+	}
 	if n == 0 || int32(id) != b.OwnEntityID() {
 		return
 	}
 	var x, y, z float64
-	if b.Protocol < 773 {
+	if !profile.For(b.Protocol).PackedVelocity {
 		if len(body) != n+6 {
 			return
 		}

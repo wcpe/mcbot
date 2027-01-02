@@ -17,6 +17,7 @@ import (
 	"time"
 
 	botworkerpb "github.com/wcpe/JianManager/proto/botworkerpb"
+	gamepb "github.com/wcpe/mcbot/internal/botgamepb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"slices"
@@ -24,6 +25,12 @@ import (
 
 // dialGRPCWorker 起服务+拨号，返回客户端与清理函数。
 func dialGRPCWorker(t *testing.T) (botworkerpb.BotWorkerServiceClient, func()) {
+	t.Helper()
+	worker, _, closeWorker := dialGRPCServices(t)
+	return worker, closeWorker
+}
+
+func dialGRPCServices(t *testing.T) (botworkerpb.BotWorkerServiceClient, gamepb.BotGameServiceClient, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	sock := filepath.Join(dir, "test.sock")
@@ -36,13 +43,14 @@ func dialGRPCWorker(t *testing.T) (botworkerpb.BotWorkerServiceClient, func()) {
 	sink.rt = rt
 	server := grpc.NewServer()
 	botworkerpb.RegisterBotWorkerServiceServer(server, &botWorkerServer{rt: rt})
+	registerGameService(server, rt)
 	go func() { _ = server.Serve(lis) }()
 
 	conn, err := grpc.NewClient("unix:"+sock, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatalf("拨号失败: %v", err)
 	}
-	return botworkerpb.NewBotWorkerServiceClient(conn), func() {
+	return botworkerpb.NewBotWorkerServiceClient(conn), gamepb.NewBotGameServiceClient(conn), func() {
 		conn.Close()
 		server.Stop()
 		rt.shutdown()

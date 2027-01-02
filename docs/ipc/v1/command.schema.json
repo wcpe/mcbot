@@ -43,6 +43,9 @@
     "spawn_round": {"$ref": "#/$defs/uint64", "default": 0},
     "literal_only": {"type": "boolean", "default": false},
     "addr": {"type": "string", "minLength": 1, "description": "主机与端口，如 example.invalid:25565。"},
+    "loader": {"enum":["vanilla","fabric","forge","neoforge"]},
+    "mods": {"type":"array","maxItems":256,"items":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[a-z0-9_]+$"}},
+    "mod_channels": {"type":"array","maxItems":256,"items":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[a-z0-9._-]+:[a-z0-9._/-]+$"}},
     "protocol": {"$ref": "#/$defs/int32", "description": "旧版游戏协议号。"},
     "game_protocol": {"$ref": "#/$defs/int32", "description": "非零值优先于 protocol。创建和离线查询两者均未指定时使用 763。"},
     "username": {"type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[^\u0000\r\n \t]+$", "description": "至多 16 个 UTF-8 字节。"},
@@ -90,7 +93,7 @@
     {
       "if": {"properties": {"cmd": {"const": "spawn"}}},
       "then": {"required": ["id", "username", "addr"], "properties": {"id": {"$ref": "#/$defs/nonBlank"}}},
-      "else": {"properties": {"lifecycle_events": {"const": false}}}
+      "else": {"properties": {"lifecycle_events": {"const": false},"loader":false,"mods":false,"mod_channels":false}}
     },
     {
       "if": {"anyOf": [

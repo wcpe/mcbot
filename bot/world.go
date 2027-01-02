@@ -6,6 +6,10 @@ import (
 	"fmt"
 	"math"
 	"sync"
+
+	"github.com/wcpe/mcbot/bot/internal/terrain"
+	"github.com/wcpe/mcproto/profile"
+	"github.com/wcpe/mcproto/session"
 )
 
 // 高度图无法给出原顶层以下的实体分布。支撑消失后标记未知，不能默认下一格也是实心。
@@ -524,4 +528,39 @@ func (w *WorldStore) changeLocked(x, y, z int32, shape uint16) {
 		return
 	}
 	hm[i] = unknownColumn
+}
+
+func (b *Bot) observeChunk(name string, body []byte) {
+	if name == "unload_chunk" {
+		b.unloadChunk(body)
+		return
+	}
+	if name == "map_chunk_bulk" {
+		if cols, err := session.DecodeBulkColumns(body, b.Protocol); err == nil {
+			for _, col := range cols {
+				b.World.SetChunk(col.X, col.Z, col.Heights)
+			}
+		}
+		return
+	}
+	b.mu.Lock()
+	dim := b.dimension
+	b.mu.Unlock()
+	minY := int16(0)
+	sky := dim != "minecraft:the_nether" && dim != "minecraft:the_end"
+	if profile.For(b.Protocol).Chunks >= profile.ExtendedHeight && sky {
+		minY = -64
+	}
+	if col, err := session.DecodeChunkColumn(body, b.Protocol, minY, sky); err == nil {
+		if col.Unload {
+			b.World.ForgetChunk(col.X, col.Z)
+		} else if col.Heights != nil {
+			var grid *terrainChunk
+			// 只有覆盖了方块形状表的版本才读取精细碰撞，其他版本沿用区块高度。
+			if minY == -64 && terrain.Heights(b.Protocol) != nil {
+				grid = chunkTerrain(body, b.Protocol)
+			}
+			b.World.setTerrain(col.X, col.Z, col.Heights, grid)
+		}
+	}
 }

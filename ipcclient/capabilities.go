@@ -3,6 +3,8 @@ package ipcclient
 // CapabilityAction 对应一个已注册的普通 IPC 动作。Available 只表示当前可发起请求，
 // 具体参数、目标和服务端业务结果仍需独立检查。
 type CapabilityAction struct {
+	// WirePacket 是指定游戏协议所用的上行包，纯本地动作没有包名。
+	WirePacket         string `json:"wire_packet,omitempty"`
 	Name               string `json:"name"`
 	RequiresConnection bool   `json:"requires_connection"`
 	SupportsAsync      bool   `json:"supports_async"`
@@ -16,6 +18,16 @@ type CapabilityAction struct {
 // 离线时只检查协议支持。连接级查询还会核对指定 Bot 的当前状态。
 // CLIModProfiles 和 WorkerFeatures 分别描述直连 CLI 和专用 Worker 的能力。
 type Capabilities struct {
+	// ServerHandshake 仅表示收到专用握手询问，不能证明已通过认证。
+	ServerHandshake string `json:"server_handshake,omitempty"`
+	// GameVersionAliases 与 GameVersion 共用一个稳定协议号。
+	GameVersionAliases []string `json:"game_version_aliases,omitempty"`
+	// ServerJavaMajor 是对应原版服务端的运行时要求。
+	ServerJavaMajor int `json:"server_java_major,omitempty"`
+	// GameProtocolStatus 表示协议清单中的准入状态。
+	GameProtocolStatus string `json:"game_protocol_status,omitempty"`
+	// GameFeatures 描述协议能力，不代表服务器已授权。
+	GameFeatures           map[string]string  `json:"game_features,omitempty"`
 	Scope                  string             `json:"scope"`
 	Transport              string             `json:"transport"`
 	ApplicationVersion     string             `json:"application_version"`

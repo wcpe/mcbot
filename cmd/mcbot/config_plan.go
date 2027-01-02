@@ -214,6 +214,9 @@ func (lib *configLibrary) plan(c *fileConfig, options fileOptions) (*filePlan, *
 		if problem != nil {
 			return nil, problem
 		}
+		if sim != nil && !bot.SupportsModProfile(protocol, sim.Loader) {
+			return nil, invalidConfig(at+".profile", "当前协议不支持指定的加载器画像")
+		}
 		g := groupPlan{Name: group.Name, Usernames: members, Profile: sim,
 			reconnectAttempts: group.ReconnectAttempts, reconnectDelayMS: group.ReconnectDelayMS,
 			Scenario: scenarioPlan{Key: c.Scenario.Key, Percent: 100, index: make(map[string]int)}, Sources: make(map[string]string)}

@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/wcpe/mcproto/profile"
 	"github.com/wcpe/mcproto/session"
 )
 
@@ -16,11 +17,17 @@ type movementGoal struct {
 	wander              bool
 }
 
-// 一次校正依次发送传送确认和绝对位置。如果第一帧发出后本地就关闭队列，
-// 第二帧入队会失败，接收端已看到确认而本地仍缺少最后一次出生通知。
+// 校正的所有帧在同一把锁内发送，避免主动离场打断本轮确认。
 func (b *Bot) confirmPosition(id int32, p session.PlayerPose) error {
 	b.confirmMu.Lock()
 	defer b.confirmMu.Unlock()
+	// mcproto v0.17.0 在进服时只等待固定时长，并发登录时可能早于服务端首拍。
+	// 仅在 Join Game 配对的首次校正前发送无坐标状态。新协议库会识别本次显式同步。
+	if profile.For(b.Protocol).TeleportPose && b.conn.PendingWorldChange() == session.WorldChangeLogin {
+		if err := b.conn.SendMovement(session.PlayerPose{}, false, false, false, false); err != nil {
+			return err
+		}
+	}
 	return b.conn.ConfirmPosition(id, p)
 }
 

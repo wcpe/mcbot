@@ -304,7 +304,15 @@ func (p *processControl) connect(ctx context.Context, s *ipcSession, c ipcComman
 			ev.ErrorCode, ev.Error = "game_protocol_unsupported", "无法加载指定游戏协议"
 			break
 		}
+		profile, err := spawnProfile(c)
+		if err != nil {
+			ev.ErrorCode, ev.Error = "INVALID_CONFIG", "加载器画像无效或与协议不符"
+			break
+		}
 		b := newIPCBot(c, s.registry)
+		if profile != nil {
+			b.ModProfile(*profile)
+		}
 		s.generationMu.Lock()
 		if serial == 0 {
 			s.serial++

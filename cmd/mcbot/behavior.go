@@ -91,7 +91,7 @@ func (o operation) actionRequest() (bot.ActionRequest, bool) {
 	case "attack":
 		return bot.ActionRequest{Kind: bot.ActionAttack, EntityID: o.Entity, Nearest: o.Entity == 0, Hostile: true, Engage: o.Entity != 0}, true
 	case "interact_entity":
-		return bot.ActionRequest{Kind: bot.ActionInteractEntity, EntityID: o.Entity}, true
+		return bot.ActionRequest{Kind: bot.ActionInteractEntity, EntityID: o.Entity, Hand: o.Hand}, true
 	case "use_item":
 		return bot.ActionRequest{Kind: bot.ActionUseItem, Hand: o.Hand}, true
 	case "respawn":
