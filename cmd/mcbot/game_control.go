@@ -228,6 +228,9 @@ func gameRequest(b *bot.Bot, p bot.State, r *pb.GameAction) (bot.ActionRequest, 
 	if err := a.Validate(); err != nil {
 		return invalid(err.Error())
 	}
+	if err := a.CheckProtocol(b.Protocol); err != nil {
+		return bot.ActionRequest{}, status.Error(codes.Unimplemented, err.Error())
+	}
 	return a, nil
 }
 

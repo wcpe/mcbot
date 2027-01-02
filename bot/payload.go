@@ -71,7 +71,7 @@ func (b *Bot) SetChannelRegistration(channel string, register bool) error {
 	}
 	name := registrationName(b.Protocol, register)
 	data := []byte(channel)
-	if b.Protocol >= 393 {
+	if namespacedChannels(b.Protocol) {
 		data = modproto.ChannelRegistration([]string{channel})
 	}
 	if err := send(name, data); err != nil {
@@ -141,7 +141,7 @@ func (b *Bot) dispatchPayload(channel string, data []byte) bool {
 }
 
 func registrationName(protocol int32, register bool) string {
-	if protocol < 393 {
+	if !namespacedChannels(protocol) {
 		if register {
 			return "REGISTER"
 		}
@@ -158,7 +158,7 @@ func validRegistration(protocol int32, channel string) bool {
 	if channel == "" || channel == registrationName(protocol, true) || channel == registrationName(protocol, false) {
 		return false
 	}
-	if protocol >= 393 {
+	if namespacedChannels(protocol) {
 		p := modproto.SimProfile{Channels: []string{channel}}
 		return p.Validate() == nil
 	}

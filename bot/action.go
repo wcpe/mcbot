@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/wcpe/mcproto/profile"
+	"github.com/wcpe/mcproto/version"
 )
 
 // 动作名称是各入口之间共享的稳定语义标识。
@@ -246,6 +247,20 @@ func validateBlockPosition(x, y, z float64) error {
 
 func blockCoordinate(value float64) int32 { return int32(value) }
 
+// CheckProtocol 在参数校验后检查动作的手位与交互点布局，不检查连接状态或服务端权限。
+func (r ActionRequest) CheckProtocol(protocol int32) error {
+	if !version.Supported(protocol) {
+		return actionUnsupported(r.Kind)
+	}
+	features := profile.For(protocol)
+	takesHand := r.Kind == ActionUseItem || r.Kind == ActionUseItemOnBlock || r.Kind == ActionInteractEntity || r.Kind == ActionInteractAt
+	if (takesHand && r.Hand == 1 && !features.Offhand) || (r.Kind == ActionInteractAt && features.Stance) {
+		return actionUnsupported(r.Kind)
+	}
+
+	return nil
+}
+
 // ExecuteAction 执行共用动作。保留 Bot 原有方法，入口层通过此方法统一校验和错误映射。
 func (b *Bot) ExecuteAction(ctx context.Context, r ActionRequest) error {
 	if err := r.Validate(); err != nil {
@@ -268,10 +283,8 @@ func (b *Bot) ExecuteAction(ctx context.Context, r ActionRequest) error {
 		default:
 		}
 	}
-	features := profile.For(b.Protocol)
-	takesHand := r.Kind == ActionUseItem || r.Kind == ActionUseItemOnBlock || r.Kind == ActionInteractEntity || r.Kind == ActionInteractAt
-	if (takesHand && r.Hand == 1 && !features.Offhand) || (r.Kind == ActionInteractAt && features.Stance) {
-		return actionUnsupported(r.Kind)
+	if err := r.CheckProtocol(b.Protocol); err != nil {
+		return err
 	}
 	if r.Kind == ActionAttack && !r.Nearest && b.Entities != nil {
 		entity, ok := b.Entities.Get(r.EntityID)

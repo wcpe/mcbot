@@ -23,8 +23,11 @@ func TestStateToCollisionShapes(t *testing.T) {
 }
 
 func TestTerrainTablesCoverSupportedProtocols(t *testing.T) {
-	for protocol, n := range []int{24135, 24276, 26644, 26684, 26684, 27318, 27866, 27914, 27946, 27946, 29671, 29671} {
-		id := int32(protocol + 763)
+	expected := map[int32]int{763: 24135, 764: 24276, 765: 26644, 766: 26684, 767: 26684, 768: 27318, 769: 27866, 770: 27914, 771: 27946, 772: 27946, 773: 29671, 774: 29671}
+	if len(versions) != len(expected) {
+		t.Fatalf("碰撞表条数 %d，期望 %d", len(versions), len(expected))
+	}
+	for id, n := range expected {
 		table := Heights(id)
 		if len(table) != n || table[0] != 0 || table[1] != 16 {
 			t.Fatalf("协议 %d 状态表长度 %d", id, len(table))

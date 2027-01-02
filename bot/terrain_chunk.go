@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/wcpe/mcbot/bot/internal/terrain"
+	"github.com/wcpe/mcproto/profile"
 )
 
 // 列高度无法区分脚下地面、头顶树冠和洞顶。每个非均匀区段只保留碰撞位图及
@@ -192,7 +193,7 @@ func chunkTerrain(body []byte, protocol int32) *terrainChunk {
 		return nil
 	}
 	buf := body[8:]
-	if protocol >= 770 {
+	if profile.For(protocol).Chunks == profile.TypedHeight {
 		n, used := readVarintBytes(buf)
 		if used == 0 || n > 64 {
 			return nil
@@ -211,7 +212,7 @@ func chunkTerrain(body []byte, protocol int32) *terrainChunk {
 		}
 	} else {
 		start := 1
-		if protocol == 763 {
+		if !profile.For(protocol).AnonymousNBT {
 			if len(buf) < 3 {
 				return nil
 			}
@@ -240,7 +241,7 @@ func decodeTerrain(data []byte, protocol int32, heights []uint16) *terrainChunk 
 		// 旧格式的区段估算用格数 4096 计算长度前缀，写出时用实际 long 数。
 		// 单值区段的零个 long 只占一个字节，预留缓冲区因此可能每段多一个零。
 		// 仅在完整读完已知世界高度后接受精确数量的补零，不能裁掉调色板中的零。
-		if protocol < 770 && (count == 16 || count == len(out.layers)) && len(data) == single {
+		if profile.For(protocol).Chunks != profile.TypedHeight && (count == 16 || count == len(out.layers)) && len(data) == single {
 			for _, v := range data {
 				if v != 0 {
 					return nil
@@ -328,7 +329,7 @@ func readVolume(data []byte, protocol int32, blocks bool, heights []uint16) (*te
 		step = 64 / width
 		words = (size + step - 1) / step
 	}
-	if protocol < 770 {
+	if profile.For(protocol).Chunks != profile.TypedHeight {
 		reported, n := readVarintBytes(data)
 		if n == 0 || reported != words {
 			return nil, nil, false

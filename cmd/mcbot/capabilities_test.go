@@ -320,6 +320,9 @@ func TestProtocolActionsMatrixForEveryImportedMcprotoProtocol(t *testing.T) {
 				t.Errorf("%d %s 路由到 %q", p, name, item.WirePacket)
 			}
 		}
+		if e.Capabilities.WithServer("mod_negotiation", true) != "unverified" || e.Capabilities.WithServer("mod_negotiation", false) != "server_unavailable" || e.Capabilities.WithServer("missing", false) != "unsupported" {
+			t.Fatalf("协议 %d 服务端能力收窄错误", p)
+		}
 		features := e.Capabilities.GameFeatures
 		if (features["offhand"] == "supported") != (p >= 107) || features["mod_negotiation"] != "unverified" || features["login"] != "supported" {
 			t.Errorf("%d 错误能力 %+v", p, features)

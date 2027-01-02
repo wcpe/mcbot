@@ -145,6 +145,8 @@ mcbot capabilities --protocol 1.21.1 --require switch_item,command --json
 | `server_handshake` | 当前连接已观察到的专用询问，取值为 `none`、`forge` 或 `neoforge`。它不表示模组验证成功 |
 | `worker_features` | 专用 Worker 的能力标识，独立于普通 IPC 动作清单 |
 
+开发分支的 Go 控制端可调用 `Capabilities.WithServer(feature, provided)`。已确认服务端不提供时传入 `false`，得到 `server_unavailable`。协议本身不支持时优先返回 `unsupported`。服务端表示支持时仍保留 `degraded` 或 `unverified`，旧客户端没有能力表时返回 `unverified`。仅未观察到握手时请直接使用静态能力，不要推断服务端拒绝。
+
 每个动作包含 `name`、`requires_connection`、`supports_async`、`protocol_supported`、`available`。不可用时还会给出 `unavailable_reason`。以下是同一个动作在离线和已就绪连接上的两条示例。
 
 ```jsonl

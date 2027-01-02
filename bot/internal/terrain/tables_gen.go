@@ -383,7 +383,7 @@ var lookup773 = heightTable(29671, []span{
 	{29391, 29406, 91}, {29499, 29500, 96}, {29502, 29663, 97}, {29664, 29665, 1}, {29666, 29667, 0}, {29668, 29669, 46},
 	{29670, 29670, 0},
 })
-var versions = [...]func() []uint16{lookup763, lookup764, lookup765, lookup766, lookup766, lookup768, lookup769, lookup770, lookup771, lookup771, lookup773, lookup773}
+var versions = map[int32]func() []uint16{763: lookup763, 764: lookup764, 765: lookup765, 766: lookup766, 767: lookup766, 768: lookup768, 769: lookup769, 770: lookup770, 771: lookup771, 772: lookup771, 773: lookup773, 774: lookup773}
 var patterns = [...][]uint16{
 	{0},
 	{0, 0},

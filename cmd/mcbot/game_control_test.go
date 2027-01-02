@@ -210,3 +210,16 @@ func TestGRPCLiveGameControl(t *testing.T) {
 	}
 	t.Fatal("消息游标未收到本轮下行")
 }
+
+func TestGameActionOffhandPreflight(t *testing.T) {
+	for _, p := range []int32{4, 5, 47, 107, 763, 779} {
+		b := &bot.Bot{Protocol: p}
+		_, err := gameRequest(b, bot.State{}, &pb.GameAction{Action: "use_item", Hand: 1})
+		if p < 107 && status.Code(err) != codes.Unimplemented || p >= 107 && err != nil {
+			t.Fatalf("协议 %d 副手预检结果错误：%v", p, err)
+		}
+		if _, err := gameRequest(b, bot.State{}, &pb.GameAction{Action: "use_item"}); err != nil {
+			t.Fatalf("协议 %d 主手预检失败：%v", p, err)
+		}
+	}
+}

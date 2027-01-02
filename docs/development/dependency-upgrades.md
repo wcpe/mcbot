@@ -24,10 +24,10 @@ mcproto 负责协议编解码和握手。mcbot 通过 `go.mod` 选择协议库�
 | [v0.34.0](https://github.com/wcpe/mcbot/releases/tag/v0.34.0) | v0.13.0 | IPC v1、按连接代次报告生命周期 / 0.2.0 | 消息订阅与等待接入前的回退版本 |
 | [v0.35.0](https://github.com/wcpe/mcbot/releases/tag/v0.35.0) | [v0.14.0](https://github.com/wcpe/mcproto/releases/tag/v0.14.0) | IPC v1、[消息订阅与等待](../ipc/messages.md) / 0.2.0 | 763 和 767 的聊天、系统消息、动作栏、历史游标、取消和重连隔离 |
 | [v0.36.0](https://github.com/wcpe/mcbot/releases/tag/v0.36.0)、[v0.36.1](https://github.com/wcpe/mcbot/releases/tag/v0.36.1) | [v0.15.0](https://github.com/wcpe/mcproto/releases/tag/v0.15.0) | IPC v1、[二进制插件消息](../ipc/payloads.md) / 0.2.0 | 763 的 Forge 队列满处理，763 和 767 的频道声明与消息隔离，768 的连续重配置、频道重申、旧发送函数失效和 NeoForge 超限应答 |
-| 开发中 | [v0.17.1](https://github.com/wcpe/mcproto/releases/tag/v0.17.1) | IPC v1、Worker 0.2.0 | Java 1.7.2 至 26.4.1 的 86 个正式版和 54 个稳定协议。按游戏版本名或协议号查询能力 |
+| [v0.38.0](https://github.com/wcpe/mcbot/releases/tag/v0.38.0) | [v0.17.1](https://github.com/wcpe/mcproto/releases/tag/v0.17.1) | IPC v1、Worker 0.2.0 | Java 1.7.2 至 26.4.1 的 86 个正式版和 54 个稳定协议。按游戏版本名或协议号查询能力 |
 | v0.37.0 | [v0.16.0](https://github.com/wcpe/mcproto/releases/tag/v0.16.0) | IPC v1、[背包查询与订阅](../ipc/inventory.md) / 0.2.0 | 763 和 767 的全量、单槽、光标与快捷栏，独立模块构建及回退边界 |
 
-消费工具按目标版本核对协议依赖。本次候选程序的 `version --json` 应报告 `mcprotoVersion` 为 `v0.17.1`，`mcprotoReplaced` 为 `false`。回退 v0.37.0 时同时恢复 mcproto v0.16.0，不再使用新增协议和动作字段。用 `consume` 回退到 v0.36.0 或 v0.36.1 时应报告 v0.15.0，回退到 v0.35.0 时仍应报告 v0.14.0，回退到 v0.34.0 时应报告 v0.13.0。各版本均拒绝本地替换。
+消费工具按目标版本核对协议依赖。v0.38.0 的 `version --json` 应报告 `mcprotoVersion` 为 `v0.17.1`，`mcprotoReplaced` 为 `false`。回退 v0.37.0 时同时恢复 mcproto v0.16.0，不再使用新增协议和动作字段。用 `consume` 回退到 v0.36.0 或 v0.36.1 时应报告 v0.15.0，回退到 v0.35.0 时仍应报告 v0.14.0，回退到 v0.34.0 时应报告 v0.13.0。各版本均拒绝本地替换。
 
 mcproto v0.16.0 提供严格的窗口解码、独立光标和直接背包更新，支持宽窗口编号。点击和关窗沿用原 API，无效参数、组件与连接阶段检查更严格。回退到 v0.36.0 或 v0.36.1 时同时恢复旧二进制或 SDK 和依赖，停止背包订阅与查询。仅降级协议库会缺少 `DecodeContainerEvent` 等接口。
 
@@ -125,4 +125,4 @@ go version -m $file
 
 协议 777–779 首次进服时，mcbot 调用 mcproto v0.17.1 的 `ConfirmPosition`。协议库把无坐标、无视角的状态帧与带绝对姿态的确认一起入队，避免队列只容纳第一帧。后续普通传送只发送确认。验证时应分别检查压缩开启和关闭时的首包顺序、出生坐标及服务端移动告警。
 
-如需回退到上一次开发组合，请同时恢复 mcbot 主线提交 `9b4c6eb` 中的首次状态发送逻辑、安装校验及 mcproto v0.17.0 的模块清单和校验和。仅降级依赖会缺少首次状态同步。已发布的 mcbot v0.37.0 仍按 mcproto v0.16.0 验证。
+如需回退到升级前的开发组合，请同时恢复 mcbot 主线提交 `9b4c6eb` 中的首次状态发送逻辑、安装校验及 mcproto v0.17.0 的模块清单和校验和。仅降级依赖会缺少首次状态同步。已发布的 mcbot v0.37.0 仍按 mcproto v0.16.0 验证。

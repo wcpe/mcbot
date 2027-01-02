@@ -215,7 +215,7 @@ func SupportsModProfile(protocol int32, loader modproto.LoaderKind) bool {
 	case "":
 		return true
 	case modproto.LoaderFabric, modproto.LoaderForge, modproto.LoaderNeoForge:
-		return protocol >= 393
+		return namespacedChannels(protocol)
 	}
 	return false
 }
